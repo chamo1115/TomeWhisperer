@@ -1,0 +1,30 @@
+# Data & secrets
+data/goodreads_10k.csv
+data/goodreads_books.json
+data/goodreads_book_authors.json
+data/goodreads_book_authors.json.gz
+data/books_catalog.jsonl
+data/tomewhisperer.db
+data/test_tomewhisperer.db
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+tomewhisperer/
+venv/
+dist/
+build/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+
+# Model cache (sentence-transformers downloads here)
+.cache/

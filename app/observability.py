@@ -1,0 +1,212 @@
+"""Beta observability: feedback detection, weak-match scoring, discuss reply guard."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+# Words too generic to require in catalog text for a "strong" match.
+_STOPWORDS = frozenset(
+    {
+        "about",
+        "books",
+        "book",
+        "their",
+        "there",
+        "these",
+        "those",
+        "would",
+        "should",
+        "could",
+        "based",
+        "history",
+        "reading",
+        "recommend",
+        "recommendations",
+        "something",
+        "similar",
+        "different",
+        "informed",
+        "taste",
+        "reader",
+        "user",
+        "want",
+        "avoid",
+        "exclude",
+        "new",
+        "next",
+        "pick",
+        "picks",
+        "human",
+        "evolution",
+        "sources",
+        "shaped",
+    }
+)
+
+FEEDBACK_WRONG = frozenset(
+    {
+        "wrong",
+        "bad rec",
+        "bad recommendation",
+        "bad reply",
+        "that's wrong",
+        "thats wrong",
+        "not helpful",
+        "missed the point",
+        "off topic",
+    }
+)
+
+
+def detect_feedback(user_msg: str) -> str | None:
+    """Return feedback label if the user is flagging the previous bot turn."""
+    lower = user_msg.strip().lower()
+    if not lower:
+        return None
+    if lower in FEEDBACK_WRONG:
+        return "wrong"
+    if lower.startswith("wrong ") or lower.startswith("bad rec"):
+        return "wrong"
+    return None
+
+
+def feedback_acknowledgment(label: str) -> str:
+    if label == "wrong":
+        return (
+            "Thanks — I've flagged my last reply so I can review it. "
+            "What should I have done differently? You can also rephrase your ask "
+            "and I'll try again."
+        )
+    return "Thanks for the feedback — I've noted it."
+
+
+def _keywords_from_rec_want(rec_want: str | None) -> list[str]:
+    if not rec_want:
+        return []
+    text = rec_want.lower()
+    if text.startswith("books about "):
+        text = text[len("books about ") :]
+    tokens = re.findall(r"[a-z]{4,}", text)
+    return [t for t in tokens if t not in _STOPWORDS][:12]
+
+
+def is_generic_taste_rec_want(rec_want: str | None) -> bool:
+    """Broad 'based on my reads' asks — not a niche topic that needs a disclaimer."""
+    if not rec_want:
+        return True
+    lower = rec_want.lower()
+    generic_markers = (
+        "read history",
+        "reading taste",
+        "reading history",
+        "informed by the user",
+        "based on their read",
+        "next book",
+        "new book recommendations",
+        "different picks than the last",
+        "closest related titles",
+    )
+    return any(m in lower for m in generic_markers)
+
+
+def assess_weak_match(
+    rec_want: str | None,
+    candidates: list[dict[str, Any]],
+    *,
+    min_keyword_hits: int = 2,
+) -> tuple[bool, str]:
+    """
+    True when no candidate description/genres strongly reflect rec_want keywords.
+    Returns (is_weak, reason_for_logs).
+    """
+    if is_generic_taste_rec_want(rec_want):
+        return False, "generic_rec_want"
+    keywords = _keywords_from_rec_want(rec_want)
+    if not keywords or not candidates:
+        return False, ""
+
+    best_hits = 0
+    for book in candidates[:12]:
+        text = " ".join(
+            str(book.get(k) or "") for k in ("title", "author", "genres", "description")
+        ).lower()
+        hits = sum(1 for kw in keywords if kw in text)
+        best_hits = max(best_hits, hits)
+
+    required_hits = min(min_keyword_hits, max(1, len(keywords)))
+    if best_hits >= required_hits:
+        return False, f"best_keyword_hits={best_hits}"
+
+    return True, f"weak: keywords={keywords[:6]} best_hits={best_hits}"
+
+
+WEAK_MATCH_PREFIX = (
+    "I didn't find a strong match in my catalog for your specific topic — "
+    "here are the closest related titles I could find:\n\n"
+)
+
+
+def prepend_weak_match_disclaimer(intro: str) -> str:
+    intro = (intro or "").strip()
+    if intro.lower().startswith("i didn't find"):
+        return intro
+    if intro:
+        return WEAK_MATCH_PREFIX + intro
+    return WEAK_MATCH_PREFIX.strip()
+
+
+def _normalize_title(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+
+
+def extract_mentioned_titles(reply: str) -> list[str]:
+    """Titles from markdown *Title* or **Title** patterns."""
+    found: list[str] = []
+    for m in re.finditer(r"\*\*([^*]+)\*\*|\*([^*]+)\*", reply):
+        title = (m.group(1) or m.group(2) or "").strip()
+        if len(title) > 3 and " by " not in title.lower():
+            found.append(title)
+    return found
+
+
+def discuss_reply_has_foreign_titles(
+    reply: str,
+    allowed_books: list[dict[str, Any]],
+) -> tuple[bool, list[str]]:
+    """
+    True if the reply mentions titles not in allowed_books (likely hallucinated).
+    """
+    allowed_norm = {_normalize_title(b["title"]) for b in allowed_books}
+    allowed_norm |= {n for t in allowed_norm for n in [t[:30]] if len(n) > 8}
+
+    foreign: list[str] = []
+    for raw in extract_mentioned_titles(reply):
+        norm = _normalize_title(raw)
+        if len(norm) < 4:
+            continue
+        if any(norm in a or a in norm for a in allowed_norm):
+            continue
+        # Numbered list lines like "1. Title" without asterisks — skip short fragments
+        if len(norm.split()) < 2 and len(norm) < 10:
+            continue
+        foreign.append(raw)
+
+    return bool(foreign), foreign
+
+
+DISCUSS_GUARD_REPLY = (
+    "I can only discuss the books I already recommended from my catalog in this thread. "
+    "For new topics, ask me to *recommend* books on that subject and I'll search the library."
+)
+
+
+def apply_discuss_guard(
+    reply: str,
+    allowed_books: list[dict[str, Any]],
+) -> tuple[str, bool]:
+    """Replace reply when discuss invented titles outside the last rec set."""
+    triggered, foreign = discuss_reply_has_foreign_titles(reply, allowed_books)
+    if not triggered:
+        return reply, False
+    return DISCUSS_GUARD_REPLY, True

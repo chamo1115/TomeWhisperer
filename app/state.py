@@ -1,0 +1,31 @@
+"""Agent state definition for LangGraph."""
+
+from __future__ import annotations
+
+from typing import Any, Literal, TypedDict
+
+from app.llm import RecommendOut
+
+Intent = Literal["rec", "add_read", "add_want", "list", "help", "discuss"]
+
+
+class AgentState(TypedDict, total=False):
+    phone: str
+    user_msg: str
+    conversation_context: str
+    action_plan: list[str]
+    intent: Intent
+    entities: dict[str, Any]
+    read_list: list[dict[str, Any]]
+    want_list: list[int]
+    candidate_books: list[dict[str, Any]]
+    llm_out: RecommendOut | None
+    bot_reply: str
+    parse_fail: bool
+    latency_ms: int
+    book_ids_recommended: list[int]
+    node_timings: dict[str, int]
+    read_taste_summary: str
+    stream: Any  # ReplyStream | None — optional live output sink
+    weak_match: bool
+    discuss_guard_triggered: bool

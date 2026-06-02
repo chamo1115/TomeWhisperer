@@ -1,0 +1,627 @@
+"""Execute queued action plans in priority order."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from app.formatting import format_fallback_recommendations, format_recommendations
+from app.list_utils import resolve_list_target
+from app.llm import discuss_recommendations, discuss_recommendations_stream
+from app.purchase_links import (
+    append_purchase_links_block,
+    is_purchase_link_primary_request,
+    links_unavailable_reply,
+    resolve_purchase_links,
+    user_requested_purchase_links,
+)
+from app.book_match import pick_best_match
+from app.list_sync import ReadLogOutcome, format_batch_read_reply, format_single_read_reply
+from app.multi_book_log import batch_log_reads, resolve_book_titles
+from app.pending import clear_pending_log_read, set_pending_log_read
+from app.read_log import infer_finished_title
+from app.list_match_utils import title_matches_query
+from app.list_remove_utils import extract_remove_titles
+from app.want_list_log import (
+    batch_add_wants,
+    extract_want_titles_from_message,
+    format_batch_want_reply,
+)
+from app.read_list_utils import infer_remove_read_entities, looks_like_remove_read_request
+from app.want_list_utils import infer_remove_want_entities
+from app.state import AgentState
+from app.store import Store
+from app.observability import apply_discuss_guard
+from app.streaming import NullReplyStream, ReplyStream
+
+HELP_TEXT = """I'm TomeWhisperer — I remember what you've read and help you find what to read next.
+
+You can tell me:
+• "I finished [book]" — I'll log it for you
+• "similar sci-fi" / "something like Dune" — I'll suggest a few titles
+• "add first" — I'll save a pick to your want list
+• "remove first" / "delete from want list" — remove a saved pick
+• "books I've read" or "want list" — I'll show your lists
+• Log several reads at once — e.g. "I read Dune, The Martian, and Siddhartha"
+• "remove Dune from read list" — delete a logged book
+
+If I miss the mark, reply *wrong* or *bad rec* and I'll flag that turn for review."""
+
+
+def _stream(state: AgentState) -> ReplyStream:
+    return state.get("stream") or NullReplyStream()
+
+
+def _finished_book_entities(entities: dict[str, Any], user_msg: str) -> dict[str, Any]:
+    merged = dict(entities or {})
+    finished = merged.get("finished_book")
+    if isinstance(finished, dict) and finished.get("title"):
+        merged.setdefault("title", finished.get("title"))
+        merged.setdefault("author", finished.get("author"))
+    if not merged.get("title"):
+        inferred = infer_finished_title(user_msg)
+        if inferred:
+            merged["title"] = inferred
+    return merged
+
+
+def _emit(stream: ReplyStream, text: str) -> str:
+    if stream.enabled:
+        stream.emit_message(text)
+        return stream.full_reply
+    return text
+
+
+async def _run_recommend(state: AgentState, store: Store) -> str | None:
+    stream = _stream(state)
+    llm_out = state.get("llm_out")
+    include_links = user_requested_purchase_links(state["user_msg"])
+
+    if llm_out and state.get("book_ids_recommended"):
+        books = await store.get_books_by_ids(state["book_ids_recommended"])
+        link_by_id = await resolve_purchase_links(books) if include_links else {}
+        text = format_recommendations(
+            llm_out,
+            books,
+            include_links=include_links,
+            link_by_id=link_by_id,
+        )
+        if stream.enabled:
+            stream.status("Writing your recommendations…")
+        return _emit(stream, text)
+
+    if state.get("book_ids_recommended"):
+        books = await store.get_books_by_ids(state["book_ids_recommended"])
+        if books:
+            return _emit(stream, format_fallback_recommendations(books))
+
+    if state.get("candidate_books"):
+        return _emit(stream, format_fallback_recommendations(state["candidate_books"]))
+
+    return _emit(
+        stream,
+        "I'm not finding good matches for that in my catalog right now — "
+        "try a specific author, era, or mood?",
+    )
+
+
+async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, bool]:
+    stream = _stream(state)
+    if is_purchase_link_primary_request(state["user_msg"]):
+        return _emit(stream, links_unavailable_reply()), False
+
+    phone = state["phone"]
+    last_rec_ids = await store.get_last_recommendations(phone)
+    books = await store.get_books_by_ids(last_rec_ids) if last_rec_ids else []
+
+    if not books:
+        return _emit(stream, "Ask me for recommendations first, then we can talk about them."), False
+
+    if stream.enabled:
+        stream.status("Thinking about your question…")
+        stream.start_reply()
+        parts: list[str] = []
+        read_books = state.get("read_list") or await store.get_read_list(phone)
+        async for token in discuss_recommendations_stream(
+            state["user_msg"],
+            state.get("conversation_context", ""),
+            books,
+            read_books=read_books,
+        ):
+            stream.write(token)
+            parts.append(token)
+        reply = "".join(parts)
+        if user_requested_purchase_links(state["user_msg"]):
+            link_by_id = await resolve_purchase_links(books)
+            extra = append_purchase_links_block(books, link_by_id)
+            stream.write(extra)
+            reply += extra
+        stream.end_reply()
+        guarded, triggered = apply_discuss_guard(reply, books)
+        if triggered:
+            return guarded, True
+        return reply, False
+
+    read_books = state.get("read_list") or await store.get_read_list(phone)
+    discuss_out, _ = await discuss_recommendations(
+        state["user_msg"],
+        state.get("conversation_context", ""),
+        books,
+        read_books=read_books,
+    )
+    if discuss_out:
+        reply = discuss_out.reply
+        if user_requested_purchase_links(state["user_msg"]):
+            link_by_id = await resolve_purchase_links(books)
+            reply += append_purchase_links_block(books, link_by_id)
+        guarded, triggered = apply_discuss_guard(reply, books)
+        return guarded, triggered
+    return (
+        "I'm having trouble answering that. Try asking about a specific title from the list.",
+        False,
+    )
+
+
+async def _run_list(state: AgentState, store: Store) -> str | None:
+    phone = state["phone"]
+    entities = state.get("entities", {})
+    list_target = resolve_list_target(state["user_msg"], entities)
+    lines: list[str] = []
+
+    if list_target in ("want", "both"):
+        want = await store.get_want_list(phone)
+        lines.append("*Your Want List*")
+        if want:
+            for b in want:
+                lines.append(f"- {b['title']} by {b['author']}")
+        else:
+            lines.append("- (empty — say 'add first' after a recommendation)")
+
+    if list_target in ("read", "both"):
+        if lines:
+            lines.append("")
+        read = await store.get_read_list(phone)
+        lines.append("*Books You've Read*")
+        if read:
+            for b in read[:30]:
+                lines.append(f"- {b['title']} by {b['author']}")
+        else:
+            lines.append(
+                '- (empty — log books with e.g. "I finished The Martian, loved it")'
+            )
+
+    return _emit(_stream(state), "\n".join(lines))
+
+
+async def _run_add_want(state: AgentState, store: Store) -> str | None:
+    phone = state["phone"]
+    entities = state.get("entities", {})
+    ordinal = entities.get("ordinal")
+    book_id = entities.get("book_id")
+
+    batch_titles = entities.get("book_titles")
+    if not isinstance(batch_titles, list) or len(batch_titles) < 2:
+        extracted = extract_want_titles_from_message(state["user_msg"])
+        if len(extracted) >= 2:
+            batch_titles = extracted
+        elif len(extracted) == 1:
+            entities.setdefault("title", extracted[0])
+
+    if isinstance(batch_titles, list) and len(batch_titles) >= 2:
+        result = await batch_add_wants(store, phone, batch_titles)
+        return _emit(
+            _stream(state),
+            format_batch_want_reply(result, input_count=len(batch_titles)),
+        )
+
+    if ordinal:
+        last_recs = await store.get_last_recommendations(phone)
+        idx = int(ordinal) - 1
+        if 0 <= idx < len(last_recs):
+            book_id = last_recs[idx]
+        else:
+            return _emit(
+                _stream(state),
+                "I don't have a recent recommendation at that position. Ask for recs first.",
+            )
+
+    if not book_id and (title := entities.get("title")):
+        matches = await store.search_books_by_title_author(
+            title, entities.get("author"), limit=8
+        )
+        best = pick_best_match(title, matches, entities.get("author")) if matches else None
+        if best:
+            book_id = best["id"]
+        elif matches:
+            book_id = matches[0]["id"]
+
+    if book_id:
+        book = await store.get_book_by_id(int(book_id))
+        if book:
+            status = await store.add_to_want_list(phone, book["id"])
+            if status == "on_read_list":
+                return _emit(
+                    _stream(state),
+                    f"*{book['title']}* is already on your read list — "
+                    "no need to save it to your want list.",
+                )
+            if status == "already_want":
+                return _emit(
+                    _stream(state),
+                    f"*{book['title']}* is already on your want list.",
+                )
+            return _emit(_stream(state), f"I've saved *{book['title']}* to your want list.")
+        return _emit(_stream(state), "That book ID isn't in my library.")
+
+    return _emit(
+        _stream(state),
+        "Which book? Say 'add first' after a recommendation, or name a title.",
+    )
+
+
+async def _run_log_read(state: AgentState, store: Store) -> str | None:
+    phone = state["phone"]
+    entities = _finished_book_entities(state.get("entities", {}), state["user_msg"])
+    action_plan = state.get("action_plan", [])
+
+    titles = resolve_book_titles(state["user_msg"], entities)
+    if len(titles) >= 2:
+        result = await batch_log_reads(
+            store,
+            phone,
+            titles,
+            sentiment=entities.get("sentiment"),
+        )
+        return _emit(
+            _stream(state),
+            format_batch_read_reply(result.to_sync_outcome(), input_count=len(titles)),
+        )
+
+    only_log = action_plan == ["log_read"]
+
+    title = entities.get("title")
+    author = entities.get("author")
+    if not title:
+        return _emit(
+            _stream(state),
+            'Which book did you finish? e.g. "I finished The Martian, loved it"',
+        )
+
+    book = None
+    if book_id := entities.get("book_id"):
+        book = await store.get_book_by_id(int(book_id))
+        if book and title and book["title"].lower()[:20] != str(title).lower()[:20]:
+            book = None
+            entities.pop("book_id", None)
+
+    if not book:
+        matches = await store.search_books_by_title_author(title, author, limit=8)
+        book = pick_best_match(title, matches, author) if matches else None
+        if not matches:
+            await clear_pending_log_read(store, phone)
+            if await store.has_custom_read_title(phone, title):
+                return _emit(
+                    _stream(state),
+                    f"*{title}* is already on your read list.",
+                )
+            await store.add_custom_read(phone, title, author)
+            return _emit(
+                _stream(state),
+                f"I've noted that you finished *{title}* — it's not in my catalog yet, "
+                "but I've saved it to your read list.",
+            )
+
+        if book is None and len(matches) > 1 and not author:
+            if only_log:
+                await set_pending_log_read(store, phone, title, matches)
+                seen: set[tuple[str, str]] = set()
+                options: list[str] = []
+                for m in matches:
+                    key = (m["title"], m["author"])
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    options.append(f"{m['title']} ({m['author']})")
+                    if len(options) >= 3:
+                        break
+                return _emit(
+                    _stream(state),
+                    f"I found a few matches: {', '.join(options)}. Which author?",
+                )
+            await store.add_custom_read(phone, title, author)
+            await clear_pending_log_read(store, phone)
+            return _emit(
+                _stream(state),
+                f"I've noted *{title}* on your read list. "
+                "(Several catalog matches — tell me the author if you want a specific edition.)",
+            )
+
+        book = book or matches[0]
+    rating = None
+    sentiment = entities.get("sentiment")
+    if sentiment == "loved":
+        rating = 5
+    elif sentiment == "liked":
+        rating = 4
+    elif sentiment == "disliked":
+        rating = 2
+    if await store.is_on_read_list(phone, book["id"]):
+        await clear_pending_log_read(store, phone)
+        return _emit(
+            _stream(state),
+            format_single_read_reply(
+                book["title"],
+                book["author"],
+                outcome=ReadLogOutcome(already_on_read=True, title=book["title"]),
+                only_log=only_log,
+            ),
+        )
+
+    _added, removed_from_want = await store.add_to_read_list(phone, book["id"], rating=rating)
+    await clear_pending_log_read(store, phone)
+
+    return _emit(
+        _stream(state),
+        format_single_read_reply(
+            book["title"],
+            book["author"],
+            outcome=ReadLogOutcome(
+                newly_added=True,
+                removed_from_want=removed_from_want,
+                title=book["title"],
+            ),
+            only_log=only_log,
+        ),
+    )
+
+
+async def _remove_one_from_read(
+    store: Store,
+    phone: str,
+    read: list[dict],
+    title_query: str,
+) -> tuple[bool, str]:
+    for entry in read:
+        if title_matches_query(title_query, entry.get("title") or ""):
+            if entry.get("id"):
+                if await store.remove_from_read_list(phone, int(entry["id"])):
+                    return True, entry["title"]
+            elif await store.remove_custom_read(phone, entry["title"]):
+                return True, entry["title"]
+            return False, ""
+    matches = await store.search_books_by_title_author(title_query, None, limit=8)
+    query_key = title_query.lower()
+    for match in matches:
+        if "dune" in query_key and "dune" not in match["title"].lower():
+            continue
+        if title_matches_query(title_query, match["title"]):
+            if await store.remove_from_read_list(phone, match["id"]):
+                return True, match["title"]
+    return False, ""
+
+
+async def _remove_one_from_want(
+    store: Store,
+    phone: str,
+    want: list[dict],
+    title_query: str,
+) -> tuple[bool, str]:
+    for item in want:
+        if title_matches_query(title_query, item["title"]):
+            if await store.remove_from_want_list(phone, item["id"]):
+                return True, item["title"]
+    matches = await store.search_books_by_title_author(title_query, None, limit=8)
+    for match in matches:
+        if title_matches_query(title_query, match["title"]):
+            if await store.remove_from_want_list(phone, match["id"]):
+                return True, match["title"]
+    return False, ""
+
+
+async def _run_remove_want(state: AgentState, store: Store) -> str | None:
+    phone = state["phone"]
+    entities = infer_remove_want_entities(state["user_msg"], state.get("entities", {}))
+    ordinal = entities.get("ordinal")
+    book_id = entities.get("book_id")
+
+    batch_titles = entities.get("book_titles")
+    if not isinstance(batch_titles, list) or len(batch_titles) < 2:
+        extracted = extract_remove_titles(state["user_msg"])
+        if len(extracted) >= 2:
+            batch_titles = extracted
+
+    if isinstance(batch_titles, list) and len(batch_titles) >= 2:
+        want = await store.get_want_list(phone)
+        removed: list[str] = []
+        not_found: list[str] = []
+        for title_query in batch_titles:
+            ok, name = await _remove_one_from_want(store, phone, want, str(title_query))
+            if ok:
+                removed.append(name)
+                want = await store.get_want_list(phone)
+            else:
+                not_found.append(str(title_query))
+        if removed:
+            lines = [f"Removed {len(removed)} book(s) from your want list:"]
+            for t in removed:
+                lines.append(f"- *{t}*")
+            if not_found:
+                lines.append(f"Not on your want list: {', '.join(not_found)}.")
+            return _emit(_stream(state), "\n".join(lines))
+        return _emit(
+            _stream(state),
+            "I couldn't find those titles on your want list. Say *want list* to see what's saved.",
+        )
+
+    if ordinal:
+        want = await store.get_want_list(phone)
+        idx = int(ordinal) - 1
+        if 0 <= idx < len(want):
+            book_id = want[idx]["id"]
+        else:
+            return _emit(
+                _stream(state),
+                "I don't see that position on your want list. Say *list* to see numbered titles.",
+            )
+
+    if not book_id and (title := entities.get("title")):
+        want = await store.get_want_list(phone)
+        for item in want:
+            if title_matches_query(title, item["title"]):
+                book_id = item["id"]
+                break
+        if not book_id:
+            matches = await store.search_books_by_title_author(title, None, limit=3)
+            for match in matches:
+                if await store.remove_from_want_list(phone, match["id"]):
+                    return _emit(
+                        _stream(state),
+                        f"Removed *{match['title']}* from your want list.",
+                    )
+            return _emit(
+                _stream(state),
+                f"I don't have *{title}* on your want list right now.",
+            )
+
+    if book_id:
+        book = await store.get_book_by_id(int(book_id))
+        if book and await store.remove_from_want_list(phone, book["id"]):
+            return _emit(
+                _stream(state),
+                f"Removed *{book['title']}* from your want list.",
+            )
+        return _emit(_stream(state), "That title isn't on your want list.")
+
+    want = await store.get_want_list(phone)
+    if not want:
+        return _emit(_stream(state), "Your want list is empty.")
+    lines = ["*Your Want List* — which should I remove?"]
+    for i, b in enumerate(want, 1):
+        lines.append(f"{i}. {b['title']} by {b['author']}")
+    lines.append('Say e.g. *remove first* or *delete "Title" from want list*.')
+    return _emit(_stream(state), "\n".join(lines))
+
+
+async def _run_remove_read(state: AgentState, store: Store) -> str | None:
+    phone = state["phone"]
+    entities = infer_remove_read_entities(state["user_msg"], state.get("entities", {}))
+    ordinal = entities.get("ordinal")
+    title_query = (entities.get("title") or "").strip()
+    removed = False
+    removed_title = ""
+
+    batch_titles = entities.get("book_titles")
+    if not isinstance(batch_titles, list) or len(batch_titles) < 2:
+        extracted = extract_remove_titles(state["user_msg"])
+        if len(extracted) >= 2:
+            batch_titles = extracted
+
+    read = await store.get_read_list(phone)
+    if isinstance(batch_titles, list) and len(batch_titles) >= 2:
+        removed_names: list[str] = []
+        not_found: list[str] = []
+        for title_q in batch_titles:
+            ok, name = await _remove_one_from_read(store, phone, read, str(title_q))
+            if ok:
+                removed_names.append(name)
+                read = await store.get_read_list(phone)
+            else:
+                not_found.append(str(title_q))
+        if removed_names:
+            lines = [f"Removed {len(removed_names)} book(s) from your read list:"]
+            for t in removed_names:
+                lines.append(f"- *{t}*")
+            if not_found:
+                lines.append(f"Not on your read list: {', '.join(not_found)}.")
+            return _emit(_stream(state), "\n".join(lines))
+        return _emit(
+            _stream(state),
+            "I couldn't find those titles on your read list. Say *list my read books* to see what's saved.",
+        )
+
+    if ordinal:
+        idx = int(ordinal) - 1
+        if 0 <= idx < len(read):
+            entry = read[idx]
+            if entry.get("id"):
+                removed = await store.remove_from_read_list(phone, int(entry["id"]))
+                removed_title = entry["title"]
+            else:
+                removed = await store.remove_custom_read(phone, entry["title"])
+                removed_title = entry["title"]
+
+    if not removed and title_query:
+        query_key = title_query.lower()
+        for entry in read:
+            if title_matches_query(title_query, entry.get("title") or ""):
+                if entry.get("id"):
+                    removed = await store.remove_from_read_list(phone, int(entry["id"]))
+                else:
+                    removed = await store.remove_custom_read(phone, entry["title"])
+                removed_title = entry["title"]
+                break
+        if not removed:
+            matches = await store.search_books_by_title_author(title_query, None, limit=8)
+            for match in matches:
+                if "dune" in query_key and "dune" not in match["title"].lower():
+                    continue
+                if title_matches_query(title_query, match["title"]):
+                    if await store.remove_from_read_list(phone, match["id"]):
+                        removed = True
+                        removed_title = match["title"]
+                        break
+
+    if removed:
+        return _emit(
+            _stream(state),
+            f"Removed *{removed_title}* from your read list.",
+        )
+
+    if not read:
+        return _emit(_stream(state), "Your read list is already empty.")
+
+    lines = ["*Books You've Read* — which should I remove?"]
+    for i, b in enumerate(read[:15], 1):
+        lines.append(f"{i}. {b['title']} by {b['author']}")
+    lines.append('Say e.g. *remove first* or *delete Dune from read list*.')
+    return _emit(_stream(state), "\n".join(lines))
+
+
+async def run_action_plan(state: AgentState, store: Store) -> tuple[str, dict[str, bool]]:
+    stream = _stream(state)
+    action_plan = state.get("action_plan") or ["help"]
+    parts: list[str] = []
+    observability: dict[str, bool] = {}
+
+    for action in action_plan:
+        if action == "help":
+            text = HELP_TEXT
+            if stream.enabled and len(action_plan) == 1:
+                parts.append(_emit(stream, text))
+            else:
+                parts.append(text)
+            continue
+        handler = {
+            "recommend": _run_recommend,
+            "discuss": _run_discuss,
+            "list": _run_list,
+            "add_want": _run_add_want,
+            "remove_want": _run_remove_want,
+            "remove_read": _run_remove_read,
+            "log_read": _run_log_read,
+        }.get(action)
+        if not handler:
+            continue
+        result = await handler(state, store)
+        if action == "discuss":
+            msg, guard_triggered = result
+            if guard_triggered:
+                observability["discuss_guard_triggered"] = True
+        else:
+            msg = result
+        if msg:
+            parts.append(msg)
+
+    if stream.enabled and stream.reply_started:
+        return stream.full_reply or "\n\n".join(parts), observability
+
+    return ("\n\n".join(parts) if parts else HELP_TEXT), observability

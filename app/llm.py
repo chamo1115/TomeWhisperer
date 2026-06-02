@@ -1,0 +1,430 @@
+"""Ollama LLM client with Pydantic parsing and retries."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import AsyncIterator
+from typing import Any, Callable, TypeVar
+
+import httpx
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.actions import (
+    coerce_plan_payload,
+    infer_actions_from_message,
+    normalize_actions,
+    prioritize_actions,
+)
+from app.prompts import (
+    get_discuss_stream_system,
+    get_discuss_system,
+    get_recommend_system,
+    INTENT_SYSTEM,
+    PLAN_SYSTEM,
+)
+from app.discuss_utils import apply_discuss_override
+from app.rec_constraints import finalize_rec_entities
+from app.action_guards import apply_action_guards
+from app.store import Store
+
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:14b")
+OLLAMA_INTENT_MODEL = os.getenv("OLLAMA_INTENT_MODEL", "qwen2.5:14b")
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class IntentOut(BaseModel):
+    intent: str
+    entities: dict[str, Any] = Field(default_factory=dict)
+
+
+class PlanOut(BaseModel):
+    actions: list[str] = Field(default_factory=list)
+    entities: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("actions", mode="before")
+    @classmethod
+    def coerce_actions(cls, v: Any) -> list[str]:
+        if v is None:
+            return []
+        if isinstance(v, str):
+            return [v]
+        return list(v)
+
+
+class DiscussOut(BaseModel):
+    reply: str
+
+
+class BookNote(BaseModel):
+    book_id: int
+    blurb: str
+
+
+class RecommendOut(BaseModel):
+    intro: str = ""
+    reasoning: str = ""  # legacy alias; intro preferred
+    book_ids: list[int] = Field(max_length=3)
+    book_notes: list[BookNote] = Field(default_factory=list)
+    follow_up: str
+
+    @field_validator("book_ids")
+    @classmethod
+    def non_empty_ids(cls, v: list[int]) -> list[int]:
+        if not v:
+            raise ValueError("book_ids must contain at least 1 id")
+        return v
+
+    @model_validator(mode="after")
+    def sync_intro_reasoning(self) -> RecommendOut:
+        if not self.intro and self.reasoning:
+            self.intro = self.reasoning
+        elif self.intro and not self.reasoning:
+            self.reasoning = self.intro
+        return self
+
+
+def _extract_json(text: str) -> dict[str, Any]:
+    text = text.strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        match = re.search(r"\{[\s\S]*\}", text)
+        if match:
+            return json.loads(match.group())
+        raise
+
+
+def _chat_payload(
+    system: str,
+    user: str,
+    *,
+    model: str,
+    stream: bool,
+    json_format: bool,
+    temperature: float,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "stream": stream,
+        "options": {"temperature": temperature},
+    }
+    if json_format:
+        payload["format"] = "json"
+    return payload
+
+
+async def call_ollama(
+    system: str,
+    user: str,
+    *,
+    model: str | None = None,
+    temperature: float = 0.2,
+) -> str:
+    model = model or OLLAMA_MODEL
+    payload = _chat_payload(
+        system, user, model=model, stream=False, json_format=True, temperature=temperature
+    )
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        return data["message"]["content"]
+
+
+async def stream_ollama_tokens(
+    system: str,
+    user: str,
+    *,
+    model: str | None = None,
+    temperature: float = 0.2,
+    json_format: bool = False,
+) -> AsyncIterator[str]:
+    """Yield text tokens from Ollama's streaming chat API."""
+    model = model or OLLAMA_MODEL
+    payload = _chat_payload(
+        system,
+        user,
+        model=model,
+        stream=True,
+        json_format=json_format,
+        temperature=temperature,
+    )
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        async with client.stream(
+            "POST", f"{OLLAMA_BASE_URL}/api/chat", json=payload
+        ) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                token = data.get("message", {}).get("content") or ""
+                if token:
+                    yield token
+                if data.get("done"):
+                    break
+
+
+async def parse_with_retry(
+    system: str,
+    user: str,
+    model_cls: type[T],
+    *,
+    model: str | None = None,
+    post_validate: Callable[[T], T] | None = None,
+    preprocess: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    max_retries: int = 2,
+) -> tuple[T | None, bool]:
+    """Returns (parsed_model, parse_fail)."""
+    last_error: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            raw = await call_ollama(system, user, model=model)
+            data = _extract_json(raw)
+            if preprocess:
+                data = preprocess(data)
+            parsed = model_cls.model_validate(data)
+            if post_validate:
+                parsed = post_validate(parsed)
+            return parsed, False
+        except Exception as exc:
+            last_error = exc
+            user = f"{user}\n\nPrevious attempt failed: {exc}. Return valid JSON only."
+    return None, True
+
+
+def _with_context(conversation_context: str, user_msg: str) -> str:
+    if not conversation_context or conversation_context == "(no prior conversation)":
+        return user_msg
+    return f"{conversation_context}\n\n---\nCurrent user message:\n{user_msg}"
+
+
+async def classify_intent(
+    user_msg: str,
+    conversation_context: str = "",
+) -> tuple[IntentOut | None, bool]:
+    return await parse_with_retry(
+        INTENT_SYSTEM,
+        _with_context(conversation_context, user_msg),
+        IntentOut,
+        model=OLLAMA_INTENT_MODEL,
+    )
+
+
+async def plan_turn(
+    user_msg: str,
+    conversation_context: str = "",
+) -> tuple[PlanOut | None, bool]:
+    schema_ignored = False
+
+    def preprocess(data: dict[str, Any]) -> dict[str, Any]:
+        nonlocal schema_ignored
+        coerced, malformed = coerce_plan_payload(data)
+        schema_ignored = schema_ignored or malformed
+        return coerced
+
+    def normalize_plan(out: PlanOut) -> PlanOut:
+        entities = dict(out.entities or {})
+        actions = prioritize_actions(normalize_actions(out.actions))
+
+        if not actions or schema_ignored or actions == ["help"]:
+            inferred = infer_actions_from_message(
+                user_msg, entities, conversation_context=conversation_context
+            )
+            if inferred and inferred != ["help"]:
+                actions = inferred
+
+        actions = apply_discuss_override(user_msg, conversation_context, actions)
+        from app.actions import _prefer_recommend_over_list
+
+        actions = _prefer_recommend_over_list(user_msg, actions)
+        actions, entities = apply_action_guards(user_msg, actions, entities)
+
+        if not actions:
+            actions = ["help"]
+        entities = finalize_rec_entities(user_msg, entities, has_recommend="recommend" in actions)
+
+        return PlanOut(actions=actions, entities=entities)
+
+    result, parse_fail = await parse_with_retry(
+        PLAN_SYSTEM,
+        _with_context(conversation_context, user_msg),
+        PlanOut,
+        model=OLLAMA_INTENT_MODEL,
+        preprocess=preprocess,
+        post_validate=normalize_plan,
+    )
+
+    if result is None:
+        entities: dict[str, Any] = {}
+        inferred = infer_actions_from_message(
+            user_msg, entities, conversation_context=conversation_context
+        )
+        if inferred:
+            inferred = apply_discuss_override(user_msg, conversation_context, inferred)
+            entities = finalize_rec_entities(
+                user_msg, entities, has_recommend="recommend" in inferred
+            )
+            inferred, entities = apply_action_guards(user_msg, inferred, entities)
+            return PlanOut(actions=inferred, entities=entities), True
+
+    return result, parse_fail
+
+
+async def discuss_recommendations(
+    user_msg: str,
+    conversation_context: str,
+    recommended_books: list[dict[str, Any]],
+    *,
+    read_books: list[dict[str, Any]] | None = None,
+) -> tuple[DiscussOut | None, bool]:
+    if not recommended_books:
+        return None, True
+
+    prompt = _discuss_books_prompt(
+        user_msg,
+        conversation_context,
+        recommended_books,
+        read_books=read_books,
+    )
+    return await parse_with_retry(get_discuss_system(), prompt, DiscussOut)
+
+
+def _discuss_books_prompt(
+    user_msg: str,
+    conversation_context: str,
+    recommended_books: list[dict[str, Any]],
+    *,
+    read_books: list[dict[str, Any]] | None = None,
+) -> str:
+    books_text = "\n".join(
+        f"- id={b['id']}: {b['title']} by {b['author']}\n"
+        f"  Genres: {b.get('genres', '') or 'unknown'}\n"
+        f"  Description: {(b.get('description') or 'No description in catalog.')[:650]}"
+        for b in recommended_books
+    )
+    read_section = ""
+    if read_books:
+        read_lines = [
+            f"- {b['title']} by {b.get('author') or 'unknown'}" for b in read_books[:25]
+        ]
+        read_section = (
+            "\n\nBooks they've read (use to explain fit — do not recommend new titles):\n"
+            + "\n".join(read_lines)
+        )
+    return (
+        f"{conversation_context}\n\n"
+        f"Recommended books:\n{books_text}"
+        f"{read_section}\n\n"
+        f"---\nCurrent user message:\n{user_msg}"
+    )
+
+
+async def discuss_recommendations_stream(
+    user_msg: str,
+    conversation_context: str,
+    recommended_books: list[dict[str, Any]],
+    *,
+    read_books: list[dict[str, Any]] | None = None,
+) -> AsyncIterator[str]:
+    """Stream a plain-text discuss reply (for CLI)."""
+    if not recommended_books:
+        yield "Ask me for recommendations first, then we can talk about them."
+        return
+
+    prompt = _discuss_books_prompt(
+        user_msg,
+        conversation_context,
+        recommended_books,
+        read_books=read_books,
+    )
+    async for token in stream_ollama_tokens(
+        get_discuss_stream_system(),
+        prompt,
+        model=OLLAMA_MODEL,
+        json_format=False,
+    ):
+        yield token
+
+
+def _truncate(text: str, max_len: int = 1500) -> str:
+    if len(text) <= max_len:
+        return text
+    return "…" + text[-max_len:]
+
+
+async def recommend_books(
+    user_msg: str,
+    read_titles: list[str],
+    candidate_books: list[dict[str, Any]],
+    store: Store,
+    conversation_context: str = "",
+    *,
+    rec_want: str | None = None,
+    rec_avoid: str | None = None,
+    read_taste_summary: str = "",
+) -> tuple[RecommendOut | None, bool]:
+    prompt_candidates = candidate_books[:10]
+    candidates_text = "\n".join(
+        f"- id={b['id']}: {b['title']} by {b['author']}\n"
+        f"  Genres: {b.get('genres', '') or 'unknown'}\n"
+        f"  Description: {(b.get('description') or 'No description.')[:400]}"
+        for b in prompt_candidates
+    )
+    valid_ids = {b["id"] for b in prompt_candidates}
+    ctx = _truncate(conversation_context) if conversation_context else ""
+    constraint_lines = []
+    if rec_want:
+        constraint_lines.append(f"rec_want: {rec_want}")
+    if rec_avoid:
+        constraint_lines.append(f"rec_avoid: {rec_avoid}")
+    constraints = "\n".join(constraint_lines) or "(none specified)"
+
+    user_prompt = (
+        f"{ctx}\n\n"
+        f"---\n"
+        f"Their latest message: {user_msg}\n"
+        f"Constraints:\n{constraints}\n"
+        f"Books they've read (titles): {', '.join(read_titles) or 'none yet'}\n"
+        f"Reading taste (use for fit): {read_taste_summary or 'not summarized'}\n"
+        f"Candidate books (pick 2-3 ONLY from these {len(prompt_candidates)} IDs — each must be a different book):\n{candidates_text}"
+    )
+
+    def validate_ids(out: RecommendOut) -> RecommendOut:
+        invalid = [bid for bid in out.book_ids if bid not in valid_ids]
+        if invalid:
+            raise ValueError(f"book_ids not in candidates: {invalid}")
+        note_ids = {n.book_id for n in out.book_notes}
+        bad_notes = [bid for bid in note_ids if bid not in valid_ids]
+        if bad_notes:
+            raise ValueError(f"book_notes ids not in candidates: {bad_notes}")
+        missing_notes = [bid for bid in out.book_ids if bid not in note_ids]
+        if missing_notes:
+            raise ValueError(f"book_notes missing for book_ids: {missing_notes}")
+        if not out.intro and not out.reasoning:
+            raise ValueError("intro is required")
+        if not out.intro:
+            out.intro = out.reasoning
+        return out
+
+    result, failed = await parse_with_retry(
+        get_recommend_system(),
+        user_prompt,
+        RecommendOut,
+        post_validate=validate_ids,
+        max_retries=1,
+    )
+    if result:
+        await store.validate_book_ids(result.book_ids)
+    return result, failed

@@ -1,0 +1,10 @@
+INFO:     Started server process [59389]
+INFO:     Waiting for application startup.
+INFO:sentence_transformers.base.model:No device provided, using mps
+INFO:sentence_transformers.base.model:Loading SentenceTransformer model from /Users/aureliomiranda/.cache/modelscope/hub/models/sentence-transformers/all-MiniLM-L6-v2.
+Loading embedding model (cached locally after first run)...
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 8281.83it/s]
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+TomeWhisperer ready — 80000 books in database
+INFO:     127.0.0.1:65457 - "GET /health HTTP/1.1" 200 OK

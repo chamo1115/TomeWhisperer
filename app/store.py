@@ -1,0 +1,899 @@
+"""SQLite storage layer for books, users, lists, and interactions."""
+
+from __future__ import annotations
+
+import json
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+import aiosqlite
+import numpy as np
+
+from app.catalog_hygiene import filter_catalog_rows
+from app.list_match_utils import title_matches_query
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "tomewhisperer.db"
+
+
+def get_db_path() -> Path:
+    return Path(os.getenv("DATABASE_PATH", DEFAULT_DB_PATH))
+
+
+def embedding_to_blob(vec: np.ndarray) -> bytes:
+    return vec.astype(np.float32).tobytes()
+
+
+def blob_to_embedding(blob: bytes) -> np.ndarray:
+    return np.frombuffer(blob, dtype=np.float32)
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS books (
+    id INTEGER PRIMARY KEY,
+    goodreads_id INTEGER,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    isbn13 TEXT,
+    genres TEXT,
+    avg_rating REAL,
+    page_count INTEGER,
+    description TEXT,
+    embedding BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    phone TEXT PRIMARY KEY,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    profile_json TEXT DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS read_list (
+    user_phone TEXT,
+    book_id INTEGER,
+    finished_at DATETIME,
+    rating INTEGER,
+    PRIMARY KEY (user_phone, book_id),
+    FOREIGN KEY (book_id) REFERENCES books(id)
+);
+
+CREATE TABLE IF NOT EXISTS want_list (
+    user_phone TEXT,
+    book_id INTEGER,
+    added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_phone, book_id),
+    FOREIGN KEY (book_id) REFERENCES books(id)
+);
+
+CREATE TABLE IF NOT EXISTS read_list_custom (
+    user_phone TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT,
+    finished_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_phone, title)
+);
+
+CREATE TABLE IF NOT EXISTS interactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_phone TEXT,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+    user_msg TEXT,
+    intent TEXT,
+    bot_msg TEXT,
+    book_ids_recommended TEXT,
+    latency_ms INTEGER,
+    parse_fail BOOL DEFAULT 0,
+    affiliate_clicked BOOL DEFAULT 0
+);
+"""
+
+
+class Store:
+    def __init__(self, db_path: Path | None = None):
+        self.db_path = db_path or get_db_path()
+
+    async def connect(self) -> aiosqlite.Connection:
+        """Open a connection (caller must close). Prefer `connection()` context manager."""
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = await aiosqlite.connect(self.db_path)
+        conn.row_factory = aiosqlite.Row
+        await conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    @asynccontextmanager
+    async def connection(self) -> AsyncIterator[aiosqlite.Connection]:
+        async with aiosqlite.connect(self.db_path) as conn:
+            conn.row_factory = aiosqlite.Row
+            await conn.execute("PRAGMA foreign_keys = ON")
+            yield conn
+
+    async def init_schema(self) -> None:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        async with self.connection() as conn:
+            await conn.executescript(SCHEMA)
+            await self._migrate_interactions(conn)
+            await conn.commit()
+
+    async def _migrate_interactions(self, conn: aiosqlite.Connection) -> None:
+        cur = await conn.execute("PRAGMA table_info(interactions)")
+        columns = {row[1] for row in await cur.fetchall()}
+        migrations: list[tuple[str, str]] = [
+            ("node_timings_ms", "TEXT"),
+            ("action_plan_json", "TEXT"),
+            ("entities_json", "TEXT"),
+            ("user_feedback", "TEXT"),
+            ("weak_match", "BOOL DEFAULT 0"),
+            ("discuss_guard_triggered", "BOOL DEFAULT 0"),
+        ]
+        for col, col_type in migrations:
+            if col not in columns:
+                await conn.execute(f"ALTER TABLE interactions ADD COLUMN {col} {col_type}")
+        if "read_list_custom" not in {
+            row[0] for row in await (await conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )).fetchall()
+        }:
+            await conn.execute(
+                """
+                CREATE TABLE read_list_custom (
+                    user_phone TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    author TEXT,
+                    finished_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (user_phone, title)
+                )
+                """
+            )
+
+    async def book_exists(self, book_id: int) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute("SELECT 1 FROM books WHERE id = ?", (book_id,))
+            return await cur.fetchone() is not None
+
+    async def validate_book_ids(self, book_ids: list[int]) -> list[int]:
+        if not book_ids:
+            return []
+        async with self.connection() as conn:
+            placeholders = ",".join("?" * len(book_ids))
+            cur = await conn.execute(
+                f"SELECT id FROM books WHERE id IN ({placeholders})",
+                book_ids,
+            )
+            valid = {row["id"] for row in await cur.fetchall()}
+        missing = set(book_ids) - valid
+        if missing:
+            raise ValueError(f"Invalid book_ids not in books table: {sorted(missing)}")
+        return book_ids
+
+    async def get_or_create_user(self, phone: str) -> dict[str, Any]:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT phone, created_at, profile_json FROM users WHERE phone = ?",
+                (phone,),
+            )
+            row = await cur.fetchone()
+            if row:
+                return {
+                    "phone": row["phone"],
+                    "created_at": row["created_at"],
+                    "profile_json": json.loads(row["profile_json"] or "{}"),
+                }
+            await conn.execute(
+                "INSERT INTO users (phone) VALUES (?)",
+                (phone,),
+            )
+            await conn.commit()
+            return {"phone": phone, "created_at": datetime.utcnow().isoformat(), "profile_json": {}}
+
+    async def update_profile(self, phone: str, profile: dict[str, Any]) -> None:
+        async with self.connection() as conn:
+            await conn.execute(
+                "UPDATE users SET profile_json = ? WHERE phone = ?",
+                (json.dumps(profile), phone),
+            )
+            await conn.commit()
+
+    async def get_read_list(self, phone: str) -> list[dict[str, Any]]:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT b.id, b.title, b.author, b.isbn13, r.finished_at, r.rating
+                FROM read_list r
+                JOIN books b ON b.id = r.book_id
+                WHERE r.user_phone = ?
+                ORDER BY r.finished_at DESC
+                """,
+                (phone,),
+            )
+            catalog_rows = [dict(row) for row in await cur.fetchall()]
+
+            cur = await conn.execute(
+                """
+                SELECT NULL AS id, title, COALESCE(author, 'Unknown') AS author,
+                       NULL AS isbn13, finished_at, NULL AS rating
+                FROM read_list_custom
+                WHERE user_phone = ?
+                ORDER BY finished_at DESC
+                """,
+                (phone,),
+            )
+            custom_rows = [dict(row) for row in await cur.fetchall()]
+
+        combined = catalog_rows + custom_rows
+        combined.sort(key=lambda r: r.get("finished_at") or "", reverse=True)
+        return combined
+
+    async def get_want_list(self, phone: str) -> list[dict[str, Any]]:
+        await self.prune_want_list_read_overlap(phone)
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT b.id, b.title, b.author, b.isbn13, w.added_at
+                FROM want_list w
+                JOIN books b ON b.id = w.book_id
+                WHERE w.user_phone = ?
+                ORDER BY w.added_at DESC
+                """,
+                (phone,),
+            )
+            rows = await cur.fetchall()
+            return [dict(row) for row in rows]
+
+    async def get_want_list_ids(self, phone: str) -> list[int]:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT book_id FROM want_list WHERE user_phone = ?",
+                (phone,),
+            )
+            return [row["book_id"] for row in await cur.fetchall()]
+
+    async def is_on_read_list(self, phone: str, book_id: int) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT 1 FROM read_list WHERE user_phone = ? AND book_id = ?",
+                (phone, book_id),
+            )
+            return await cur.fetchone() is not None
+
+    async def is_on_want_list(self, phone: str, book_id: int) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT 1 FROM want_list WHERE user_phone = ? AND book_id = ?",
+                (phone, book_id),
+            )
+            return await cur.fetchone() is not None
+
+    async def has_custom_read_title(self, phone: str, title: str) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT 1 FROM read_list_custom
+                WHERE user_phone = ? AND LOWER(title) = LOWER(?)
+                """,
+                (phone, title),
+            )
+            return await cur.fetchone() is not None
+
+    async def prune_want_list_read_overlap(self, phone: str) -> int:
+        """Drop want-list rows already on read list (by book_id or matching title)."""
+        removed = 0
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                DELETE FROM want_list
+                WHERE user_phone = ?
+                  AND book_id IN (
+                    SELECT book_id FROM read_list WHERE user_phone = ?
+                  )
+                """,
+                (phone, phone),
+            )
+            removed += cur.rowcount
+
+            cur = await conn.execute(
+                """
+                SELECT b.title FROM read_list r
+                JOIN books b ON b.id = r.book_id
+                WHERE r.user_phone = ?
+                """,
+                (phone,),
+            )
+            read_titles = [row["title"] for row in await cur.fetchall()]
+            cur = await conn.execute(
+                "SELECT title FROM read_list_custom WHERE user_phone = ?",
+                (phone,),
+            )
+            read_titles.extend(row["title"] for row in await cur.fetchall())
+
+            if read_titles:
+                cur = await conn.execute(
+                    """
+                    SELECT w.book_id, b.title
+                    FROM want_list w
+                    JOIN books b ON b.id = w.book_id
+                    WHERE w.user_phone = ?
+                    """,
+                    (phone,),
+                )
+                for want_row in await cur.fetchall():
+                    for read_title in read_titles:
+                        if title_matches_query(read_title, want_row["title"]):
+                            cur = await conn.execute(
+                                """
+                                DELETE FROM want_list
+                                WHERE user_phone = ? AND book_id = ?
+                                """,
+                                (phone, want_row["book_id"]),
+                            )
+                            removed += cur.rowcount
+                            break
+
+            await conn.commit()
+        return removed
+
+    async def remove_want_for_read_book(self, phone: str, book_id: int) -> bool:
+        """Remove want rows for this read book (exact id or same title, different edition)."""
+        async with self.connection() as conn:
+            cur = await conn.execute("SELECT title FROM books WHERE id = ?", (book_id,))
+            row = await cur.fetchone()
+            read_title = row["title"] if row else ""
+
+            cur = await conn.execute(
+                """
+                SELECT w.book_id, b.title
+                FROM want_list w
+                JOIN books b ON b.id = w.book_id
+                WHERE w.user_phone = ?
+                """,
+                (phone,),
+            )
+            want_rows = await cur.fetchall()
+
+            ids_to_remove: set[int] = set()
+            for want_row in want_rows:
+                wid = want_row["book_id"]
+                if wid == book_id:
+                    ids_to_remove.add(wid)
+                elif read_title and title_matches_query(read_title, want_row["title"]):
+                    ids_to_remove.add(wid)
+
+            removed = False
+            for wid in ids_to_remove:
+                cur = await conn.execute(
+                    "DELETE FROM want_list WHERE user_phone = ? AND book_id = ?",
+                    (phone, wid),
+                )
+                if cur.rowcount > 0:
+                    removed = True
+            await conn.commit()
+        return removed
+
+    async def add_to_read_list(
+        self,
+        phone: str,
+        book_id: int,
+        rating: int | None = None,
+    ) -> tuple[bool, bool]:
+        """Returns (newly_added, removed_from_want)."""
+        async with self.connection() as conn:
+            if await self.is_on_read_list(phone, book_id):
+                return False, False
+            await conn.execute(
+                """
+                INSERT INTO read_list (user_phone, book_id, finished_at, rating)
+                VALUES (?, ?, ?, ?)
+                """,
+                (phone, book_id, datetime.utcnow().isoformat(), rating),
+            )
+            await conn.commit()
+        removed = await self.remove_want_for_read_book(phone, book_id)
+        return True, removed
+
+    async def add_custom_read(
+        self,
+        phone: str,
+        title: str,
+        author: str | None = None,
+    ) -> bool:
+        """Returns True if newly added, False if that custom title already exists."""
+        async with self.connection() as conn:
+            if await self.has_custom_read_title(phone, title):
+                return False
+            await conn.execute(
+                """
+                INSERT INTO read_list_custom (user_phone, title, author, finished_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (phone, title, author, datetime.utcnow().isoformat()),
+            )
+            await conn.commit()
+        await self.remove_want_matching_title(phone, title)
+        return True
+
+    async def remove_want_matching_title(self, phone: str, title: str) -> bool:
+        """Remove want-list rows whose catalog title matches the given title."""
+        if not title.strip():
+            return False
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT w.book_id, b.title
+                FROM want_list w
+                JOIN books b ON b.id = w.book_id
+                WHERE w.user_phone = ?
+                """,
+                (phone,),
+            )
+            removed = False
+            for row in await cur.fetchall():
+                if title_matches_query(title, row["title"]):
+                    cur = await conn.execute(
+                        "DELETE FROM want_list WHERE user_phone = ? AND book_id = ?",
+                        (phone, row["book_id"]),
+                    )
+                    if cur.rowcount > 0:
+                        removed = True
+            await conn.commit()
+        return removed
+
+    async def add_to_want_list(self, phone: str, book_id: int) -> str:
+        """
+        Returns:
+            'added' — newly saved to want list
+            'already_want' — duplicate on want list
+            'on_read_list' — already finished; not added to want
+        """
+        if await self.is_on_read_list(phone, book_id):
+            return "on_read_list"
+        if await self.is_on_want_list(phone, book_id):
+            return "already_want"
+        async with self.connection() as conn:
+            await conn.execute(
+                """
+                INSERT INTO want_list (user_phone, book_id)
+                VALUES (?, ?)
+                """,
+                (phone, book_id),
+            )
+            await conn.commit()
+        return "added"
+
+    async def remove_from_want_list(self, phone: str, book_id: int) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM want_list WHERE user_phone = ? AND book_id = ?",
+                (phone, book_id),
+            )
+            await conn.commit()
+            return cur.rowcount > 0
+
+    async def remove_from_read_list(self, phone: str, book_id: int) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM read_list WHERE user_phone = ? AND book_id = ?",
+                (phone, book_id),
+            )
+            await conn.commit()
+            return cur.rowcount > 0
+
+    async def remove_custom_read(self, phone: str, title: str) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM read_list_custom WHERE user_phone = ? AND LOWER(title) = LOWER(?)",
+                (phone, title),
+            )
+            await conn.commit()
+            return cur.rowcount > 0
+
+    async def get_book_by_id(self, book_id: int) -> dict[str, Any] | None:
+        async with self.connection() as conn:
+            cur = await conn.execute("SELECT * FROM books WHERE id = ?", (book_id,))
+            row = await cur.fetchone()
+            return dict(row) if row else None
+
+    async def get_books_by_ids(self, book_ids: list[int]) -> list[dict[str, Any]]:
+        if not book_ids:
+            return []
+        async with self.connection() as conn:
+            placeholders = ",".join("?" * len(book_ids))
+            cur = await conn.execute(
+                f"SELECT * FROM books WHERE id IN ({placeholders})",
+                book_ids,
+            )
+            rows = await cur.fetchall()
+            by_id = {row["id"]: dict(row) for row in rows}
+            return [by_id[bid] for bid in book_ids if bid in by_id]
+
+    async def search_books_by_title_author(
+        self,
+        title: str | None = None,
+        author: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        async with self.connection() as conn:
+            conditions: list[str] = []
+            params: list[Any] = []
+            order_params: list[Any] = []
+            if title:
+                title_lower = title.lower()
+                conditions.append("LOWER(title) LIKE ?")
+                params.append(f"%{title_lower}%")
+                order_params.extend([title_lower, f"{title_lower}%"])
+            if author:
+                conditions.append("LOWER(author) LIKE ?")
+                params.append(f"%{author.lower()}%")
+            if not conditions:
+                return []
+            where = " AND ".join(conditions)
+            order_clause = ""
+            if title:
+                order_clause = """
+                    ORDER BY
+                        CASE
+                            WHEN LOWER(title) = ? THEN 0
+                            WHEN LOWER(title) LIKE ? THEN 1
+                            ELSE 2
+                        END,
+                        LENGTH(title) ASC,
+                        avg_rating IS NULL,
+                        avg_rating DESC
+                """
+            else:
+                order_clause = "ORDER BY avg_rating IS NULL, avg_rating DESC"
+            cur = await conn.execute(
+                f"SELECT * FROM books WHERE {where} {order_clause} LIMIT ?",
+                (*params, *order_params, limit),
+            )
+            return [dict(row) for row in await cur.fetchall()]
+
+    async def fetch_rating_pool(
+        self,
+        exclude_ids: set[int] | None = None,
+        pool_size: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Load top-rated catalog rows (with embeddings) for retrieve pipeline."""
+        exclude_ids = exclude_ids or set()
+        if pool_size is None:
+            pool_size = int(os.getenv("VECTOR_CANDIDATE_POOL", "25000"))
+        async with self.connection() as conn:
+            if exclude_ids and len(exclude_ids) < 400:
+                placeholders = ",".join("?" * len(exclude_ids))
+                sql = f"""
+                    SELECT id, title, author, isbn13, genres, avg_rating, description, embedding
+                    FROM books
+                    WHERE id NOT IN ({placeholders})
+                    ORDER BY avg_rating IS NULL, avg_rating DESC
+                    LIMIT ?
+                """
+                params: tuple[Any, ...] = (*exclude_ids, pool_size)
+            else:
+                sql = """
+                    SELECT id, title, author, isbn13, genres, avg_rating, description, embedding
+                    FROM books
+                    ORDER BY avg_rating IS NULL, avg_rating DESC
+                    LIMIT ?
+                """
+                params = (pool_size,)
+            cur = await conn.execute(sql, params)
+            rows = await cur.fetchall()
+
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            bid = row["id"]
+            if bid in exclude_ids:
+                continue
+            out.append(dict(row))
+        return filter_catalog_rows(out)
+
+    async def vector_search(
+        self,
+        query_embedding: np.ndarray,
+        exclude_ids: set[int] | None = None,
+        top_k: int = 20,
+    ) -> list[dict[str, Any]]:
+        exclude_ids = exclude_ids or set()
+        pool_size = int(os.getenv("VECTOR_CANDIDATE_POOL", "25000"))
+        async with self.connection() as conn:
+            if exclude_ids and len(exclude_ids) < 400:
+                placeholders = ",".join("?" * len(exclude_ids))
+                sql = f"""
+                    SELECT id, title, author, isbn13, genres, avg_rating, description, embedding
+                    FROM books
+                    WHERE id NOT IN ({placeholders})
+                    ORDER BY avg_rating IS NULL, avg_rating DESC
+                    LIMIT ?
+                """
+                params: tuple[Any, ...] = (*exclude_ids, pool_size)
+            else:
+                sql = """
+                    SELECT id, title, author, isbn13, genres, avg_rating, description, embedding
+                    FROM books
+                    ORDER BY avg_rating IS NULL, avg_rating DESC
+                    LIMIT ?
+                """
+                params = (pool_size,)
+            cur = await conn.execute(sql, params)
+            rows = await cur.fetchall()
+
+        if not rows:
+            return []
+
+        ids: list[int] = []
+        embeddings: list[np.ndarray] = []
+        meta: list[dict[str, Any]] = []
+        for row in rows:
+            bid = row["id"]
+            if bid in exclude_ids:
+                continue
+            ids.append(bid)
+            embeddings.append(blob_to_embedding(row["embedding"]))
+            meta.append(
+                {
+                    "id": bid,
+                    "title": row["title"],
+                    "author": row["author"],
+                    "isbn13": row["isbn13"],
+                    "genres": row["genres"],
+                    "avg_rating": row["avg_rating"],
+                    "description": row["description"],
+                }
+            )
+
+        if not embeddings:
+            return []
+
+        matrix = np.vstack(embeddings)
+        query = query_embedding.astype(np.float32)
+        query_norm = query / (np.linalg.norm(query) + 1e-8)
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True) + 1e-8
+        sims = (matrix / norms) @ query_norm
+        top_indices = np.argsort(sims)[::-1][:top_k]
+
+        results = []
+        for idx in top_indices:
+            book = meta[idx].copy()
+            book["score"] = float(sims[idx])
+            results.append(book)
+        return results
+
+    async def log_interaction(
+        self,
+        phone: str,
+        user_msg: str,
+        intent: str,
+        bot_msg: str,
+        book_ids_recommended: list[int] | None = None,
+        latency_ms: int | None = None,
+        parse_fail: bool = False,
+        node_timings_ms: dict[str, int] | None = None,
+        *,
+        action_plan: list[str] | None = None,
+        entities: dict[str, Any] | None = None,
+        user_feedback: str | None = None,
+        weak_match: bool = False,
+        discuss_guard_triggered: bool = False,
+    ) -> int:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO interactions
+                    (user_phone, user_msg, intent, bot_msg, book_ids_recommended,
+                     latency_ms, parse_fail, node_timings_ms, action_plan_json,
+                     entities_json, user_feedback, weak_match, discuss_guard_triggered)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    phone,
+                    user_msg,
+                    intent,
+                    bot_msg,
+                    json.dumps(book_ids_recommended or []),
+                    latency_ms,
+                    int(parse_fail),
+                    json.dumps(node_timings_ms or {}),
+                    json.dumps(action_plan or []),
+                    json.dumps(entities or {}),
+                    user_feedback,
+                    int(weak_match),
+                    int(discuss_guard_triggered),
+                ),
+            )
+            await conn.commit()
+            return cur.lastrowid or 0
+
+    async def flag_last_interaction_feedback(self, phone: str, feedback: str) -> int | None:
+        """Attach user feedback to the most recent turn (not the feedback message itself)."""
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT id FROM interactions
+                WHERE user_phone = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (phone,),
+            )
+            row = await cur.fetchone()
+            if not row:
+                return None
+            interaction_id = row["id"]
+            await conn.execute(
+                "UPDATE interactions SET user_feedback = ? WHERE id = ?",
+                (feedback, interaction_id),
+            )
+            await conn.commit()
+            return interaction_id
+
+    async def get_interaction_metrics(self) -> dict[str, Any]:
+        """Aggregate stats for dashboard / review script."""
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    COALESCE(AVG(parse_fail), 0) AS parse_fail_rate,
+                    COALESCE(AVG(latency_ms), 0) AS avg_latency_ms,
+                    COALESCE(SUM(CASE WHEN user_feedback IS NOT NULL THEN 1 ELSE 0 END), 0)
+                        AS feedback_count,
+                    COALESCE(SUM(CASE WHEN weak_match = 1 THEN 1 ELSE 0 END), 0)
+                        AS weak_match_count,
+                    COALESCE(SUM(CASE WHEN discuss_guard_triggered = 1 THEN 1 ELSE 0 END), 0)
+                        AS discuss_guard_count
+                FROM interactions
+                """
+            )
+            summary = dict(await cur.fetchone())
+
+            cur = await conn.execute(
+                """
+                SELECT latency_ms FROM interactions
+                WHERE latency_ms IS NOT NULL
+                ORDER BY latency_ms
+                """
+            )
+            latencies = [r["latency_ms"] for r in await cur.fetchall()]
+            if latencies:
+                p95_idx = max(0, int(len(latencies) * 0.95) - 1)
+                summary["p95_latency_ms"] = latencies[p95_idx]
+            else:
+                summary["p95_latency_ms"] = 0
+
+            cur = await conn.execute(
+                """
+                SELECT intent, COUNT(*) AS cnt FROM interactions
+                GROUP BY intent ORDER BY cnt DESC
+                """
+            )
+            summary["by_intent"] = {r["intent"]: r["cnt"] for r in await cur.fetchall()}
+
+            cur = await conn.execute(
+                """
+                SELECT action_plan_json, COUNT(*) AS cnt FROM interactions
+                WHERE action_plan_json IS NOT NULL AND action_plan_json != '[]'
+                GROUP BY action_plan_json
+                ORDER BY cnt DESC
+                LIMIT 15
+                """
+            )
+            summary["by_action_plan"] = {
+                r["action_plan_json"]: r["cnt"] for r in await cur.fetchall()
+            }
+
+            return summary
+
+    async def list_interactions(
+        self,
+        *,
+        limit: int = 50,
+        phone: str | None = None,
+        feedback_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if phone:
+            clauses.append("user_phone = ?")
+            params.append(phone)
+        if feedback_only:
+            clauses.append("user_feedback IS NOT NULL")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                f"""
+                SELECT id, user_phone, timestamp, user_msg, intent, bot_msg,
+                       book_ids_recommended, latency_ms, parse_fail, node_timings_ms,
+                       action_plan_json, entities_json, user_feedback,
+                       weak_match, discuss_guard_triggered
+                FROM interactions
+                {where}
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                params,
+            )
+            rows = await cur.fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["book_ids_recommended"] = json.loads(item.get("book_ids_recommended") or "[]")
+            item["node_timings_ms"] = json.loads(item.get("node_timings_ms") or "{}")
+            item["action_plan"] = json.loads(item.get("action_plan_json") or "[]")
+            item["entities"] = json.loads(item.get("entities_json") or "{}")
+            out.append(item)
+        return out
+
+    async def get_recent_interactions(self, phone: str, limit: int = 6) -> list[dict[str, Any]]:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT user_msg, bot_msg, intent, book_ids_recommended
+                FROM interactions
+                WHERE user_phone = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (phone, limit),
+            )
+            rows = await cur.fetchall()
+
+        out: list[dict[str, Any]] = []
+        for row in reversed(rows):
+            out.append(
+                {
+                    "user_msg": row["user_msg"],
+                    "bot_msg": row["bot_msg"],
+                    "intent": row["intent"],
+                    "book_ids_recommended": json.loads(row["book_ids_recommended"] or "[]"),
+                }
+            )
+        return out
+
+    async def get_last_recommendations(self, phone: str) -> list[int]:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT book_ids_recommended FROM interactions
+                WHERE user_phone = ? AND book_ids_recommended IS NOT NULL AND book_ids_recommended != '[]'
+                ORDER BY id DESC LIMIT 1
+                """,
+                (phone,),
+            )
+            row = await cur.fetchone()
+            if not row or not row["book_ids_recommended"]:
+                return []
+            return json.loads(row["book_ids_recommended"])
+
+    async def get_prior_recommended_books(self, phone: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        """All books recommended in recent turns (for session work exclusion)."""
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT book_ids_recommended FROM interactions
+                WHERE user_phone = ?
+                  AND book_ids_recommended IS NOT NULL
+                  AND book_ids_recommended != '[]'
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (phone, limit),
+            )
+            rows = await cur.fetchall()
+
+        all_ids: list[int] = []
+        seen: set[int] = set()
+        for row in rows:
+            for bid in json.loads(row["book_ids_recommended"] or "[]"):
+                if bid not in seen:
+                    all_ids.append(int(bid))
+                    seen.add(int(bid))
+        if not all_ids:
+            return []
+        return await self.get_books_by_ids(all_ids)
+
+    async def count_books(self) -> int:
+        async with self.connection() as conn:
+            cur = await conn.execute("SELECT COUNT(*) AS cnt FROM books")
+            row = await cur.fetchone()
+            return row["cnt"] if row else 0

@@ -1,0 +1,136 @@
+"""Rank catalog search hits so batch/single log picks the right edition."""
+
+from __future__ import annotations
+
+import difflib
+import re
+from typing import Any
+
+
+def parse_title_author(fragment: str) -> tuple[str, str | None]:
+    """Parse 'Title by Author' from one list segment."""
+    fragment = fragment.strip()
+    m = re.match(r"^(.+?)\s+by\s+(.+?)$", fragment, re.IGNORECASE)
+    if m:
+        return m.group(1).strip(" \"'"), m.group(2).strip(" \"'")
+    return fragment, None
+
+
+def _normalize(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+
+def _strip_articles(s: str) -> str:
+    return re.sub(r"^(the|a|an)\s+", "", s.lower().strip())
+
+
+def _fuzzy_ratio(a: str, b: str) -> float:
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, _normalize(a), _normalize(b)).ratio()
+
+
+def _series_number(title: str) -> int | None:
+    m = re.search(r"#\s*(\d+)", title)
+    if m:
+        return int(m.group(1))
+    m = re.search(r",\s*book\s+(\d+)", title, re.I)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def score_title_match(
+    query_title: str,
+    query_author: str | None,
+    book: dict[str, Any],
+) -> float:
+    """Higher is better. General heuristics — no per-title alias table."""
+    title = book.get("title") or ""
+    author = book.get("author") or ""
+    qn = _normalize(query_title)
+    tn = _normalize(title)
+    q_core = _strip_articles(qn)
+    t_core = _strip_articles(tn)
+    score = 0.0
+
+    if qn == tn or q_core == t_core:
+        score += 120.0
+    elif tn.startswith(qn) or t_core.startswith(q_core):
+        extra_chars = max(0, len(tn) - len(qn))
+        score += 92.0 - min(extra_chars * 1.5, 45.0)
+    elif tn.endswith(qn) and len(tn) > len(qn) + 2:
+        # Query is only the tail of a longer title (e.g. Ishmael → Call Me Ishmael).
+        score += 18.0
+        score -= 55.0
+    elif qn in tn:
+        score += 38.0
+        score -= min(8.0 * (len(tn.split()) - len(qn.split())), 40.0)
+    else:
+        score += _fuzzy_ratio(query_title, title) * 65.0
+        first_word = tn.split()[0] if tn else ""
+        if len(qn) >= 4:
+            score += _fuzzy_ratio(query_title, first_word) * 35.0
+
+    q_words = len(qn.split())
+    t_words = len(tn.split())
+    if t_words == q_words:
+        score += 18.0
+    elif t_words >= q_words + 2:
+        score -= 20.0
+    elif t_words > q_words + 1:
+        score -= 14.0 * (t_words - q_words - 1)
+
+    len_gap = abs(len(tn) - len(qn))
+    if len_gap > 12:
+        score -= min(len_gap * 0.6, 30.0)
+
+    if query_author:
+        qan = _normalize(query_author)
+        an = _normalize(author)
+        if qan in an or an.startswith(qan) or _fuzzy_ratio(query_author, author) > 0.82:
+            score += 55.0
+        else:
+            score -= 65.0
+
+    query_vol = _series_number(query_title)
+    vol = _series_number(title)
+    if query_vol is None and vol is not None:
+        if vol == 1:
+            score += 12.0
+        else:
+            score -= 22.0 * (vol - 1)
+    elif query_vol is not None and vol == query_vol:
+        score += 28.0
+
+    rating = book.get("avg_rating")
+    if rating:
+        score += float(rating) * 3.0
+
+    return score
+
+
+def pick_best_match(
+    query_title: str,
+    matches: list[dict[str, Any]],
+    query_author: str | None = None,
+) -> dict[str, Any] | None:
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0]
+    ranked = sorted(
+        matches,
+        key=lambda b: score_title_match(query_title, query_author, b),
+        reverse=True,
+    )
+    best = ranked[0]
+    second = ranked[1] if len(ranked) > 1 else None
+    if second:
+        gap = score_title_match(query_title, query_author, best) - score_title_match(
+            query_title, query_author, second
+        )
+        threshold = 4.0 if query_author else 8.0
+        if gap < threshold:
+            return None
+    return best

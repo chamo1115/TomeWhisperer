@@ -1,0 +1,175 @@
+"""Use read-list history to steer vector search and recommendation prompts."""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import Any
+
+import numpy as np
+
+from app.store import Store, blob_to_embedding
+
+
+def wants_rec_from_reading_history(user_msg: str) -> bool:
+    """User wants new picks informed by books they have read — not a list display."""
+    import re
+
+    from app.discuss_utils import looks_like_justify_prior_pick, refers_to_prior_recommendation
+
+    lower = user_msg.lower()
+    if looks_like_justify_prior_pick(user_msg):
+        return False
+    if refers_to_prior_recommendation(user_msg):
+        return False
+    if "this recommendation" in lower or "your recommendation" in lower:
+        return False
+    if lower.strip().startswith(("is this ", "is that ", "does this ", "does that ")):
+        return False
+
+    history_signals = (
+        "using my list",
+        "use my list",
+        "my read list",
+        "read books",
+        "books i've read",
+        "books i have read",
+        "from my reading",
+        "from what i've read",
+        "from what i have read",
+        "based on my",
+        "based on what i",
+        "learn from my",
+        "according to my taste",
+        "knowing what i",
+    )
+    rec_signals = (
+        r"\brecommend\b",
+        "suggest",
+        "what should i read",
+        "what can i read",
+        "what to read",
+        "what book should i read",
+        "which book should i read",
+        "read next",
+        "next book",
+        "another book",
+        "another recommendation",
+        "pick for me",
+        "help me choose",
+        "give me a book",
+    )
+    has_history = any(s in lower for s in history_signals) or any(
+        s in lower
+        for s in (
+            "completed list",
+            "current list",
+            "my reads",
+            "reading history",
+            "what i've read",
+            "what i have read",
+        )
+    )
+    has_rec = any(
+        re.search(p, lower) if p.startswith(r"\b") else p in lower for p in rec_signals
+    )
+    if has_history and has_rec:
+        return True
+    # Implicit: "what book should I read next based on my completed list" (no "recommend")
+    if has_rec and any(s in lower for s in ("based on", "from my", "completed", "read list")):
+        return True
+    if "what book" in lower and "read" in lower and not _looks_like_list_display(lower):
+        return True
+    return False
+
+
+def _looks_like_list_display(msg: str) -> bool:
+    import re
+
+    if re.search(r"\b(list|show|display)\s+(my\s+)?(read|want|saved)", msg):
+        return True
+    if "list my" in msg or "show my" in msg or "can you list" in msg:
+        return True
+    return False
+
+
+async def build_read_taste_context(
+    store: Store,
+    read_list: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """
+    Summarize logged reads for retrieval + recommend prompts.
+    No extra LLM calls — uses catalog metadata when book_id is present.
+    """
+    catalog_ids = [int(b["id"]) for b in read_list if b.get("id")]
+    catalog_books = await store.get_books_by_ids(catalog_ids) if catalog_ids else []
+    custom = [b for b in read_list if not b.get("id")]
+
+    titles: list[str] = []
+    authors: list[str] = []
+    genre_counts: Counter[str] = Counter()
+
+    for book in catalog_books:
+        titles.append(book["title"])
+        authors.append(book["author"])
+        raw = (book.get("genres") or "").replace(",", " ")
+        for g in raw.split():
+            g = g.strip().lower()
+            if g and len(g) > 2:
+                genre_counts[g] += 1
+
+    for book in custom:
+        titles.append(book["title"])
+        if book.get("author") and book["author"] != "Unknown":
+            authors.append(book["author"])
+
+    top_genres = [g for g, _ in genre_counts.most_common(6)]
+    lines: list[str] = []
+    search_lines: list[str] = []
+    if titles:
+        lines.append("Titles read: " + "; ".join(titles[:12]))
+    if authors:
+        unique_authors = list(dict.fromkeys(authors))[:8]
+        lines.append("Authors enjoyed: " + ", ".join(unique_authors))
+        search_lines.append("Authors enjoyed: " + ", ".join(unique_authors))
+    if top_genres:
+        lines.append("Recurring genres: " + ", ".join(top_genres))
+        search_lines.append("Recurring genres: " + ", ".join(top_genres))
+
+    return {
+        "titles": titles,
+        "authors": authors,
+        "top_genres": top_genres,
+        "summary": ". ".join(lines),
+        "search_summary": ". ".join(search_lines),
+        "catalog_books": catalog_books,
+    }
+
+
+def blend_query_with_read_embeddings(
+    query_vec: np.ndarray,
+    catalog_books: list[dict[str, Any]],
+    *,
+    read_weight: float = 0.35,
+) -> np.ndarray:
+    """Blend search vector toward mean embedding of books the user has read."""
+    if not catalog_books:
+        return query_vec
+
+    vectors: list[np.ndarray] = []
+    for book in catalog_books:
+        blob = book.get("embedding")
+        if blob:
+            vectors.append(blob_to_embedding(blob))
+
+    if not vectors:
+        return query_vec
+
+    mean_read = np.mean(np.vstack(vectors), axis=0).astype(np.float32)
+    norm = np.linalg.norm(mean_read) + 1e-8
+    mean_read = mean_read / norm
+
+    q = query_vec.astype(np.float32)
+    q = q / (np.linalg.norm(q) + 1e-8)
+    blended = (1.0 - read_weight) * q + read_weight * mean_read
+    blended = blended / (np.linalg.norm(blended) + 1e-8)
+    return blended
