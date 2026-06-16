@@ -1,0 +1,35 @@
+{
+  "table": "books_ol",
+  "fields": {
+    "description": {
+      "filled": 13112,
+      "pct": 87.4
+    },
+    "subjects": {
+      "filled": 15000,
+      "pct": 100.0
+    },
+    "genres": {
+      "filled": 15000,
+      "pct": 100.0
+    },
+    "first_publish_year": {
+      "filled": 14992,
+      "pct": 99.9
+    },
+    "avg_rating": {
+      "filled": 13727,
+      "pct": 91.5
+    },
+    "isbn13": {
+      "filled": 14991,
+      "pct": 99.9
+    },
+    "raw_source_json": {
+      "filled": 15000,
+      "pct": 100.0
+    }
+  },
+  "total": 15000,
+  "description_len_ge_120": 12312
+}

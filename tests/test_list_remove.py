@@ -78,4 +78,4 @@ def test_generic_rec_want_not_weak_match():
         [{"title": "Sapiens", "author": "Harari", "genres": "history", "description": "human history"}],
     )
     assert not weak
-    assert "generic" in reason
+    assert reason in ("generic_rec_want", "taste_or_refinement")

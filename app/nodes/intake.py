@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.compound_actions import apply_compound_log_recommend, augment_read_list_for_pending_logs
 from app.actions import primary_legacy_intent, prioritize_actions
 from app.llm import plan_turn
 from app.pending import get_pending_log_read, resolve_pending_author_reply
@@ -15,7 +16,11 @@ from app.multi_book_log import (
     looks_like_multi_book_log,
     resolve_book_titles,
 )
-from app.want_list_log import extract_want_titles_from_message, looks_like_batch_add_want
+from app.want_list_log import (
+    extract_want_titles_from_message,
+    looks_like_batch_add_want,
+    parse_add_want_ordinals,
+)
 from app.state import AgentState, Intent
 from app.store import Store
 
@@ -93,9 +98,14 @@ async def intake_node(state: AgentState) -> AgentState:
         parse_fail = True
 
     if looks_like_batch_add_want(user_msg, entities):
-        titles = extract_want_titles_from_message(user_msg)
-        if len(titles) >= 2:
-            entities = {**entities, "book_titles": titles, "multiple_books": True}
+        ordinals = parse_add_want_ordinals(user_msg)
+        if len(ordinals) >= 2:
+            entities = {**entities, "ordinals": ordinals, "multiple_books": True}
+        else:
+            titles = extract_want_titles_from_message(user_msg)
+            if len(titles) >= 2:
+                entities = {**entities, "book_titles": titles, "multiple_books": True}
+        if entities.get("ordinals") or entities.get("book_titles"):
             read_list = await store.get_read_list(phone)
             want_list = await store.get_want_list_ids(phone)
             return {
@@ -110,6 +120,28 @@ async def intake_node(state: AgentState) -> AgentState:
                 "parse_fail": parse_fail,
                 "book_ids_recommended": [],
             }
+
+    compound = apply_compound_log_recommend(user_msg, action_plan, entities)
+    if compound:
+        action_plan, entities = compound
+        entities = finalize_rec_entities(
+            user_msg, entities, has_recommend="recommend" in action_plan
+        )
+        read_list = await store.get_read_list(phone)
+        read_list = await augment_read_list_for_pending_logs(store, read_list, entities)
+        want_list = await store.get_want_list_ids(phone)
+        return {
+            **state,
+            "action_plan": action_plan,
+            "intent": "rec",
+            "entities": entities,
+            "read_list": read_list,
+            "want_list": want_list,
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": parse_fail,
+            "book_ids_recommended": [],
+        }
 
     if looks_like_multi_book_log(user_msg, entities):
         titles = resolve_book_titles(user_msg, entities)

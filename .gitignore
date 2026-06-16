@@ -4,6 +4,7 @@ data/goodreads_books.json
 data/goodreads_book_authors.json
 data/goodreads_book_authors.json.gz
 data/books_catalog.jsonl
+data/books_catalog_ol.jsonl
 data/tomewhisperer.db
 data/test_tomewhisperer.db
 .env
@@ -28,3 +29,4 @@ build/
 
 # Model cache (sentence-transformers downloads here)
 .cache/
+problem_discovery_questions.xlsx

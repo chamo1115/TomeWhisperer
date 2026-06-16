@@ -12,6 +12,11 @@ from typing import Any, AsyncIterator
 import aiosqlite
 import numpy as np
 
+from app.catalog_config import (
+    BOOKS_TABLE_OPENLIBRARY,
+    books_table,
+    vector_candidate_pool_size,
+)
 from app.catalog_hygiene import filter_catalog_rows
 from app.list_match_utils import title_matches_query
 
@@ -89,10 +94,70 @@ CREATE TABLE IF NOT EXISTS interactions (
 );
 """
 
+BOOKS_OL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS books_ol (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ol_work_key TEXT NOT NULL UNIQUE,
+    goodreads_id INTEGER,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    isbn13 TEXT,
+    genres TEXT,
+    subjects TEXT,
+    avg_rating REAL,
+    page_count INTEGER,
+    description TEXT,
+    language_code TEXT DEFAULT 'eng',
+    publish_date TEXT,
+    first_publish_year INTEGER,
+    source TEXT NOT NULL DEFAULT 'openlibrary',
+    source_id TEXT,
+    source_priority INTEGER DEFAULT 1,
+    ingested_at TEXT,
+    updated_at TEXT,
+    raw_source_json TEXT,
+    embedding BLOB NOT NULL,
+    target_audience TEXT,
+    structural_complexity TEXT,
+    content_intensity TEXT,
+    pacing TEXT,
+    tropes TEXT,
+    themes TEXT,
+    search_text_blob TEXT,
+    llm_pitch_snippet TEXT,
+    enrichment_version TEXT,
+    enrichment_source TEXT,
+    enrichment_tier TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_books_ol_title ON books_ol(title);
+CREATE INDEX IF NOT EXISTS idx_books_ol_author ON books_ol(author);
+CREATE INDEX IF NOT EXISTS idx_books_ol_year ON books_ol(first_publish_year);
+"""
+
 
 class Store:
     def __init__(self, db_path: Path | None = None):
         self.db_path = db_path or get_db_path()
+
+    @staticmethod
+    def _books_tbl() -> str:
+        return books_table()
+
+    def _normalize_catalog_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        if self._books_tbl() != BOOKS_TABLE_OPENLIBRARY:
+            return dict(row)
+        from app.books_ol_enrichment import normalize_enrichment_fields
+
+        return normalize_enrichment_fields(dict(row))
+
+    def _catalog_pool_columns(self) -> str:
+        base = "id, title, author, isbn13, genres, avg_rating, description, embedding"
+        if self._books_tbl() == BOOKS_TABLE_OPENLIBRARY:
+            from app.books_ol_enrichment import BOOKS_OL_POOL_EXTRA_COLUMNS
+
+            extra = ", ".join(BOOKS_OL_POOL_EXTRA_COLUMNS)
+            return f"{base}, {extra}"
+        return base
 
     async def connect(self) -> aiosqlite.Connection:
         """Open a connection (caller must close). Prefer `connection()` context manager."""
@@ -113,8 +178,71 @@ class Store:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         async with self.connection() as conn:
             await conn.executescript(SCHEMA)
+            await conn.executescript(BOOKS_OL_SCHEMA)
             await self._migrate_interactions(conn)
+            await self._migrate_list_tables_drop_book_fk(conn)
+            await self._migrate_books_ol_enrichment(conn)
             await conn.commit()
+
+    async def _migrate_books_ol_enrichment(self, conn: aiosqlite.Connection) -> None:
+        from app.books_ol_enrichment import ENRICHMENT_DB_COLUMNS
+
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='books_ol'"
+        )
+        if not await cur.fetchone():
+            return
+        cur = await conn.execute("PRAGMA table_info(books_ol)")
+        existing = {row[1] for row in await cur.fetchall()}
+        for col in ENRICHMENT_DB_COLUMNS:
+            if col not in existing:
+                await conn.execute(f"ALTER TABLE books_ol ADD COLUMN {col} TEXT")
+
+    async def _migrate_list_tables_drop_book_fk(self, conn: aiosqlite.Connection) -> None:
+        """Allow read/want lists to reference either books or books_ol ids (catalog cutover)."""
+        for table in ("read_list", "want_list"):
+            cur = await conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                (table,),
+            )
+            row = await cur.fetchone()
+            if not row or not row[0] or "REFERENCES books" not in str(row[0]):
+                continue
+            await conn.execute("PRAGMA foreign_keys=OFF")
+            if table == "read_list":
+                await conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS read_list_new (
+                        user_phone TEXT,
+                        book_id INTEGER,
+                        finished_at DATETIME,
+                        rating INTEGER,
+                        PRIMARY KEY (user_phone, book_id)
+                    )
+                    """
+                )
+                await conn.execute(
+                    "INSERT OR IGNORE INTO read_list_new SELECT * FROM read_list"
+                )
+                await conn.execute("DROP TABLE read_list")
+                await conn.execute("ALTER TABLE read_list_new RENAME TO read_list")
+            else:
+                await conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS want_list_new (
+                        user_phone TEXT,
+                        book_id INTEGER,
+                        added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY (user_phone, book_id)
+                    )
+                    """
+                )
+                await conn.execute(
+                    "INSERT OR IGNORE INTO want_list_new SELECT * FROM want_list"
+                )
+                await conn.execute("DROP TABLE want_list")
+                await conn.execute("ALTER TABLE want_list_new RENAME TO want_list")
+            await conn.execute("PRAGMA foreign_keys=ON")
 
     async def _migrate_interactions(self, conn: aiosqlite.Connection) -> None:
         cur = await conn.execute("PRAGMA table_info(interactions)")
@@ -149,7 +277,8 @@ class Store:
 
     async def book_exists(self, book_id: int) -> bool:
         async with self.connection() as conn:
-            cur = await conn.execute("SELECT 1 FROM books WHERE id = ?", (book_id,))
+            tbl = self._books_tbl()
+            cur = await conn.execute(f"SELECT 1 FROM {tbl} WHERE id = ?", (book_id,))
             return await cur.fetchone() is not None
 
     async def validate_book_ids(self, book_ids: list[int]) -> list[int]:
@@ -157,8 +286,9 @@ class Store:
             return []
         async with self.connection() as conn:
             placeholders = ",".join("?" * len(book_ids))
+            tbl = self._books_tbl()
             cur = await conn.execute(
-                f"SELECT id FROM books WHERE id IN ({placeholders})",
+                f"SELECT id FROM {tbl} WHERE id IN ({placeholders})",
                 book_ids,
             )
             valid = {row["id"] for row in await cur.fetchall()}
@@ -196,12 +326,13 @@ class Store:
             await conn.commit()
 
     async def get_read_list(self, phone: str) -> list[dict[str, Any]]:
+        tbl = self._books_tbl()
         async with self.connection() as conn:
             cur = await conn.execute(
-                """
+                f"""
                 SELECT b.id, b.title, b.author, b.isbn13, r.finished_at, r.rating
                 FROM read_list r
-                JOIN books b ON b.id = r.book_id
+                JOIN {tbl} b ON b.id = r.book_id
                 WHERE r.user_phone = ?
                 ORDER BY r.finished_at DESC
                 """,
@@ -227,12 +358,13 @@ class Store:
 
     async def get_want_list(self, phone: str) -> list[dict[str, Any]]:
         await self.prune_want_list_read_overlap(phone)
+        tbl = self._books_tbl()
         async with self.connection() as conn:
             cur = await conn.execute(
-                """
+                f"""
                 SELECT b.id, b.title, b.author, b.isbn13, w.added_at
                 FROM want_list w
-                JOIN books b ON b.id = w.book_id
+                JOIN {tbl} b ON b.id = w.book_id
                 WHERE w.user_phone = ?
                 ORDER BY w.added_at DESC
                 """,
@@ -279,6 +411,7 @@ class Store:
     async def prune_want_list_read_overlap(self, phone: str) -> int:
         """Drop want-list rows already on read list (by book_id or matching title)."""
         removed = 0
+        tbl = self._books_tbl()
         async with self.connection() as conn:
             cur = await conn.execute(
                 """
@@ -293,9 +426,9 @@ class Store:
             removed += cur.rowcount
 
             cur = await conn.execute(
-                """
+                f"""
                 SELECT b.title FROM read_list r
-                JOIN books b ON b.id = r.book_id
+                JOIN {tbl} b ON b.id = r.book_id
                 WHERE r.user_phone = ?
                 """,
                 (phone,),
@@ -309,10 +442,10 @@ class Store:
 
             if read_titles:
                 cur = await conn.execute(
-                    """
+                    f"""
                     SELECT w.book_id, b.title
                     FROM want_list w
-                    JOIN books b ON b.id = w.book_id
+                    JOIN {tbl} b ON b.id = w.book_id
                     WHERE w.user_phone = ?
                     """,
                     (phone,),
@@ -335,16 +468,17 @@ class Store:
 
     async def remove_want_for_read_book(self, phone: str, book_id: int) -> bool:
         """Remove want rows for this read book (exact id or same title, different edition)."""
+        tbl = self._books_tbl()
         async with self.connection() as conn:
-            cur = await conn.execute("SELECT title FROM books WHERE id = ?", (book_id,))
+            cur = await conn.execute(f"SELECT title FROM {tbl} WHERE id = ?", (book_id,))
             row = await cur.fetchone()
             read_title = row["title"] if row else ""
 
             cur = await conn.execute(
-                """
+                f"""
                 SELECT w.book_id, b.title
                 FROM want_list w
-                JOIN books b ON b.id = w.book_id
+                JOIN {tbl} b ON b.id = w.book_id
                 WHERE w.user_phone = ?
                 """,
                 (phone,),
@@ -416,12 +550,13 @@ class Store:
         """Remove want-list rows whose catalog title matches the given title."""
         if not title.strip():
             return False
+        tbl = self._books_tbl()
         async with self.connection() as conn:
             cur = await conn.execute(
-                """
+                f"""
                 SELECT w.book_id, b.title
                 FROM want_list w
-                JOIN books b ON b.id = w.book_id
+                JOIN {tbl} b ON b.id = w.book_id
                 WHERE w.user_phone = ?
                 """,
                 (phone,),
@@ -488,22 +623,24 @@ class Store:
             return cur.rowcount > 0
 
     async def get_book_by_id(self, book_id: int) -> dict[str, Any] | None:
+        tbl = self._books_tbl()
         async with self.connection() as conn:
-            cur = await conn.execute("SELECT * FROM books WHERE id = ?", (book_id,))
+            cur = await conn.execute(f"SELECT * FROM {tbl} WHERE id = ?", (book_id,))
             row = await cur.fetchone()
-            return dict(row) if row else None
+            return self._normalize_catalog_row(dict(row)) if row else None
 
     async def get_books_by_ids(self, book_ids: list[int]) -> list[dict[str, Any]]:
         if not book_ids:
             return []
+        tbl = self._books_tbl()
         async with self.connection() as conn:
             placeholders = ",".join("?" * len(book_ids))
             cur = await conn.execute(
-                f"SELECT * FROM books WHERE id IN ({placeholders})",
+                f"SELECT * FROM {tbl} WHERE id IN ({placeholders})",
                 book_ids,
             )
             rows = await cur.fetchall()
-            by_id = {row["id"]: dict(row) for row in rows}
+            by_id = {row["id"]: self._normalize_catalog_row(dict(row)) for row in rows}
             return [by_id[bid] for bid in book_ids if bid in by_id]
 
     async def search_books_by_title_author(
@@ -512,6 +649,7 @@ class Store:
         author: str | None = None,
         limit: int = 5,
     ) -> list[dict[str, Any]]:
+        tbl = self._books_tbl()
         async with self.connection() as conn:
             conditions: list[str] = []
             params: list[Any] = []
@@ -543,10 +681,10 @@ class Store:
             else:
                 order_clause = "ORDER BY avg_rating IS NULL, avg_rating DESC"
             cur = await conn.execute(
-                f"SELECT * FROM books WHERE {where} {order_clause} LIMIT ?",
+                f"SELECT * FROM {tbl} WHERE {where} {order_clause} LIMIT ?",
                 (*params, *order_params, limit),
             )
-            return [dict(row) for row in await cur.fetchall()]
+            return [self._normalize_catalog_row(dict(row)) for row in await cur.fetchall()]
 
     async def fetch_rating_pool(
         self,
@@ -556,22 +694,24 @@ class Store:
         """Load top-rated catalog rows (with embeddings) for retrieve pipeline."""
         exclude_ids = exclude_ids or set()
         if pool_size is None:
-            pool_size = int(os.getenv("VECTOR_CANDIDATE_POOL", "25000"))
+            pool_size = vector_candidate_pool_size()
+        tbl = self._books_tbl()
+        cols = self._catalog_pool_columns()
         async with self.connection() as conn:
             if exclude_ids and len(exclude_ids) < 400:
                 placeholders = ",".join("?" * len(exclude_ids))
                 sql = f"""
-                    SELECT id, title, author, isbn13, genres, avg_rating, description, embedding
-                    FROM books
+                    SELECT {cols}
+                    FROM {tbl}
                     WHERE id NOT IN ({placeholders})
                     ORDER BY avg_rating IS NULL, avg_rating DESC
                     LIMIT ?
                 """
                 params: tuple[Any, ...] = (*exclude_ids, pool_size)
             else:
-                sql = """
-                    SELECT id, title, author, isbn13, genres, avg_rating, description, embedding
-                    FROM books
+                sql = f"""
+                    SELECT {cols}
+                    FROM {tbl}
                     ORDER BY avg_rating IS NULL, avg_rating DESC
                     LIMIT ?
                 """
@@ -584,7 +724,7 @@ class Store:
             bid = row["id"]
             if bid in exclude_ids:
                 continue
-            out.append(dict(row))
+            out.append(self._normalize_catalog_row(dict(row)))
         return filter_catalog_rows(out)
 
     async def vector_search(
@@ -594,22 +734,23 @@ class Store:
         top_k: int = 20,
     ) -> list[dict[str, Any]]:
         exclude_ids = exclude_ids or set()
-        pool_size = int(os.getenv("VECTOR_CANDIDATE_POOL", "25000"))
+        pool_size = vector_candidate_pool_size()
+        tbl = self._books_tbl()
         async with self.connection() as conn:
             if exclude_ids and len(exclude_ids) < 400:
                 placeholders = ",".join("?" * len(exclude_ids))
                 sql = f"""
                     SELECT id, title, author, isbn13, genres, avg_rating, description, embedding
-                    FROM books
+                    FROM {tbl}
                     WHERE id NOT IN ({placeholders})
                     ORDER BY avg_rating IS NULL, avg_rating DESC
                     LIMIT ?
                 """
                 params: tuple[Any, ...] = (*exclude_ids, pool_size)
             else:
-                sql = """
+                sql = f"""
                     SELECT id, title, author, isbn13, genres, avg_rating, description, embedding
-                    FROM books
+                    FROM {tbl}
                     ORDER BY avg_rating IS NULL, avg_rating DESC
                     LIMIT ?
                 """
@@ -893,7 +1034,8 @@ class Store:
         return await self.get_books_by_ids(all_ids)
 
     async def count_books(self) -> int:
+        tbl = self._books_tbl()
         async with self.connection() as conn:
-            cur = await conn.execute("SELECT COUNT(*) AS cnt FROM books")
+            cur = await conn.execute(f"SELECT COUNT(*) AS cnt FROM {tbl}")
             row = await cur.fetchone()
             return row["cnt"] if row else 0

@@ -49,3 +49,18 @@ async def build_conversation_context(store: Store, phone: str, *, limit: int = 6
             )
 
     return "\n".join(parts) if parts else "(no prior conversation)"
+
+
+async def build_recommend_context(store: Store, phone: str, *, limit: int = 4) -> str:
+    """Short recent turns for the recommend LLM — no id= blocks the model tends to echo."""
+    interactions = await store.get_recent_interactions(phone, limit=limit)
+    if not interactions:
+        return ""
+    parts = ["Recent conversation (oldest first):"]
+    for turn in interactions:
+        parts.append(f"User: {turn['user_msg']}")
+        bot_preview = (turn["bot_msg"] or "").strip()
+        if len(bot_preview) > 400:
+            bot_preview = bot_preview[:400] + "…"
+        parts.append(f"Bot: {bot_preview}")
+    return "\n".join(parts)

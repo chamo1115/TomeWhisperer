@@ -20,10 +20,12 @@ from app.actions import (
 from app.prompts import (
     get_discuss_stream_system,
     get_discuss_system,
+    get_recommend_stream_system,
     get_recommend_system,
     INTENT_SYSTEM,
     PLAN_SYSTEM,
 )
+from app.catalog_pitches import enrichment_pitch_for_book
 from app.discuss_utils import apply_discuss_override
 from app.rec_constraints import finalize_rec_entities
 from app.action_guards import apply_action_guards
@@ -364,41 +366,84 @@ def _truncate(text: str, max_len: int = 1500) -> str:
     return "…" + text[-max_len:]
 
 
+def _format_candidate_for_prompt(book: dict[str, Any]) -> str:
+    pitch = enrichment_pitch_for_book(book)
+    if pitch:
+        body = pitch[:900]
+        body_label = "Pitch"
+    else:
+        body = (book.get("description") or "No description.")[:900]
+        body_label = "Description"
+    return (
+        f"- id={book['id']}: {book['title']} by {book['author']}\n"
+        f"  Genres: {book.get('genres', '') or 'unknown'}\n"
+        f"  {body_label}: {body}"
+    )
+
+
+def _build_recommend_user_prompt(
+    user_msg: str,
+    read_titles: list[str],
+    prompt_candidates: list[dict[str, Any]],
+    recommend_context: str = "",
+    *,
+    rec_want: str | None = None,
+    rec_avoid: str | None = None,
+    read_taste_summary: str = "",
+    pick_min: int = 2,
+    pick_max: int = 3,
+) -> str:
+    candidates_text = "\n".join(_format_candidate_for_prompt(b) for b in prompt_candidates)
+    ctx = _truncate(recommend_context) if recommend_context else ""
+    if pick_min == pick_max:
+        pick_line = f"Pick exactly {pick_max} books"
+    else:
+        pick_line = f"Pick {pick_min}-{pick_max} books"
+    forbidden = ", ".join(read_titles) or "none"
+    parts: list[str] = []
+    if ctx:
+        parts.append(ctx)
+        parts.append("")
+    parts.extend(
+        [
+            f"User request: {user_msg}",
+            f"Want: {rec_want or 'not specified'}",
+            f"Avoid: {rec_avoid or 'not specified'}",
+            f"FORBIDDEN — never recommend as picks (already read): {forbidden}",
+            f"Reading taste (use for fit): {read_taste_summary or 'not summarized'}",
+            "You may reference read titles when explaining fit in blurbs, but forbidden titles must NOT appear as numbered picks.",
+            f"{pick_line} ONLY from these {len(prompt_candidates)} candidates — each a different book:",
+            candidates_text,
+        ]
+    )
+    return "\n".join(parts)
+
+
 async def recommend_books(
     user_msg: str,
     read_titles: list[str],
     candidate_books: list[dict[str, Any]],
     store: Store,
-    conversation_context: str = "",
+    recommend_context: str = "",
     *,
     rec_want: str | None = None,
     rec_avoid: str | None = None,
     read_taste_summary: str = "",
+    pick_min: int = 2,
+    pick_max: int = 3,
 ) -> tuple[RecommendOut | None, bool]:
     prompt_candidates = candidate_books[:10]
-    candidates_text = "\n".join(
-        f"- id={b['id']}: {b['title']} by {b['author']}\n"
-        f"  Genres: {b.get('genres', '') or 'unknown'}\n"
-        f"  Description: {(b.get('description') or 'No description.')[:400]}"
-        for b in prompt_candidates
-    )
     valid_ids = {b["id"] for b in prompt_candidates}
-    ctx = _truncate(conversation_context) if conversation_context else ""
-    constraint_lines = []
-    if rec_want:
-        constraint_lines.append(f"rec_want: {rec_want}")
-    if rec_avoid:
-        constraint_lines.append(f"rec_avoid: {rec_avoid}")
-    constraints = "\n".join(constraint_lines) or "(none specified)"
-
-    user_prompt = (
-        f"{ctx}\n\n"
-        f"---\n"
-        f"Their latest message: {user_msg}\n"
-        f"Constraints:\n{constraints}\n"
-        f"Books they've read (titles): {', '.join(read_titles) or 'none yet'}\n"
-        f"Reading taste (use for fit): {read_taste_summary or 'not summarized'}\n"
-        f"Candidate books (pick 2-3 ONLY from these {len(prompt_candidates)} IDs — each must be a different book):\n{candidates_text}"
+    user_prompt = _build_recommend_user_prompt(
+        user_msg,
+        read_titles,
+        prompt_candidates,
+        recommend_context,
+        rec_want=rec_want,
+        rec_avoid=rec_avoid,
+        read_taste_summary=read_taste_summary,
+        pick_min=pick_min,
+        pick_max=pick_max,
     )
 
     def validate_ids(out: RecommendOut) -> RecommendOut:
@@ -418,13 +463,53 @@ async def recommend_books(
             out.intro = out.reasoning
         return out
 
-    result, failed = await parse_with_retry(
-        get_recommend_system(),
-        user_prompt,
-        RecommendOut,
-        post_validate=validate_ids,
-        max_retries=1,
+    system = get_recommend_system()
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            raw = await call_ollama(system, user_prompt)
+            data = _extract_json(raw)
+            parsed = RecommendOut.model_validate(data)
+            parsed = validate_ids(parsed)
+            await store.validate_book_ids(parsed.book_ids)
+            return parsed, False
+        except Exception as exc:
+            last_error = exc
+            user_prompt = (
+                f"{user_prompt}\n\nPrevious attempt failed: {last_error}. Return valid JSON only."
+            )
+    return None, True
+
+
+async def recommend_books_stream(
+    user_msg: str,
+    read_titles: list[str],
+    candidate_books: list[dict[str, Any]],
+    recommend_context: str = "",
+    *,
+    rec_want: str | None = None,
+    rec_avoid: str | None = None,
+    read_taste_summary: str = "",
+    pick_min: int = 2,
+    pick_max: int = 3,
+) -> AsyncIterator[str]:
+    """Stream a plain-text recommendation reply (CLI/Telegram perceived latency)."""
+    prompt_candidates = candidate_books[:10]
+    user_prompt = _build_recommend_user_prompt(
+        user_msg,
+        read_titles,
+        prompt_candidates,
+        recommend_context,
+        rec_want=rec_want,
+        rec_avoid=rec_avoid,
+        read_taste_summary=read_taste_summary,
+        pick_min=pick_min,
+        pick_max=pick_max,
     )
-    if result:
-        await store.validate_book_ids(result.book_ids)
-    return result, failed
+    async for token in stream_ollama_tokens(
+        get_recommend_stream_system(),
+        user_prompt,
+        model=OLLAMA_MODEL,
+        json_format=False,
+    ):
+        yield token

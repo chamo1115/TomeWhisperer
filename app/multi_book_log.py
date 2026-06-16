@@ -8,7 +8,13 @@ from typing import Any
 
 from app.book_match import parse_title_author, pick_best_match
 from app.intent_utils import looks_like_add_want_request
-from app.read_log import _message_mentions_finished_book, rating_from_sentiment
+from app.read_log import (
+    READ_SIGNALS,
+    _message_mentions_finished_book,
+    infer_finished_title,
+    rating_from_sentiment,
+    truncate_read_clause_preference_tail,
+)
 from app.list_sync import BatchReadOutcome
 from app.store import Store
 from app.title_list_parse import clean_title_fragment, split_title_segments
@@ -20,6 +26,7 @@ _PREAMBLE_PATTERNS = (
     r"^(?:please\s+)?(?:log|add|record)\s+(?:these|the following|all)?\s*",
     r"^(?:i(?:'ve| have)?\s+)?(?:also\s+)?read\s+",
     r"^(?:recently|just)\s+read(?:ing)?\s+",
+    r"^(?:i\s+)?(?:just\s+)?finished\s+reading\s+",
     r"^(?:i\s+)?finished\s+reading\s+",
     r"^(?:i\s+)?finished\s+",
     r"^(?:books?\s+)?(?:i(?:'ve| have)?\s+)?read\s+",
@@ -32,26 +39,55 @@ def _clean_title(fragment: str) -> str | None:
 
 def extract_book_titles_from_message(user_msg: str) -> list[str]:
     """Heuristic split of multi-title read lists (comma / and / semicolon)."""
-    if not user_msg.strip():
+    from app.compound_actions import split_log_clause
+
+    clause = split_log_clause(user_msg)
+    if clause != user_msg.strip():
+        titles = extract_book_titles_from_clause(clause)
+        if titles:
+            return titles
+    return extract_book_titles_from_clause(user_msg)
+
+
+def extract_book_titles_from_clause(clause: str) -> list[str]:
+    """Parse titles from a log clause (no rec-question guard)."""
+    if not clause.strip():
         return []
 
-    if looks_like_add_want_request(user_msg):
+    if looks_like_add_want_request(clause):
         return []
 
-    segment = user_msg.strip()
+    clause = truncate_read_clause_preference_tail(clause.strip())
+    segment = clause
     lower = segment.lower()
 
-    if not _message_mentions_finished_book(user_msg):
-        list_triggers = ("books i've read", "books i read", "have read:", "read:")
-        if not any(t in lower for t in list_triggers):
-            return []
+    list_triggers = ("books i've read", "books i read", "have read:", "read:")
+    if not any(signal in lower for signal in READ_SIGNALS) and not any(
+        t in lower for t in list_triggers
+    ):
+        return []
 
     for pat in _PREAMBLE_PATTERNS:
         segment = re.sub(pat, "", segment, count=1, flags=re.IGNORECASE).strip()
 
+    parts = split_title_segments(segment)
+    multi_and_list = (
+        not re.search(r",|;", segment)
+        and len(parts) >= 2
+        and all(_clean_title(p) for p in parts)
+    )
+
+    # One finished book + preference prose (already stripped) — don't split on "and".
+    if not re.search(r",|;", segment) and not multi_and_list:
+        inferred = infer_finished_title(clause)
+        if inferred:
+            cleaned = _clean_title(inferred)
+            if cleaned:
+                return [cleaned]
+
     titles: list[str] = []
     seen: set[str] = set()
-    for part in split_title_segments(segment):
+    for part in parts:
         raw = _clean_title(part)
         if not raw:
             continue
@@ -142,13 +178,19 @@ async def batch_log_reads(
             continue
 
         book = pick_best_match(search_title, matches, author)
-        if book is None and len(matches) > 1:
+        if book is None:
+            if author or len(matches) == 1:
+                if await store.has_custom_read_title(phone, search_title):
+                    result.already_on_list.append(search_title)
+                    continue
+                await store.add_custom_read(phone, search_title, author)
+                result.logged_custom.append(search_title)
+                continue
             result.ambiguous.append(search_title)
             await store.add_custom_read(phone, search_title, author)
             result.logged_custom.append(f"{search_title} (custom — tell me author to link catalog)")
             continue
 
-        book = book or matches[0]
         if await store.is_on_read_list(phone, book["id"]):
             result.already_on_list.append(book["title"])
             continue

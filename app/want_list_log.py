@@ -8,15 +8,77 @@ from dataclasses import dataclass, field
 from app.book_match import parse_title_author, pick_best_match
 from app.intent_utils import looks_like_add_want_request
 from app.store import Store
-from app.title_list_parse import parse_title_list_from_add_message
+from app.title_list_parse import (
+    split_title_segments,
+    strip_add_preamble,
+    strip_list_tail,
+)
 
 MAX_BATCH_WANT = 8
+
+_ORDINAL_WORDS = {
+    "first": 1,
+    "1st": 1,
+    "second": 2,
+    "2nd": 2,
+    "third": 3,
+    "3rd": 3,
+    "fourth": 4,
+    "4th": 4,
+}
+
+
+def _fragment_to_ordinal(fragment: str) -> int | None:
+    s = fragment.strip().lower().strip("'\"")
+    s = re.sub(r"^the\s+", "", s)
+    s = re.sub(r"^#", "", s)
+    m = re.match(
+        r"^(first|second|third|fourth|1st|2nd|3rd|4th|\d+)\s*(?:one|pick|book)?\s*$",
+        s,
+    )
+    if not m:
+        return None
+    token = m.group(1)
+    if token.isdigit():
+        n = int(token)
+        return n if 1 <= n <= 10 else None
+    return _ORDINAL_WORDS.get(token)
+
+
+def parse_add_want_ordinals(user_msg: str) -> list[int]:
+    """
+    Parse recommendation ordinals from add-to-want messages.
+    e.g. 'add third and second' → [3, 2]; 'add first' → [1].
+    Returns [] when the message names real titles instead.
+    """
+    if not looks_like_add_want_request(user_msg):
+        return []
+    segment = strip_add_preamble(user_msg)
+    segment = strip_list_tail(segment)
+    if not segment:
+        return []
+
+    parts = split_title_segments(segment)
+    if not parts:
+        return []
+
+    ordinals: list[int] = []
+    for part in parts:
+        value = _fragment_to_ordinal(part)
+        if value is None:
+            return []
+        ordinals.append(value)
+    return ordinals
 
 
 def extract_want_titles_from_message(user_msg: str) -> list[str]:
     """Parse titles from add-to-want messages (any conversational wrapper)."""
     if not looks_like_add_want_request(user_msg):
         return []
+    if parse_add_want_ordinals(user_msg):
+        return []
+    from app.title_list_parse import parse_title_list_from_add_message
+
     return parse_title_list_from_add_message(user_msg)
 
 
@@ -24,6 +86,9 @@ def looks_like_batch_add_want(user_msg: str, entities: dict | None = None) -> bo
     entities = entities or {}
     if not looks_like_add_want_request(user_msg):
         return False
+    ordinals = parse_add_want_ordinals(user_msg)
+    if len(ordinals) >= 2:
+        return True
     raw = entities.get("book_titles")
     if isinstance(raw, list) and len(raw) >= 2:
         return True
@@ -55,7 +120,47 @@ async def batch_add_wants(
         if not matches:
             result.not_found.append(search_title)
             continue
-        book = pick_best_match(search_title, matches, author) or matches[0]
+        book = pick_best_match(search_title, matches, author)
+        if book is None:
+            result.not_found.append(search_title)
+            continue
+        status = await store.add_to_want_list(phone, book["id"])
+        if status == "on_read_list":
+            result.already_read.append(book["title"])
+            continue
+        if status == "already_want":
+            result.already_on_list.append(book["title"])
+            continue
+        result.added.append(book["title"])
+    return result
+
+
+async def batch_add_wants_by_ordinals(
+    store: Store,
+    phone: str,
+    ordinals: list[int],
+) -> BatchWantResult:
+    """Add picks from the user's last recommendation list by position."""
+    result = BatchWantResult()
+    last_recs = await store.get_last_recommendations(phone)
+    if not last_recs:
+        result.not_found.extend(f"#{n}" for n in ordinals[:MAX_BATCH_WANT])
+        return result
+
+    seen_ids: set[int] = set()
+    for ord_num in ordinals[:MAX_BATCH_WANT]:
+        idx = int(ord_num) - 1
+        if idx < 0 or idx >= len(last_recs):
+            result.not_found.append(f"#{ord_num}")
+            continue
+        book_id = int(last_recs[idx])
+        if book_id in seen_ids:
+            continue
+        seen_ids.add(book_id)
+        book = await store.get_book_by_id(book_id)
+        if not book:
+            result.not_found.append(f"#{ord_num}")
+            continue
         status = await store.add_to_want_list(phone, book["id"])
         if status == "on_read_list":
             result.already_read.append(book["title"])
@@ -91,6 +196,11 @@ def format_batch_want_reply(result: BatchWantResult, *, input_count: int) -> str
         skipped = ", ".join(f"*{t}*" for t in result.already_on_list)
         lines.append(f"Already on your want list (skipped): {skipped}.")
     if result.not_found:
-        lines.append(f"Not in catalog: {', '.join(result.not_found)}.")
+        missing = ", ".join(result.not_found)
+        lines.append(
+            f"No recent recommendation at position {missing}."
+            if all(item.startswith("#") for item in result.not_found)
+            else f"Not in catalog: {missing}."
+        )
     lines.append("Say *list my want list* to see everything saved.")
     return "\n".join(lines)

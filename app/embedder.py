@@ -70,6 +70,34 @@ def embed_text(text: str) -> np.ndarray:
     return np.asarray(vec, dtype=np.float32)
 
 
+def _embed_char_limit(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if raw.isdigit():
+        return max(1, int(raw))
+    return default
+
+
 def book_embed_text(title: str, author: str, genres: str, description: str) -> str:
-    desc = (description or "")[:200]
-    return f"{title} by {author}. Genres: {genres or 'unknown'}. {desc}"
+    """
+  Build text for catalog embedding. MiniLM-L6 allows ~256 tokens total; we cap
+  genre blob shorter so more of the budget goes to description.
+  """
+    genre_cap = _embed_char_limit("BOOK_EMBED_GENRES_CHARS", 120)
+    desc_cap = _embed_char_limit("BOOK_EMBED_DESCRIPTION_CHARS", 600)
+    genre_blob = (genres or "unknown")[:genre_cap]
+    desc = (description or "")[:desc_cap]
+    return f"{title} by {author}. Subjects: {genre_blob}. {desc}"
+
+
+def catalog_embed_text(row: dict) -> str:
+    """Prefer M1.75c synthetic embed_text when present."""
+    synthetic = (row.get("embed_text") or "").strip()
+    if synthetic:
+        cap = _embed_char_limit("BOOK_EMBED_DESCRIPTION_CHARS", 600) + 400
+        return synthetic[:cap]
+    return book_embed_text(
+        row.get("title") or "",
+        row.get("author") or "",
+        row.get("genres") or row.get("subjects") or "",
+        row.get("description") or "",
+    )

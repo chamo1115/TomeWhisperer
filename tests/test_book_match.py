@@ -36,6 +36,11 @@ def test_dune_prefers_first_in_series():
     assert best["title"] == "Dune"
 
 
+def test_road_to_dune_rejected_for_dune_frank_herbert():
+    matches = [_book("The road to Dune", "Frank Herbert, Kevin J. Anderson")]
+    assert pick_best_match("Dune", matches, "Frank Herbert") is None
+
+
 def test_demian_typo_damien():
     matches = [
         _book("Damien the Leper", "John Farrow"),

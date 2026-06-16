@@ -5,6 +5,7 @@ from app.observability import (
     assess_weak_match,
     detect_feedback,
     discuss_reply_has_foreign_titles,
+    is_taste_or_refinement_rec_want,
 )
 from app.discuss_utils import looks_like_alternate_rec_request, looks_like_discuss_followup
 from app.actions import infer_actions_from_message
@@ -38,6 +39,26 @@ def test_weak_match_energy_topic():
         candidates,
     )
     assert weak is True
+
+
+def test_circe_style_refinement_not_weak_match():
+    msg = (
+        "I just finished reading Circe but I want a book that's less mythological "
+        "and keeps the same historical component. What do you recommend?"
+    )
+    rec_want = "Fiction like Circe but less mythological, same historical setting"
+    assert is_taste_or_refinement_rec_want(rec_want, msg)
+    candidates = [
+        {
+            "title": "The Song of Achilles",
+            "author": "Miller",
+            "genres": "fiction",
+            "description": "Greek myth retelling.",
+        },
+    ]
+    weak, reason = assess_weak_match(rec_want, candidates, user_msg=msg)
+    assert not weak
+    assert "taste" in reason
 
 
 def test_weak_match_strong_hit():

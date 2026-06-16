@@ -73,6 +73,11 @@ class TerminalReplyStream:
         else:
             print("", flush=True)
 
+    def reset_reply(self) -> None:
+        """Clear in-progress reply (e.g. after streaming JSON before formatted output)."""
+        self._reply_started = False
+        self._parts = []
+
     def emit_message(self, text: str) -> str:
         """Stream a pre-built reply; preserve newlines for list-style output."""
         if not self._enabled:
@@ -107,6 +112,9 @@ class NullReplyStream:
         pass
 
     def end_reply(self) -> None:
+        pass
+
+    def reset_reply(self) -> None:
         pass
 
     def emit_message(self, text: str) -> str:

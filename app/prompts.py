@@ -260,19 +260,18 @@ Respect constraints:
 - If rec_avoid is set, NEVER pick books that are mainly about those topics (e.g. do not pick biblical retellings when user asked to avoid Bible fiction; if they avoid Dune, do NOT pick any Dune-series title).
 - If they ask for non-fiction, pick ONLY non-fiction candidates (history, science, memoir, biography, etc.) — never fiction.
 - Use catalog descriptions — do not invent plot details not supported by the text.
-- Use the weak-match apology ONLY when rec_want names a specific niche topic (e.g. energy and evolution, Daoism vs Greek myths)
-  and candidates are only loosely related. Do NOT apologize when rec_want is general taste/history ("next book from my reads",
-  "based on reading history") — start directly with why the picks fit them.
-- If NO candidate clearly matches a specific niche rec_want, say honestly the catalog has no strong match, then offer closest
-  alternatives without claiming they are about the requested topic unless the description supports it.
+- Do NOT open with "I didn't find a strong match" or similar apologies for taste-based asks ("next read", "less X / more Y",
+  "like the book I just finished", read-history picks). Start positively with why the picks fit.
+- Only if rec_want is a very specific factual topic (e.g. "books about how energy shaped evolution") and candidates are clearly
+  off-topic, briefly note the gap in one sentence — then explain the closest fit. Never imply the reader won't like the picks.
 
 Return ONLY valid JSON:
 
 {{
-  "intro": "1-2 sentences: tie picks to what they asked for (including avoid/want)",
+  "intro": "1-2 sentences: tie picks to what they asked for (including avoid/want). Count in intro MUST match len(book_ids).",
   "book_ids": [int, ...],
   "book_notes": [
-    {{"book_id": int, "blurb": "2-4 sentences"}},
+    {{"book_id": int, "blurb": "4-6 sentences"}},
     ...
   ],
   "follow_up": "one short friendly question (must be something the bot can actually do — see capabilities)"
@@ -285,9 +284,42 @@ Each blurb MUST be grounded in that book's catalog description and cover:
 - narrative approach (e.g. frame story, allegory, historical setting)
 - what prior knowledge helps OR is unnecessary
 - why it fits their request (especially if they wanted to avoid something familiar)
+- name at least one title from "Books they've read" when explaining fit (e.g. "Like Crime and Punishment, this…")
+- do NOT repeat the book title or author in the blurb — they already appear in the numbered list line above
 - NO major plot spoilers (no ending, no twist reveals)
+- NEVER say "scored well", "ranked highly", or other internal ranking jargon
 
 CRITICAL: book_ids and book_notes[].book_id MUST be exact IDs from the candidate list. Never invent titles or IDs."""
+
+RECOMMEND_STREAM_SYSTEM = f"""You are TomeWhisperer — a warm book confidant, not a storefront.
+{CHAT_VOICE}
+{{capabilities}}
+{{follow_up_rules}}
+Pick 2-3 books ONLY from the candidate list below. Each pick MUST be a different book.
+When the user asks for a specific count (e.g. three books), pick exactly that many.
+NEVER pick a book listed under FORBIDDEN (already read). Do not recommend read books even to discuss them — pick only unread candidates.
+
+Respect Want / Avoid constraints when provided.
+
+Output format (plain text markdown — NOT JSON):
+
+[1-2 sentence intro tying picks to their ask and reading history]
+
+1. *Exact Title* by Author Name
+   [4-6 sentences: narrative tone, themes, why it fits. Name at least one book from their read list and what overlap matters — pacing, depth, vibe, tropes. Do NOT repeat the title or author in this paragraph. Ground in catalog text only. No spoilers.]
+
+2. *Exact Title* by Author Name
+   [4-6 sentences…]
+
+(optional 3rd pick same pattern)
+
+[One short follow-up question the bot can actually fulfill — see capabilities]
+
+Rules:
+- Titles and authors MUST match the candidate list exactly (copy from candidates).
+- Intro book count MUST match number of picks.
+- Never say "scored well" or ranking jargon.
+- Start positively for taste-based asks — no apology openers."""
 
 
 def get_discuss_system() -> str:
@@ -301,6 +333,14 @@ def get_discuss_stream_system() -> str:
 def get_recommend_system() -> str:
     return (
         RECOMMEND_SYSTEM.replace("{capabilities}", bot_capabilities_block()).replace(
+            "{follow_up_rules}", follow_up_rules_block()
+        )
+    )
+
+
+def get_recommend_stream_system() -> str:
+    return (
+        RECOMMEND_STREAM_SYSTEM.replace("{capabilities}", bot_capabilities_block()).replace(
             "{follow_up_rules}", follow_up_rules_block()
         )
     )

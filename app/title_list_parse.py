@@ -56,6 +56,26 @@ _JUNK_SUBSTRINGS = (
     "from my",
     "now add",
     "add the book",
+    "want a book",
+    "want something",
+    "that's less",
+    "that is less",
+    "that's more",
+    "that is more",
+    "keeps the",
+    "keep the same",
+    "historical component",
+    "less mythological",
+    "more mythological",
+    "looking for a",
+    "similar but",
+    "rather than",
+    "instead of",
+)
+
+_PREFERENCE_FRAGMENT_RE = re.compile(
+    r"\b(?:want|need|prefer|keeps?)\s+(?:a\s+)?(?:book|something|the\s+same)\b",
+    re.I,
 )
 
 # Two-word titles where "and" joins the phrase — not a list separator.
@@ -161,8 +181,27 @@ def split_title_segments(segment: str) -> list[str]:
     return _split_on_and_between_books(segment)
 
 
+def looks_like_preference_fragment(fragment: str) -> bool:
+    """True when text is rec constraints, not a book title."""
+    lower = fragment.strip().lower()
+    if not lower:
+        return True
+    if _PREFERENCE_FRAGMENT_RE.search(lower):
+        return True
+    if re.search(r"\bbut\s+i\s+want\b", lower):
+        return True
+    if " and " in lower and any(
+        p in lower
+        for p in ("want a book", "less ", "more ", "keeps the", "same historical")
+    ):
+        return True
+    return False
+
+
 def clean_title_fragment(fragment: str) -> str | None:
     """Return a book title only — no sentence tail or conversational prefix."""
+    if looks_like_preference_fragment(fragment):
+        return None
     title = fragment.strip(" \"'?.")
     title = _SEGMENT_PREFIX.sub("", title, count=1).strip()
     title = strip_list_tail(title)

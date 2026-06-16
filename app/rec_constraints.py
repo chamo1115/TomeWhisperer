@@ -33,6 +33,32 @@ BIBLE_AVOID_TERMS = frozenset(
 )
 
 
+def infer_requested_pick_count(
+    user_msg: str,
+    entities: dict[str, Any] | None = None,
+) -> tuple[int, int]:
+    """Return (min_picks, max_picks) from the user's message and rec entities."""
+    entities = entities or {}
+    text = f"{user_msg} {entities.get('rec_want') or ''}".lower()
+    if re.search(
+        r"\b(three|3)\b.{0,40}\b(book|books|read|reads|pick|picks|recommend|title|titles)\b",
+        text,
+    ) or re.search(
+        r"\b(book|books|read|reads|pick|picks|recommend|title|titles)\b.{0,40}\b(three|3)\b",
+        text,
+    ):
+        return 3, 3
+    if re.search(
+        r"\b(two|2)\b.{0,40}\b(book|books|read|reads|pick|picks|recommend)\b",
+        text,
+    ) or re.search(
+        r"\b(book|books|read|reads|pick|picks|recommend)\b.{0,40}\b(two|2)\b",
+        text,
+    ):
+        return 2, 2
+    return 2, 3
+
+
 def build_rec_query(entities: dict[str, Any]) -> str:
     want = (entities.get("rec_want") or "").strip()
     avoid = (entities.get("rec_avoid") or "").strip()

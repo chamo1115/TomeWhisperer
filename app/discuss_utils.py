@@ -384,7 +384,17 @@ def apply_discuss_override(
     actions: list[str],
 ) -> list[str]:
     """Force discuss-only when user is clearly continuing the last recommendation thread."""
+    from app.compound_actions import looks_like_compound_log_and_recommend
     from app.list_utils import looks_like_list_request
+
+    if looks_like_compound_log_and_recommend(user_msg):
+        merged = set(actions or [])
+        merged.add("recommend")
+        merged.add("log_read")
+        merged.discard("discuss")
+        from app.actions import prioritize_actions
+
+        return prioritize_actions(list(merged))
 
     if looks_like_list_request(user_msg):
         blocked = {

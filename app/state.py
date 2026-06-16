@@ -29,3 +29,5 @@ class AgentState(TypedDict, total=False):
     stream: Any  # ReplyStream | None — optional live output sink
     weak_match: bool
     discuss_guard_triggered: bool
+    streamed_recommend: bool
+    stream_rerendered: bool

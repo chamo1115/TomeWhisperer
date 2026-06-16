@@ -106,22 +106,68 @@ def is_generic_taste_rec_want(rec_want: str | None) -> bool:
         "new book recommendations",
         "different picks than the last",
         "closest related titles",
+        "what do you recommend",
+        "next best read",
     )
     return any(m in lower for m in generic_markers)
+
+
+def is_taste_or_refinement_rec_want(
+    rec_want: str | None,
+    user_msg: str = "",
+) -> bool:
+    """
+    Nuanced taste / contrast asks (less X, like Y, finished Z) — keyword match on
+    catalog blurbs is meaningless; never treat as a failed topic search.
+    """
+    combined = f"{rec_want or ''} {user_msg}".lower()
+    if not combined.strip():
+        return False
+    markers = (
+        "less ",
+        "more ",
+        "similar",
+        "same historical",
+        "same feel",
+        "same vibe",
+        "like ",
+        "finished reading",
+        "just finished",
+        "just read",
+        "read next",
+        "next best",
+        "but i want",
+        "keeps the",
+        "historical component",
+        "mythological",
+        "based on my",
+        "from my read",
+        "in the style of",
+        "in the vein of",
+    )
+    if any(m in combined for m in markers):
+        return True
+    if re.search(r"\b(?:less|more)\s+\w+", combined):
+        return True
+    return False
 
 
 def assess_weak_match(
     rec_want: str | None,
     candidates: list[dict[str, Any]],
     *,
+    user_msg: str = "",
     min_keyword_hits: int = 2,
 ) -> tuple[bool, str]:
     """
     True when no candidate description/genres strongly reflect rec_want keywords.
+    Used for analytics only — not for user-facing apologies on taste-based asks.
     Returns (is_weak, reason_for_logs).
     """
     if is_generic_taste_rec_want(rec_want):
         return False, "generic_rec_want"
+    if is_taste_or_refinement_rec_want(rec_want, user_msg):
+        return False, "taste_or_refinement"
     keywords = _keywords_from_rec_want(rec_want)
     if not keywords or not candidates:
         return False, ""

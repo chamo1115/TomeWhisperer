@@ -4,13 +4,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.formatting import format_fallback_recommendations, format_recommendations
+from app.formatting import (
+    format_fallback_recommendations,
+    format_recommendations,
+    stream_recommendations,
+)
 from app.list_utils import resolve_list_target
 from app.llm import discuss_recommendations, discuss_recommendations_stream
 from app.purchase_links import (
     append_purchase_links_block,
     is_purchase_link_primary_request,
     links_unavailable_reply,
+    recommendation_footer_lines,
     resolve_purchase_links,
     user_requested_purchase_links,
 )
@@ -23,8 +28,10 @@ from app.list_match_utils import title_matches_query
 from app.list_remove_utils import extract_remove_titles
 from app.want_list_log import (
     batch_add_wants,
+    batch_add_wants_by_ordinals,
     extract_want_titles_from_message,
     format_batch_want_reply,
+    parse_add_want_ordinals,
 )
 from app.read_list_utils import infer_remove_read_entities, looks_like_remove_read_request
 from app.want_list_utils import infer_remove_want_entities
@@ -73,35 +80,82 @@ def _emit(stream: ReplyStream, text: str) -> str:
 
 async def _run_recommend(state: AgentState, store: Store) -> str | None:
     stream = _stream(state)
-    llm_out = state.get("llm_out")
     include_links = user_requested_purchase_links(state["user_msg"])
+    read_titles = [b["title"] for b in state.get("read_list", [])]
 
+    if state.get("streamed_recommend"):
+        if state.get("stream_rerendered"):
+            reply = stream.full_reply if stream.enabled else ""
+            if include_links and state.get("book_ids_recommended"):
+                books = await store.get_books_by_ids(state["book_ids_recommended"])
+                link_by_id = await resolve_purchase_links(books)
+                extra = append_purchase_links_block(books, link_by_id)
+                if extra and extra not in reply:
+                    stream.write(extra)
+                    reply = stream.full_reply
+            return reply
+
+        reply = stream.full_reply if stream.enabled else ""
+        if stream.enabled:
+            footer = "\n".join(recommendation_footer_lines())
+            if footer and footer not in reply:
+                stream.write("\n" + footer + "\n")
+            if include_links and state.get("book_ids_recommended"):
+                books = await store.get_books_by_ids(state["book_ids_recommended"])
+                link_by_id = await resolve_purchase_links(books)
+                extra = append_purchase_links_block(books, link_by_id)
+                if extra:
+                    stream.write(extra)
+            stream.end_reply()
+            return stream.full_reply
+        return reply
+
+    llm_out = state.get("llm_out")
     if llm_out and state.get("book_ids_recommended"):
         books = await store.get_books_by_ids(state["book_ids_recommended"])
         link_by_id = await resolve_purchase_links(books) if include_links else {}
-        text = format_recommendations(
+        if stream.enabled:
+            return stream_recommendations(
+                stream,
+                llm_out,
+                books,
+                include_links=include_links,
+                link_by_id=link_by_id,
+                read_titles=read_titles,
+            )
+        return format_recommendations(
             llm_out,
             books,
             include_links=include_links,
             link_by_id=link_by_id,
+            read_titles=read_titles,
         )
-        if stream.enabled:
-            stream.status("Writing your recommendations…")
-        return _emit(stream, text)
 
     if state.get("book_ids_recommended"):
         books = await store.get_books_by_ids(state["book_ids_recommended"])
         if books:
-            return _emit(stream, format_fallback_recommendations(books))
+            text = format_fallback_recommendations(books)
+            return _emit(stream, text) if not stream.enabled else _stream_lines(stream, text)
 
     if state.get("candidate_books"):
-        return _emit(stream, format_fallback_recommendations(state["candidate_books"]))
+        text = format_fallback_recommendations(state["candidate_books"])
+        return _emit(stream, text) if not stream.enabled else _stream_lines(stream, text)
 
-    return _emit(
-        stream,
+    text = (
         "I'm not finding good matches for that in my catalog right now — "
-        "try a specific author, era, or mood?",
+        "try a specific author, era, or mood?"
     )
+    return _emit(stream, text) if not stream.enabled else _stream_lines(stream, text)
+
+
+def _stream_lines(stream: ReplyStream, text: str) -> str:
+    if hasattr(stream, "reset_reply"):
+        stream.reset_reply()
+    stream.start_reply()
+    for line in text.split("\n"):
+        stream.write(line + "\n")
+    stream.end_reply()
+    return stream.full_reply if hasattr(stream, "full_reply") else text
 
 
 async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, bool]:
@@ -189,7 +243,10 @@ async def _run_list(state: AgentState, store: Store) -> str | None:
                 '- (empty — log books with e.g. "I finished The Martian, loved it")'
             )
 
-    return _emit(_stream(state), "\n".join(lines))
+    text = "\n".join(lines)
+    if _stream(state).enabled:
+        return _stream_lines(_stream(state), text)
+    return _emit(_stream(state), text)
 
 
 async def _run_add_want(state: AgentState, store: Store) -> str | None:
@@ -197,6 +254,29 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
     entities = state.get("entities", {})
     ordinal = entities.get("ordinal")
     book_id = entities.get("book_id")
+
+    ordinals = entities.get("ordinals")
+    if not isinstance(ordinals, list) or not ordinals:
+        ordinals = parse_add_want_ordinals(state["user_msg"])
+    if not ordinals and ordinal:
+        ordinals = [int(ordinal)]
+
+    if isinstance(ordinals, list) and len(ordinals) >= 1:
+        if len(ordinals) >= 2:
+            result = await batch_add_wants_by_ordinals(store, phone, ordinals)
+            return _emit(
+                _stream(state),
+                format_batch_want_reply(result, input_count=len(ordinals)),
+            )
+        idx = int(ordinals[0]) - 1
+        last_recs = await store.get_last_recommendations(phone)
+        if 0 <= idx < len(last_recs):
+            book_id = last_recs[idx]
+        else:
+            return _emit(
+                _stream(state),
+                "I don't have a recent recommendation at that position. Ask for recs first.",
+            )
 
     batch_titles = entities.get("book_titles")
     if not isinstance(batch_titles, list) or len(batch_titles) < 2:
@@ -213,7 +293,7 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
             format_batch_want_reply(result, input_count=len(batch_titles)),
         )
 
-    if ordinal:
+    if ordinal and not book_id:
         last_recs = await store.get_last_recommendations(phone)
         idx = int(ordinal) - 1
         if 0 <= idx < len(last_recs):
@@ -335,7 +415,22 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
                 "(Several catalog matches — tell me the author if you want a specific edition.)",
             )
 
-        book = book or matches[0]
+        if book is None:
+            await clear_pending_log_read(store, phone)
+            if await store.has_custom_read_title(phone, title):
+                return _emit(
+                    _stream(state),
+                    f"*{title}* is already on your read list.",
+                )
+            await store.add_custom_read(phone, title, author)
+            note = (
+                f"I've noted that you finished *{title}*"
+                + (f" by {author}" if author else "")
+                + " — it's not in my catalog yet, but I've saved it to your read list."
+            )
+            return _emit(_stream(state), note)
+
+        assert book is not None
     rating = None
     sentiment = entities.get("sentiment")
     if sentiment == "loved":

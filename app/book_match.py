@@ -53,6 +53,7 @@ def score_title_match(
     q_core = _strip_articles(qn)
     t_core = _strip_articles(tn)
     score = 0.0
+    q_word_count = len(qn.split()) if qn else 0
 
     if qn == tn or q_core == t_core:
         score += 120.0
@@ -66,6 +67,13 @@ def score_title_match(
     elif qn in tn:
         score += 38.0
         score -= min(8.0 * (len(tn.split()) - len(qn.split())), 40.0)
+        # Short query buried in longer title (Dune → The Road to Dune).
+        if q_word_count <= 2 and t_core != q_core and not t_core.endswith(q_core):
+            extra_title_words = len(tn.split()) - q_word_count
+            if extra_title_words >= 2:
+                score -= 55.0
+            elif extra_title_words == 1 and not tn.endswith(qn):
+                score -= 30.0
     else:
         score += _fuzzy_ratio(query_title, title) * 65.0
         first_word = tn.split()[0] if tn else ""
@@ -110,6 +118,12 @@ def score_title_match(
     return score
 
 
+# Below this, pick_best_match returns None (caller should custom-log or disambiguate).
+MIN_CONFIDENT_MATCH_SCORE = 50.0
+# When user supplies author, title-only match must clear this bar (avoids wrong edition).
+MIN_TITLE_SCORE_WITH_AUTHOR = 45.0
+
+
 def pick_best_match(
     query_title: str,
     matches: list[dict[str, Any]],
@@ -117,20 +131,26 @@ def pick_best_match(
 ) -> dict[str, Any] | None:
     if not matches:
         return None
-    if len(matches) == 1:
-        return matches[0]
     ranked = sorted(
         matches,
         key=lambda b: score_title_match(query_title, query_author, b),
         reverse=True,
     )
     best = ranked[0]
-    second = ranked[1] if len(ranked) > 1 else None
-    if second:
-        gap = score_title_match(query_title, query_author, best) - score_title_match(
-            query_title, query_author, second
-        )
-        threshold = 4.0 if query_author else 8.0
-        if gap < threshold:
-            return None
+    best_score = score_title_match(query_title, query_author, best)
+    title_only = score_title_match(query_title, None, best)
+
+    if best_score < MIN_CONFIDENT_MATCH_SCORE:
+        return None
+    if query_author and title_only < MIN_TITLE_SCORE_WITH_AUTHOR:
+        return None
+
+    if len(matches) == 1:
+        return best
+
+    second = ranked[1]
+    gap = best_score - score_title_match(query_title, query_author, second)
+    threshold = 4.0 if query_author else 8.0
+    if gap < threshold:
+        return None
     return best

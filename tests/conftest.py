@@ -13,6 +13,7 @@ import pytest_asyncio
 
 ROOT = Path(__file__).resolve().parent.parent
 os.environ.setdefault("DATABASE_PATH", str(ROOT / "data" / "test_tomewhisperer.db"))
+os.environ["CATALOG_SOURCE"] = "goodreads"
 os.environ.setdefault("OLLAMA_BASE_URL", "http://localhost:11434")
 os.environ.setdefault("OLLAMA_MODEL", "qwen2.5:14b")
 os.environ.setdefault("OLLAMA_INTENT_MODEL", "qwen2.5:14b")

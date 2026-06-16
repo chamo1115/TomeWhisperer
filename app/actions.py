@@ -111,6 +111,15 @@ def infer_actions_from_message(
         if "list" not in actions:
             return ["discuss"]
 
+    from app.action_guards import apply_action_guards
+    from app.compound_actions import apply_compound_log_recommend
+
+    compound = apply_compound_log_recommend(msg, actions, entities)
+    if compound:
+        actions, entities = compound
+        actions, entities = apply_action_guards(msg, actions, entities)
+        return actions
+
     if looks_like_add_want_request(msg):
         actions.append("add_want")
     if looks_like_discuss_request(msg):

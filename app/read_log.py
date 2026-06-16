@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.book_match import pick_best_match
 from app.store import Store
 
 READ_SIGNALS = (
@@ -20,13 +21,49 @@ READ_SIGNALS = (
     "already read",
 )
 
+# Preference prose after the finished title — not additional books to log.
+_PREFERENCE_TAIL_PATTERNS = (
+    re.compile(
+        r"\s+but\s+(?:i\s+)?(?:want|need|would like|am looking|prefer|don't want|do not want)\b",
+        re.I,
+    ),
+    re.compile(r"\s+although\s+", re.I),
+    re.compile(r"\s+though\s+", re.I),
+    re.compile(r"\s+while\s+(?:i\s+)?(?:want|prefer|need)\b", re.I),
+    re.compile(
+        r"\s+and\s+(?:i\s+)?(?:want|need|would like)\s+(?:a\s+)?book\b",
+        re.I,
+    ),
+)
+
+_FINISHED_TITLE_STOP = (
+    r"(?:\s+and\s+(?:want|would|need|am|right)"
+    r"|\s+but\s+(?:i\s+)?(?:want|need|would like|prefer|am looking)\b"
+    r"|[.,]|$)"
+)
+
 FINISHED_TITLE_PATTERNS = (
-    r"(?:recently|just)\s+read(?:ing)?\s+(.+?)(?:\s+and\s+(?:want|would|need|am|right)|[.,]|$)",
-    r"(?:i\s+)?finished\s+reading\s+(.+?)(?:\s+and\s+(?:want|would|need|right)|[.,]|$)",
-    r"(?:i\s+)?finished\s+(.+?)(?:\s+and\s+(?:want|would|need|right)|[.,]|$)",
-    r"i(?:'ve|\s+have)?\s+(?:also\s+)?read\s+(.+?)(?:\s+and\s+(?:want|would|need)|[.,]|$)",
+    rf"(?:recently|just)\s+read(?:ing)?\s+(.+?){_FINISHED_TITLE_STOP}",
+    rf"(?:i\s+)?(?:just\s+)?finished\s+reading\s+(.+?){_FINISHED_TITLE_STOP}",
+    rf"(?:i\s+)?finished\s+reading\s+(.+?){_FINISHED_TITLE_STOP}",
+    rf"(?:i\s+)?finished\s+(.+?){_FINISHED_TITLE_STOP}",
+    rf"i(?:'ve|\s+have)?\s+(?:also\s+)?read\s+(.+?){_FINISHED_TITLE_STOP}",
     r"(?:i\s+)?(?:have\s+)?also\s+read\s+(.+?)(?:[.,]|$)",
 )
+
+
+def truncate_read_clause_preference_tail(clause: str) -> str:
+    """
+    Drop constraint prose after the finished book (e.g. 'Circe but I want less myth…').
+    """
+    if not clause.strip():
+        return ""
+    cut = len(clause)
+    for pat in _PREFERENCE_TAIL_PATTERNS:
+        m = pat.search(clause)
+        if m and m.start() > 0:
+            cut = min(cut, m.start())
+    return clause[:cut].strip().rstrip(".,;—–-?! ")
 
 
 def _message_mentions_finished_book(user_msg: str) -> bool:
@@ -95,7 +132,7 @@ async def try_log_finished_book(
     if not title:
         return None
 
-    matches = await store.search_books_by_title_author(title, author, limit=3)
+    matches = await store.search_books_by_title_author(title, author, limit=8)
     if not matches:
         await store.add_custom_read(phone, title, author)
         return (
@@ -103,10 +140,15 @@ async def try_log_finished_book(
             "but I'll remember it for your read list and future recommendations."
         )
 
-    if len(matches) > 1 and not author:
-        return None  # ambiguous; don't guess when combined with a rec request
+    book = pick_best_match(title, matches, author)
+    if book is None:
+        await store.add_custom_read(phone, title, author)
+        return (
+            f"I've noted that you finished *{title}*"
+            + (f" by {author}" if author else "")
+            + " — I couldn't find a confident catalog match, so I've saved it on your read list."
+        )
 
-    book = matches[0]
     if await store.is_on_read_list(phone, book["id"]):
         return f"*{book['title']}* is already on your read list."
 
