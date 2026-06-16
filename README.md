@@ -1,6 +1,6 @@
 # TomeWhisperer v0.1
 
-Telegram book memory + recommendation bot powered by pre-seeded Goodreads books, local Ollama LLM, and LangGraph.
+Telegram book memory + recommendation bot powered by pre-seeded OpenLibrary books, local Ollama LLM, and LangGraph.
 
 ## What it does
 
