@@ -169,6 +169,7 @@ def split_title_segments(segment: str) -> list[str]:
 
     Commas/semicolons separate books. Internal 'and' in one title is preserved
     (e.g. 'The Martian, Crime and Punishment' → 2 books; not 3).
+    Trailing 'X and Y' after a comma list splits into two books (Inferno, Ishmael).
     """
     segment = segment.strip()
     if not segment:
@@ -176,7 +177,11 @@ def split_title_segments(segment: str) -> list[str]:
 
     if re.search(r",|;", segment):
         parts = [p.strip() for p in re.split(r",|;", segment) if p.strip()]
-        return [re.sub(r"^and\s+", "", p, flags=re.I).strip() for p in parts]
+        parts = [re.sub(r"^and\s+", "", p, flags=re.I).strip() for p in parts]
+        expanded: list[str] = []
+        for part in parts:
+            expanded.extend(_split_on_and_between_books(part))
+        return expanded
 
     return _split_on_and_between_books(segment)
 

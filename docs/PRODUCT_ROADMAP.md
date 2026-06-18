@@ -2,7 +2,7 @@
 
 Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite only; Ollama `qwen2.5:14b` for planner and recommend/discuss.
 
-**Last updated:** Problem-discovery survey (11 participants) confirms **discovery + acquisition** are both prototype gates. **`init_db_ol --append`** done → **M1.6** (hybrid + query decompose) next, then **M1.65 → M1.68 → M1.69** before **M1.7** friend playtest. Handoff block at § end.
+**Last updated:** 2026-06-18 — **M1.6 steps 1–4 shipped**; **M1.6 validation in progress** (audience gate v0 shipped). **Next:** finish **M1.6 validation + M1.75f + M1.6f** → **M1.65** catalog miss. Handoff block at § end.
 
 ---
 
@@ -28,18 +28,36 @@ Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite 
 | D13 | **POC friend beta (20–50)** | **$0 paid APIs** until concept proven. **15k catalog** for build/test; **100k** after POC (M1.75d). Enrichment = **local Ollama batch** (Lane A); Tavily/search/Hardcover = post-POC tiers in M2b contract §8. Tags are **retrieval hooks**, not ground truth, in POC copy. |
 | D14 | **Zero-result catalog miss** | Never show raw “book not found.” **Try local title match first** → on miss, **local Qwen** decomposes missing book into tropes/audience/pacing (canonical trope list) → **M1.6 hybrid search** on DNA, not title → transparent transition copy. **Log** misses for ingest priority. **No** runtime web ingest or Tavily on miss in POC. **Discuss** deep-dive on missing titles deferred. |
 | D18 | **Structured rec query (prototype “oh shit”)** | On every **recommend** turn, decompose the user message into **anchor book** (optional), **emphasized tropes/themes** (canonical M1.75c list), **constraints** (pacing, audience, setting/region as BM25 tokens), and **avoid**. Anchor **in catalog** → load enrichment → **intersect** with user-emphasized facets (e.g. “psychological depth *as seen in* C&P”). Anchor **missing** → same decomposer as catalog-miss (shared with M1.65). **No anchor** → read-list trope/theme profile blob. Feeds BM25 + dense + reranker — not a single free-text `rec_want` paragraph alone. |
+| D19 | **Reader modes (bidirectional affinity)** | Retrieval gates are **mode-aware**, not global blocklists. Infer **`reader_mode`** from read list + user message (+ optional profile). **Adult literary:** block juvenile; downrank licensed-IP tie-ins when profile is standalone literary. **Franchise entry:** uprank + lock to franchise canon / entry volumes when user asks “where do I start with LOTR/Star Wars” or read list clusters in that IP. **Genre cluster:** fantasy-heavy reads → fantasy uprank. **MG / parent shopping:** promote juvenile/MG; do **not** apply adult literary filters. **No** Lexile/grade fields (D11). |
 
 ### Prototype path (survey-informed, 2026-06)
 
 ```
-✅ M1.75a ingest → ✅ M1.75b audit → ✅ M1.75c enrichment → ✅ init_db_ol --append
-→ M1.6   hybrid retrieval + query decompose  (vibe / trope / anchor-facet — prototype “oh shit”)
-→ M1.65  catalog miss fallback     (missing titles — Ben, Omar)
-→ M1.68  onboarding + list import  (cold start — Melissa, Elisa, Alex)
-→ M1.69  acquisition links v0      (where to get it — Brandon, Melissa, Elisa, Benny)
+✅ M1.75a ingest → ✅ M1.75b audit → ✅ M1.75c enrichment → ✅ init_db_ol --append (~15k enriched rows)
+→ ✅ M1.6 steps 1–4  (enrichment in DB, query decompose, BM25+RRF, rerank + locked explain)
+→ ⏳ M1.6 validation  (golden queries, anchor parse, CLI playtest — TW-REG)
+→ ⏳ M1.75f catalog audience/IP tags + juvenile hygiene (data layer for D19)
+→ ⏳ M1.6f reader mode engine (bidirectional audience + franchise + genre affinity)
+→ M1.65  catalog miss fallback     (missing titles — Ben, Omar; powers vibe on custom reads)
+→ M1.68  onboarding + list import  (turn-1 holy shit — Elisa, Omar, Alex)
+→ M1.69  acquisition links v0      (second beat after good pick — Brandon, Melissa, Elisa, Benny)
 → M1.7   friend playtest           (full prototype — 20–50 users)
-→ M1.75d catalog growth → M2 taste pillars → M4 acquisition v2
+→ M1.75d catalog growth → M2 taste pillars → M2b franchise series graph → M4 acquisition v2
 ```
+
+### Survey-informed value (`problem_discovery_questions.xlsx`, n≈11)
+
+**Holy-shit hierarchy (what users actually said):**
+
+| Priority | Job | Survey signal | Milestone |
+|----------|-----|---------------|-----------|
+| **1** | Recs that match **vibe**, not tag neighbors | Elisa: “can’t find anything actually similar vibe-wise”; DNF = wrong tone/weight | **M1.6 + M1.6f** |
+| **2** | Bot **remembers** what I read (even if not in catalog) | Scattered tracking (Notes, Libby, Goodreads); custom `Unknown` reads break taste | **M1.65** → **M1.68** |
+| **3** | **Where to get it** after I pick | Brandon, Gina, Omar, Elisa — friction is post-decision | **M1.69** |
+| **4** | **Where to start** in huge worlds | Fabio — research on fantasy/Russian canon entry points | **M1.6f-lite** → **M2b** |
+| **5** | Trusted network effect | Benny asks Brandon; bot must feel like friend who knows you | **M2** (`read_why`, pillars) |
+
+**Not validated in this cohort (still roadmap):** parent/MG shopping, household sub-profiles — build in **D19** but do not prioritize ahead of Elisa/Brandon jobs until playtest expands.
 
 ---
 
@@ -63,8 +81,17 @@ Items **done in repo** with pytest/regression coverage. See `tests/REGRESSION_CA
 | ✅ | Shared title parsing | `title_list_parse.py` for batch ops |
 | ✅ | Author-aware book match | `book_match.py` |
 | ✅ P0.6 | **Playtest quick wins (2026-06)** | Stricter title match + custom log on weak hit; `llm_pitch_snippet` from JSONL in rec prompt; blurb sanitization; intro count fix; list/rec incremental CLI streaming; no “scored well” fallback copy |
+| ✅ M1.6.1 | **Enrichment in `books_ol`** | `books_ol_enrichment.py`, `init_db_ol --append` → tropes/themes/`search_text_blob`/pitches in SQLite (**14,991** rows) |
+| ✅ M1.6.2 | **Structured query decompose (P1.7d)** | `rec_query_decompose.py` → `retrieve_query_blob`; rules + optional Ollama (`REC_QUERY_DECOMPOSE_LLM`) |
+| ✅ M1.6.3 | **Hybrid retrieve (P1.7a)** | `bm25_retrieve.py` — BM25 + dense + RRF; `HYBRID_RETRIEVE=1` on OL catalog |
+| ✅ M1.6.4 | **Cross-encoder rerank (P1.7b)** | `reranker.py` — recall ~30 → rerank top 3; **`BAAI/bge-reranker-v2-m3`** via ModelScope (local cache); locked explain path |
+| ✅ | **Reranker + embedding warmup** | `warmup_models.py`, `chat_cli.py` / server load models at startup (not mid-turn) |
+| ✅ | **Locked-rec streaming (CLI)** | `rerank_locked` path uses `explain_recommendations_stream` — tokens during “Writing your picks…” (not blocking JSON) |
 
-**Test baseline:** 170 pytest tests passing (last run 2026-06).
+| ✅ M1.6.5 | **Audience gate v0** | `audience_filter.py` — adult read list blocks juvenile rows in retrieve (refactor to D19 reader modes in M1.6f) |
+| ✅ M1.75e | **Catalog hygiene (partial)** | `catalog_hygiene_ol.py`, picture-book prune, dupes, canonical seeds |
+
+**Test baseline:** **222** pytest tests passing (last run 2026-06-18). See `tests/REGRESSION_CASES.md` (TW-REG-062–067).
 
 ---
 
@@ -76,25 +103,26 @@ Items **done in repo** with pytest/regression coverage. See `tests/REGRESSION_CA
 | Read ratings unused in taste blend | **Open** → M2/M2b |
 | Catalog `works` vs `editions` schema | **Open** → M2b |
 | Experiential “oooomph” facets | **Open** → M2b |
-| Enriched `embed_text` loaded into SQLite | ✅ **Done** (`init_db_ol --append`) — tropes/BM25 fields still JSONL-only until M1.6 |
-| Tropes/themes/`search_text_blob` in runtime retrieve | **Open** → M1.6 (fields live in JSONL only until M1.6 extends schema/index) |
-| Hybrid BM25 + vector + RRF | **Open** → M1.6 |
-| Cross-encoder rerank (top ~30 → top 3) | **Open** → M1.6 |
-| Structured tropes / pacing / audience on books | **Done in JSONL** (M1.75c); **not wired** until M1.6 |
-| User profile as retrieval query (“next read”) | **Open** → M2 (+ M1.6) |
-| Proactive discovery / anti-preferences in retrieve | **Partial** (read/want/avoid) → M2 |
-| Zero-result / missing-title graceful fallback | **Open** → **M1.65** (after M1.6) |
+| Enriched `embed_text` loaded into SQLite | ✅ **Done** (`init_db_ol --append`) |
+| Tropes/themes/`search_text_blob` in runtime retrieve | ✅ **Done** (M1.6 step 1 + pool columns) |
+| Hybrid BM25 + vector + RRF | ✅ **Done** (M1.6 step 3) |
+| Cross-encoder rerank (top ~30 → top 3) | ✅ **Done** (M1.6 step 4; `BAAI/bge-reranker-v2-m3`) |
+| Structured query decompose / `retrieve_query_blob` | ✅ **Done** (M1.6 step 2) |
+| Recommend LLM picks from full pool (OL path) | ✅ **Fixed** — rerank locks top 3; LLM **explains only** |
+| `llm_pitch_snippet` / tropes in SQLite | ✅ **Done** — `catalog_pitches.py` DB-first |
+| Vibe/trope retrieval quality (golden queries) | **Partial** — pipeline shipped; **M1.6 validation + M1.6f** open |
+| Reader modes (bidirectional audience/franchise) | **Partial** — adult-literary juvenile block shipped; franchise uprank + parent/MG modes → **M1.6f** |
+| Catalog audience/IP mis-tags (juvenile as Adult) | **Partial** — retrieve gate mitigates; full re-tag → **M1.75f** |
+| Anchor parse (`like The Martian` → catalog hit) | **Partial** — greedy regex; **Da Vinci Code** works; **C&P not in 15k** |
+| Enrichment trope noise (`fish-out-of-water` ~38%) | **Known** — M1.75c POC; demote or re-enrich post-playtest |
+| Tier C rows (empty tropes, high `avg_rating`) | **Known** — skews dense top-k; dedupe prefers enriched on tie |
+| User profile as retrieval query (“next read”) | **Partial** — read-list profile blob (P1.7c); full pillars → M2 |
+| Zero-result / missing-title graceful fallback | **Open** → **M1.65** (next milestone) |
 | `missing_books` observability log | **Open** → M1.65 |
 | First-message welcome + dual value prop | **Open** → **M1.68** |
 | List import (paste / Goodreads CSV) | **Open** → **M1.68** |
-| Acquisition / where-to-get links on recs | **Open** → **M1.69** (`purchase_links.py` exists; disabled by default) |
-| Format preference memory (audiobook vs Kindle vs physical) | **Open** → M4 v2 or M2 |
-| `llm_pitch_snippet` / tropes in SQLite (not JSONL sidecar) | **Partial** — JSONL lookup in rec prompt (`app/catalog_pitches.py`); **full wire** → M1.6 |
-| Catalog miss on **log_read** / **add_want** (unified resolver) | **Partial** — custom read on weak match; **M1.65** adds DNA-rec + `missing_books` log |
-| Recommend LLM token streaming on stdout (like discuss) | ✅ **Done** — `recommend_books_stream` plain-text path when CLI stream enabled |
-| **Why user liked a book** (per-read reasons → retrieval) | **Open** → **M2** (D17) + **M2.5** follow-up UX; used in rerank/BM25 after pillars ship |
-| Vibe/trope retrieval quality (“psychologically deep like C&P”) | **Open** → **M1.6** hybrid + rerank + **P1.7d** anchor-facet decompose |
-| Anchor book + emphasized facet (“depth *as seen in* X”, “like Y but set in Z”) | **Open** → **M1.6 P1.7d** (prototype gate) |
+| Acquisition / where-to-get links on recs | **Open** → **M1.69** |
+| **Why user liked a book** (per-read reasons → retrieval) | **Open** → **M2** (D17) + **M2.5** |
 
 **Fixed in playtest quick wins (2026-06):** Dune→Road to Dune wrong log; “scored well” blurbs; intro count mismatch; redundant title in blurb; list/rec no CLI streaming.
 
@@ -349,17 +377,19 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 
 | Milestone | Status | Includes | User sees | Exit criteria |
 |-----------|--------|----------|-----------|---------------|
-| **M1 — Trust** | ✅ **Done** | P0.*, list sync, rec dedupe guards, routing fixes | Reliable log/list/want/remove; no help walls | REGRESSION_CASES P0; 152 tests green |
+| **M1 — Trust** | ✅ **Done** | P0.*, list sync, rec dedupe guards, routing fixes | Reliable log/list/want/remove; no help walls | REGRESSION_CASES P0; **198** tests green |
 | **M1.5 — Rec engine** | ✅ **Done** | **P1.4** (full pipeline) | Open-ended rec returns new diverse books; no edition spam; no read-list repeats | TW-REG-037–039c; `test_retrieve_pipeline.py` |
 | **M1.75 — Catalog freshness** | ✅ **Done** (re-embed) | **M1.75a** ✅, **M1.75b** ✅, **M1.75c-POC** ✅ (14,980/15,000), **`init_db_ol --append`** ✅, **M1.75d** 50k–100k (post-playtest) | Famous titles findable; POC-ready metadata for hybrid search | 15k enriched in JSONL + `books_ol`; ready for M1.6 |
-| **M1.6 — Hybrid retrieval** | **Next build** | **P1.7a–d:** enrichment in SQLite, BM25 + dense + RRF, cross-encoder rerank, **`decompose_rec_query`** (anchor + emphasized tropes + constraints), read-list profile fallback, recommend locked to reranked top 3 | **Prototype “oh shit”:** “psychological depth like C&P”, “like Da Vinci Code but set in Latin America”, vague “from my reads” all work | Golden queries pass; trope-heavy beats dense-only; anchor-facet + read-fallback tests green |
-| **M1.65 — Catalog miss fallback** | Planned (**after M1.6**) | **P1.8** zero-result pipeline: title match → Qwen destructure → trope hybrid search + transition UX; **log_read** + **recommend** (not discuss) | “I loved ACOTAR” works even when title absent; honest catalog gap + 3 DNA-matched picks | Named missing title → recs + `missing_books` log; no “Error: not found” |
+| **M1.6 — Hybrid retrieval** | **✅ Shipped** (validate) | **P1.7a–d** in repo; reranker `BAAI/bge-reranker-v2-m3` | CLI rec with `CATALOG_SOURCE=openlibrary` | Golden queries + friend-style playtest; p95 retrieve+rerank acceptable on M3 |
+| **M1.75f — Catalog audience & IP tags** | **⏳ In progress** | Rules re-enrich: `target_audience`, `structural_complexity`, `content_intensity`; `work_origin` / `franchise_key`; juvenile series blocklist; reload DB | Fewer mis-tagged juvenile rows; franchise rows discoverable | Hygiene script run; TW-REG adult-literary batch → no MG in top 3 |
+| **M1.6f — Reader mode engine (D19)** | **⏳ Next** | `infer_reader_mode()`; bidirectional audience; franchise up/down-rank; genre-cluster affinity; complexity floor from read list | Literary list → no *Star Wars* tie-in; “start LOTR” → entry volume; parent ask → MG promoted | TW-REG franchise-entry + parent/MG cases; refactor `audience_filter.py` |
+| **M1.65 — Catalog miss fallback** | Planned (**after M1.6f**) | **P1.8** zero-result pipeline: title match → Qwen destructure → trope hybrid search + transition UX | Custom/missing reads power vibe recs (Elisa job) | Named missing title → recs + `missing_books` log |
 | **M1.68 — Onboarding & import** | Planned (**prototype gate**) | **P1.9** welcome message (D15), paste/CSV list import (D16), cold-start batch log | New user knows two modes; can paste 5–20 books in one message | `/start` or first msg → welcome; paste list → N books on read/want list |
 | **M1.69 — Acquisition links v0** | Planned (**prototype gate**) | **P2.1a** Libby + Kindle/Amazon + Audible + Spotify deep links on every rec | Every pick shows where to get it; “where can I get #2?” works | Links on top-3 recs; `ENABLE_PURCHASE_LINKS=1`; no raw “can't buy yet” on playtest path |
 | **M1.7 — Friend playtest** | Planned (**after M1.69**) | Laptop-hosted CLI/Telegram, 20–50 users, live logs, `missing_books` → ingest backlog | **Full prototype loop:** import → recommend → acquire | Demo script (§ M1.7) passes; majority “would use again” |
 | **M2 — Taste pillars** | Planned (after M1.7 or parallel late playtest) | **P1.1** + P3 taste job wiring + **structured user profile** for retrieve (preferred/avoid tropes & elements, pacing, profile query blob for open-ended rec) | “I hate horror” remembered; “next read” works without a crisp query | Pillar dislikes filter before top-k; profile blob drives M1.6 when user has history |
 | **M2.5 — Taste follow-up UX** | Planned (after M2) | **P1.6** taste-reply routing + discuss/justify last picks | “Why I enjoyed X” connects to last recs, not auto–new search | User answers taste follow-up → discuss on prior picks; optional “search again” |
-| **M2b — Experiential librarian** | Planned | **P1.5** (+ P1.5a proxy tags) | Recs match *feel* (oooomph); explanations cite experience not title overlap | Dostoevsky-style user gets introspective picks |
+| **M2b — Experiential librarian** | Planned | **P1.5** (+ P1.5a proxy tags); **franchise series graph** (`series_id`, reading order) | Recs match *feel*; “start here in Middle-earth” with canon sequence | Fabio entry-point golden cases; Dostoevsky-style user gets introspective picks |
 | **M3 — Catalog loop** | Planned | P1.2 + D3 approval queue (extends M1.75 pipeline) | Missing titles auto-added when source row complete | Backfill script + pending queue |
 | **M4 — Complete beta** | Planned | **P2.1b** acquisition v2 + P1.3 discuss blurbs | Smarter buy/used links; format-aware channel picks | eBay/Google Books or playtest-driven channel priority |
 | **M5 — Latency hardening** | Planned (after M1.6 + M2) | Intake/planner fast paths, smaller prompts, caching, pool/scan tuning, streaming — **not** a substitute for M1.6 hybrid retrieve | Same quality, faster **whole turn** (intake + rec) | p95 targets met; no quality regression vs M1.6 baseline |
@@ -369,27 +399,39 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 
 ## Priority order (what to run next)
 
+**Value order (survey-backed):** vibe match → catalog miss → import → links → playtest → taste → series graph.
+
 | Order | Deliverable | Milestone |
 |-------|-------------|-----------|
-| 1 | M1.75a Open Library ingest + `books_ol` load (`clean` → `init_db_ol`) | M1.75 |
-| 2 | M1.75b Field-quality audit + M2b input contract | M1.75 |
-| 3 | ~~M1.75c-POC~~ ✅ Done — 14,980/15,000 enriched (`m1.75c-poc-1`); 20 failed (retry optional) | M1.75 |
-| 3b | ~~`init_db_ol.py --append`~~ ✅ Done — enriched `embed_text` in `books_ol` | M1.75 |
-| 4 | M1.6 Hybrid retrieval + **P1.7d query decompose** (BM25 + vector + RRF + rerank + anchor-facet) | M1.6 |
-| 5 | **M1.65** Catalog miss fallback (P1.8) — after M1.6 ships | M1.65 |
-| 6 | **M1.68** Onboarding welcome + list import (paste / Goodreads CSV) | M1.68 |
-| 7 | **M1.69** Acquisition links v0 (Libby, Kindle/Amazon, Audible, Spotify deep links) | M1.69 |
-| 8 | **M1.7** Friend playtest (20–50) — **prototype release** | M1.7 |
-| 9 | **M1.75d** Grow catalog 50k–100k using playtest miss list (free ingest) | M1.75 |
-| 10 | P1.1 Ambient taste pillars + structured user profile for retrieve | M2 |
-| 11 | P3 Background taste extraction job | M2 |
-| 12 | P1.6 Taste follow-up routing (discuss/justify last picks) | M2.5 |
-| 13 | P1.5a Experience tags (proxy) | M2b |
-| 14 | P1.5 Full experiential retrieve + works schema | M2b |
-| 15 | P1.2 Missed-search log + backfill hardening (feeds on M1.65 log) | M3 |
-| 16 | P2.1b Acquisition links v2 (APIs, format prefs) + P2.2–2.3 Tavily | M4 |
-| 17 | M5 Latency-only fixes (intake/planner/prompts — after M1.65) | M5 |
-| 18 | P4 Scale (ANN, external queue) | M6 |
+| 1 | ~~M1.6 steps 1–4~~ ✅ Shipped | M1.6 |
+| 2 | **M1.6 validation** — golden queries, `verify_m16_step3.py`, CLI playtest (TW-REG) | M1.6 |
+| 3 | **M1.75f** — catalog audience/IP tags + juvenile hygiene + DB reload | M1.75f |
+| 4 | **M1.6f** — reader mode engine (D19): bidirectional audience, franchise, genre, complexity floor | M1.6f |
+| 5 | **M1.65** — catalog miss fallback (P1.8) | M1.65 |
+| 6 | **M1.68** — onboarding welcome + list import + optional “who is this for?” | M1.68 |
+| 7 | **M1.69** — acquisition links v0 (Libby, Kindle/Amazon, Audible, Spotify) | M1.69 |
+| 8 | **M1.7** — friend playtest (20–50) — **prototype release** | M1.7 |
+| 9 | **M1.75d** — grow catalog 50k–100k from playtest miss list | M1.75d |
+| 10 | P1.1 ambient taste pillars + `read_why` (D17) | M2 |
+| 11 | P3 background taste extraction job | M2 |
+| 12 | P1.6 taste follow-up routing | M2.5 |
+| 13 | Franchise **series graph** + reading order (Hardcover/Google optional) | M2b |
+| 14 | P1.5 full experiential retrieve + works schema | M2b |
+| 15 | P1.2 missed-search log + backfill hardening | M3 |
+| 16 | P2.1b acquisition v2 + Tavily | M4 |
+| 17 | M5 latency-only fixes (after quality baseline locked) | M5 |
+| 18 | P4 scale (ANN, external queue) | M6 |
+
+<details>
+<summary>Completed / deferred items (reference)</summary>
+
+| Order | Deliverable | Milestone |
+|-------|-------------|-----------|
+| — | ~~M1.75a–c, init_db_ol~~ ✅ | M1.75 |
+| — | M1.6 hardening (anchor parse) — largely done; keep golden cases current | M1.6 |
+| — | Household sub-profiles (`profile_id`) — only if playtest shows shared accounts | M3+ |
+
+</details>
 
 ---
 
@@ -513,11 +555,16 @@ python scripts/init_db_ol.py --append
 ### Catalog cutover checklist (do not forget)
 
 - [x] `python scripts/ingest_openlibrary.py` → `data/books_catalog_ol.jsonl` (~15k rows)
-- [x] **`python scripts/init_db_ol.py --append`** — upsert `books_ol` with enriched `embed_text`
-- [x] **M1.75c-POC:** `scripts/enrich_catalog_ol.py` — **14,980/15,000 OK**, 20 failed (`enrich_catalog_ol.py --resume` to retry)
-- [ ] M1.6 BM25 index + **`decompose_rec_query`** + hybrid retrieve in `retrieve_pipeline`
-- [x] M1.6 enrichment columns in `books_ol` (`init_db_ol.py` — re-run `--append` to backfill)
-- [ ] M1.65 catalog miss fallback (P1.8) — **after M1.6**
+- [x] **`python scripts/init_db_ol.py --append`** — 14,991 rows with `search_text_blob`
+- [x] M1.6 step 1 — enrichment columns in `books_ol` (`books_ol_enrichment.py`)
+- [x] M1.6 step 2 — `decompose_rec_query` → `retrieve_query_blob` (`rec_query_decompose.py`)
+- [x] M1.6 step 3 — BM25 + dense + RRF (`bm25_retrieve.py`, `retrieve_pipeline.py`)
+- [x] M1.6 step 4 — cross-encoder rerank + locked explain (`reranker.py`, `explain_recommendations`)
+- [x] Reranker local cache — `BAAI/bge-reranker-v2-m3` via ModelScope; `scripts/warmup_models.py`
+- [ ] M1.6 **validation** — golden queries on CLI; `python scripts/verify_m16_step3.py --known-anchors`
+- [ ] **M1.75f** — audience/IP re-tag + juvenile blocklist; `hygiene_catalog_ol.py` + `init_db_ol --append`
+- [ ] **M1.6f** — reader mode engine (`app/reader_mode.py` or extend `audience_filter.py`); TW-REG franchise + parent cases
+- [ ] M1.65 catalog miss fallback (P1.8) — **after M1.6f**
 - [ ] **M1.68** onboarding welcome + list import (paste / Goodreads CSV)
 - [ ] **M1.69** acquisition links v0 (`ENABLE_PURCHASE_LINKS=1`, Libby/Kindle/Audible/Spotify)
 - [ ] M1.7 friend playtest — **only after M1.68 + M1.69** (full prototype loop)
@@ -559,7 +606,7 @@ python scripts/init_db_ol.py --append
 
 **Goal:** Implement D10 + **D18** on SQLite catalog — retrieval-first matching with **structured query decomposition** so the prototype delivers the “oh shit, it gets what I mean” moment.
 
-### P1.7a — Hybrid search (dense + sparse)
+### P1.7a — Hybrid search (dense + sparse) ✅ Shipped
 
 | Step | Detail |
 |------|--------|
@@ -569,13 +616,14 @@ python scripts/init_db_ol.py --append
 | Pre-filter | Same as today: read/want exclusion, `rec_avoid`, audience/pacing when fields exist (D11) |
 | Query input | **`retrieve_query_blob`** from P1.7d (not raw `rec_want` alone) |
 
-### P1.7b — Cross-encoder rerank
+### P1.7b — Cross-encoder rerank ✅ Shipped
 
-- Stage 1: hybrid → top **~30** candidates (high recall).
-- Stage 2: local cross-encoder (e.g. `bge-reranker-base`) scores **`retrieve_query_blob`** vs each candidate pitch / `search_text_blob` → top **3**.
-- Recommend node: LLM **only** explains fixed ids; optional intro from short pitches.
+- Stage 1: hybrid → top **~30** candidates (`RETRIEVE_RECALL_TOP_K=30`).
+- Stage 2: **`BAAI/bge-reranker-v2-m3`** (ModelScope, cached under `~/.cache/modelscope/`) scores **`retrieve_query_blob`** vs pitch + `search_text_blob` → top **3**.
+- Recommend node: LLM **explains fixed ids** (`explain_recommendations` / stream); no id selection from pool when `rerank_locked`.
+- **Env:** `RERANKER_ENABLED=1`, `RERANKER_DOWNLOAD_SOURCE=modelscope`, `MODELSCOPE_RERANKER_MODEL=BAAI/bge-reranker-v2-m3`. Warmup at CLI/server start via `warmup_models.py`.
 
-### P1.7c — Open-ended / “surprise me” without a query
+### P1.7c — Open-ended / “surprise me” without a query ✅ Shipped (read-list fallback)
 
 When the user names **no anchor book** and **no emphasized trope/facet**, build **`retrieve_query_blob`** from read-list enrichment:
 
@@ -583,7 +631,7 @@ When the user names **no anchor book** and **no emphasized trope/facet**, build 
 - Optional weak channel: mean read-list embedding blend (existing `taste.py`).
 - When **M2** ships: merge `preferred_tropes`, `avoid_tropes`, `profile_query_blob` — same pipeline shape.
 
-### P1.7d — Structured rec query decompose (prototype gate)
+### P1.7d — Structured rec query decompose (prototype gate) ✅ Shipped
 
 **Separate JSON LLM step on recommend turns** (`decompose_rec_query`) — not folded into intake planner. Output (tropes ⊆ M1.75c canonical list):
 
@@ -611,8 +659,11 @@ User message
 - “Psychological depth as seen in Crime and Punishment” → picks strong on `moral-ambiguity` / psychological tags; not random literary neighbors.
 - “Historically inclined and suspenseful like Da Vinci Code but set in Latin America, Africa, or Asia” → thriller/historical DNA + region tokens in BM25/rerank.
 - “Recommend from my reads” (no anchor) → read-list profile blob drives search.
+- Adult literary read list (e.g. *Animal Farm*, *Demon Copperhead*) → **no** juvenile / early-reader picks (TW-REG-067).
+- “Where do I start with Lord of the Rings / Star Wars?” → franchise entry uprank (M1.6f); full reading order → M2b.
+- “Books for my 8-year-old” → MG promoted, adult literary blocked (M1.6f).
 
-**Does not include (v1):** UI trope picker; `setting_region` as structured DB column (BM25 free-text OK); want-list as positive taste signal.
+**Does not include (v1):** UI trope picker; `setting_region` as structured DB column (BM25 free-text OK); want-list as positive taste signal; full series reading-order graph (M2b).
 
 **Depends on:** M1.75c enriched catalog in SQLite; M2 improves blind rec and persistent avoid pillars but **P1.7d + P1.7c read fallback ship in M1.6**.
 
@@ -620,14 +671,83 @@ User message
 
 **Exit criteria:**
 
-- Trope-explicit and **anchor-facet** test queries beat M1.5 dense-only on holdout slice.
-- `decompose_rec_query` golden JSON cases covered in pytest.
-- Recommend prompt ≤3 books × short pitch; no LLM id selection from full pool.
-- p95 retrieve+rerank stage &lt; 2s on M3 at 15k–50k rows (brute force OK until M6 ANN).
+- [x] Code shipped: `decompose_rec_query`, BM25+RRF, rerank, locked explain + stream path.
+- [ ] Trope-explicit and **anchor-facet** test queries beat M1.5 dense-only on holdout slice (golden playtest).
+- [x] `decompose_rec_query` golden JSON cases covered in pytest.
+- [x] Recommend prompt ≤3 books × short pitch; no LLM id selection from full pool when `rerank_locked`.
+- [ ] p95 retrieve+rerank stage acceptable on M3 at 15k rows (brute force OK until M6 ANN).
 
 ---
 
-## M1.65 — Zero-result catalog fallback (P1.8) — after M1.6
+---
+
+## M1.75f — Catalog audience & IP tags (data layer for D19)
+
+**Problem:** Open Library rows often mis-tag juvenile / licensed-IP books as generic `Adult`. Retrieve-only heuristics (`audience_filter.py`) mitigate but cannot fix bad catalog DNA at scale.
+
+**Goal:** Enrich and hygiene the **catalog**, not just runtime filters.
+
+**Includes:**
+
+| Field | Values | Source |
+|-------|--------|--------|
+| `target_audience` | Middle Grade / Young Adult / Adult | Rules + `catalog_rules_enrich.py` (expand juvenile signals) |
+| `structural_complexity` | Light / Moderate / Dense | Rules from description/subjects |
+| `content_intensity` | Clean / Moderate / Gritty | Rules |
+| `work_origin` | `standalone` / `series` / `licensed_ip` | Title/subjects heuristics (`Star Wars`, `media tie-in`, etc.) |
+| `franchise_key` | optional slug (`middle_earth`, `star_wars`, …) | Rules + manual seed list |
+
+**Hygiene:**
+
+- Extend `is_picture_board_book` / juvenile series blocklist (*My Weird School*, *Royal Diaries*, *What Grandmas Do Best*, …).
+- Re-run `scripts/hygiene_catalog_ol.py` → `init_db_ol.py --append`.
+
+**Exit criteria:**
+
+- Spot-check: mis-tagged juvenile rows reduced in JSONL + DB.
+- TW-REG adult-literary batch → no MG in top 3 after M1.6f modes wired.
+
+**Effort:** Small (1 session + batch runtime). **Does not** require paid APIs.
+
+---
+
+## M1.6f — Reader mode engine (D19)
+
+**Problem:** One-size filters fail real users: literary adults need juvenile **blocked**; franchise newcomers need IP **promoted**; parents need MG **promoted**. Survey #1 job is vibe match (Elisa); Fabio’s franchise-entry pain is narrower but acute.
+
+**Goal:** **`infer_reader_mode(read_list, user_msg, profile?)`** drives bidirectional retrieve affinity — not global blocklists.
+
+### Reader modes
+
+| Mode | Triggers | Retrieve behavior |
+|------|----------|-------------------|
+| `adult_literary` | Dystopian/literary reads; dense/gritty profile; explicit “adult” | Block juvenile; downrank `licensed_ip` when not franchise-entry intent |
+| `adult_genre` | Sci-fi/fantasy cluster without franchise ask | Genre/trope uprank; moderate IP tolerance |
+| `franchise_entry` | “Where do I start with…”, named universe, one franchise book logged | Uprank `franchise_key`; prefer `series` position 1 / entry volumes; copy: “start here” |
+| `mg_reader` | “Middle grade”, child age in message, child profile | Promote MG; block adult literary grit |
+| `parent_shopping` | “For my kid”, books-for-child phrasing | Promote MG/juvenile; M2 adds `interaction_context` |
+| `neutral` | Empty list, vague ask | Light adult default; clarify in follow-up |
+
+### Implementation (POC)
+
+- Refactor `app/audience_filter.py` → mode-aware gates in `retrieve_pipeline.py`.
+- Extend `decompose_rec_query` / rules for franchise-entry + explicit audience constraints.
+- Complexity/intensity **floor** from read-list enrichment (Gurnah-class literary weight).
+- Golden cases in `tests/REGRESSION_CASES.md` + `test_audience_filter.py`.
+
+**Franchise reading order (full):** deferred to **M2b** (`series_id`, `series_position`, canonical order — optional Hardcover/Google per M2B contract §8).
+
+**Exit criteria:**
+
+- Literary 6-book CLI batch → Bradbury/Gurnah-class picks; no *Star Wars* unless franchise mode.
+- “Start Lord of the Rings” → entry volume in top 3 (best available catalog row).
+- Parent/MG ask → juvenile promoted (when tested).
+
+**Depends on:** M1.75f catalog tags (recommended); M1.6 validation baseline.
+
+---
+
+## M1.65 — Zero-result catalog fallback (P1.8) — after M1.6f
 
 **Problem:** With a 15k slice, users will name books **not in `books_ol`** (e.g. *A Court of Thorns and Roses*). Today: custom read or weak rec — feels like a dead end, not “understands the vibe.”
 
@@ -725,7 +845,9 @@ On `/start` or first message when the user has **no reads and no prior turns**, 
 >
 > **Get started:** paste books you've read (one per line or comma-separated), or tell me *"I finished The Martian"* or *"recommend something like Dune"*.
 >
-> You can also paste a want-to-read list — I'll save them for later.
+> **Optional:** tell me if you're finding books for yourself or for a child (helps me match reading level).
+
+You can also paste a want-to-read list — I'll save them for later.
 
 ### Import v0
 
@@ -836,7 +958,7 @@ On `/start` or first message when the user has **no reads and no prior turns**, 
 - `missing_books` log reviewed; top N titles scheduled for **M1.75d** ingest.
 - Acquisition links validated qualitatively (users report they could find the book); channel priority informs **M4 v2**.
 
-**Survey alignment (11 participants):** Vibe matching (Elisa) → M1.6; catalog miss (Ben, Omar) → M1.65; cold start (Melissa, Elisa, Alex) → M1.68; where-to-get (Brandon, Melissa, Elisa, Benny) → M1.69.
+**Survey alignment (11 participants):** Vibe matching (Elisa) → **M1.6 + M1.6f**; catalog miss (Ben, Omar) → **M1.65**; cold start (Elisa, Omar, Alex) → **M1.68**; where-to-get (Brandon, Melissa, Elisa, Benny) → **M1.69**; franchise entry (Fabio) → **M1.6f** → **M2b** series graph.
 
 **Not a pure code milestone** — operational; gates wider beta, M1.75d scale, and paid enrichment (contract §8).
 
@@ -914,7 +1036,10 @@ On `/start` or first message when the user has **no reads and no prior turns**, 
 | **Grade level vs audience** | OL has no grade; general fiction | **D11:** `target_audience` + complexity + content intensity, not grade labels |
 | **Custom read vs catalog miss** | `add_custom_read` on no match | **Keep** custom read; **add** M1.65 DNA-rec + logging when user wanted similarity |
 | **Missing book → Tavily** | Richer metadata | **Defer** to post-POC §8; M1.65 uses local Qwen only |
-| **Acquisition vs discovery priority** | Survey shows both matter; temptation to ship links before vibe matching | **M1.6 + M1.65 first** (Elisa's "vibe-wise" gap); **M1.68 + M1.69** before M1.7 playtest — not instead of retrieval |
+| **Acquisition vs discovery priority** | Survey shows both matter; temptation to ship links before vibe matching | **M1.6 + M1.75f + M1.6f first** (Elisa vibe gap); **M1.65** custom reads; **M1.68 + M1.69** before M1.7 — links are second beat after wow rec |
+| **Global juvenile block vs parent use case** | Adult filter broke MG for parents | **D19:** bidirectional modes — block only in `adult_literary`; promote in `parent_shopping` / `mg_reader` |
+| **Franchise downrank only** | Star Wars wrong for literary list; Fabio wants entry guidance | **D19:** downrank in `adult_literary`; **uprank+lock** in `franchise_entry`; full order in M2b |
+| **Lexile / grade / age_min fields** | Gemini suggests school metrics | **Reject** — D11 `target_audience` + complexity/intensity; no Lexile in POC |
 | **Links on request vs auto-append** | Old D6 said non-blocking append | **M1.69:** auto-append on recs; explicit ask still works for discuss/want |
 | **Goodreads import** | Users want history from Goodreads | **D16:** CSV export only in POC; no scrape/OAuth |
 
@@ -949,18 +1074,29 @@ On `/start` or first message when the user has **no reads and no prior turns**, 
 
 ---
 
+## Next step (start here)
+
+**Immediate:** Finish **M1.6 validation**, then **M1.75f** + **M1.6f**, then **M1.65**.
+
+1. **Regression:** `pytest -q` (222+ tests); review TW-REG-062–067 in `tests/REGRESSION_CASES.md`.
+2. **Anchor smoke:** `python scripts/verify_m16_step3.py --known-anchors`.
+3. **CLI holy-shit check:** fresh phone + compound log (literary batch) → recs should be adult-appropriate (Bradbury/Gurnah class, not juvenile).
+4. **M1.75f:** expand rules in `catalog_rules_enrich.py`; run `hygiene_catalog_ol.py` + `init_db_ol --append`.
+5. **M1.6f:** implement `infer_reader_mode()`; refactor `audience_filter` to modes; add franchise-entry + complexity floor; TW-REG cases.
+6. **Then M1.65** — `resolve_catalog_miss()` shared with decomposer; `missing_books` log.
+
+---
+
 ## Handoff for new chat
 
-> **Where we are (2026-06):** M1 + M1.5 + M1.75 ✅ — **14,980/15,000** enriched; **`init_db_ol --append`** done (15k rows in `books_ol`). **152** pytest tests green. Problem-discovery survey (11 participants) validated retrieval **and** acquisition as prototype requirements.
+> **Where we are (2026-06-18):** M1 + M1.5 + M1.75 + **M1.6 steps 1–4** ✅. **Audience gate v0** ✅ (`audience_filter.py`). **222** pytest tests green. Playtest validated literary adult recs (Bradbury/Gurnah); juvenile bleed fixed.
 >
-> **You are here:** **M1.6** hybrid retrieval + **P1.7d structured query decompose** (BM25 + vector + RRF + cross-encoder rerank + anchor-facet emphasis). Then **M1.65** catalog miss → **M1.68** onboarding/import → **M1.69** acquisition links v0 → **M1.7** friend playtest. Do **not** invite friends until M1.68 + M1.69 ship.
+> **You are here:** **M1.6 validation** → **M1.75f** (catalog tags) → **M1.6f** (D19 reader modes) → **M1.65** → **M1.68** → **M1.69** → **M1.7** playtest.
 >
-> **Prototype gates (new):** **M1.68** — welcome (discover + acquire) + paste/Goodreads CSV import. **M1.69** — Libby/Kindle/Audible/Spotify deep links on every rec (`ENABLE_PURCHASE_LINKS=1`). See § M1.68, § M1.69, § M1.7 demo script.
+> **Key files:** `app/rec_query_decompose.py`, `app/retrieve_pipeline.py`, `app/audience_filter.py`, `app/reranker.py`, `app/catalog_rules_enrich.py`, `scripts/verify_m16_step3.py`, `scripts/hygiene_catalog_ol.py`.
 >
-> **Locked decisions updated:** D6 (acquisition v0 before playtest), D15 (onboarding), D16 (import v0). P2.1 split → P2.1a (M1.69) / P2.1b (M4).
+> **Survey priority (`problem_discovery_questions.xlsx`):** (1) vibe match Elisa, (2) catalog miss/custom reads, (3) acquisition links Brandon, (4) franchise entry Fabio → M2b for full order.
 >
-> **Enrichment quality (POC verdict):** Tier A ~86% — good enough; **do not mass re-run**. See [M1_75_OPEN_LIBRARY.md](./M1_75_OPEN_LIBRARY.md) § enrichment results.
->
-> **Playtest quick wins (2026-06) shipped:** stricter `book_match` + custom log on weak hit; `catalog_pitches.py` JSONL pitches in rec prompt; blurb/intro fixes; CLI streaming for rec/list; read-list exclusion + ordinal batch want. **170** tests green. Re-test on fresh `CHAT_PHONE` before M1.6.
+> **Prototype gates (unchanged):** **M1.68** welcome + import; **M1.69** acquisition links. Do **not** invite friends until those ship.
 
 Speak **English** in all user-facing docs and bot copy.

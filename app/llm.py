@@ -20,6 +20,9 @@ from app.actions import (
 from app.prompts import (
     get_discuss_stream_system,
     get_discuss_system,
+    get_rec_query_decompose_system,
+    get_recommend_explain_stream_system,
+    get_recommend_explain_system,
     get_recommend_stream_system,
     get_recommend_system,
     INTENT_SYSTEM,
@@ -87,6 +90,19 @@ class RecommendOut(BaseModel):
         elif self.intro and not self.reasoning:
             self.reasoning = self.intro
         return self
+
+
+class RecQueryDecomposeOut(BaseModel):
+    anchor_title: str | None = None
+    anchor_author: str | None = None
+    emphasize_tropes: list[str] = Field(default_factory=list)
+    emphasize_themes: list[str] = Field(default_factory=list)
+    pacing: str | None = None
+    target_audience: str | None = None
+    setting_regions: list[str] = Field(default_factory=list)
+    avoid_tropes: list[str] = Field(default_factory=list)
+    free_text: str = ""
+    use_read_list_profile: bool = False
 
 
 def _extract_json(text: str) -> dict[str, Any]:
@@ -419,6 +435,124 @@ def _build_recommend_user_prompt(
     return "\n".join(parts)
 
 
+def _build_explain_user_prompt(
+    user_msg: str,
+    read_titles: list[str],
+    locked_books: list[dict[str, Any]],
+    recommend_context: str = "",
+    *,
+    rec_want: str | None = None,
+    rec_avoid: str | None = None,
+    read_taste_summary: str = "",
+) -> str:
+    locked_ids = [int(b["id"]) for b in locked_books]
+    books_text = "\n".join(_format_candidate_for_prompt(b) for b in locked_books)
+    ctx = _truncate(recommend_context) if recommend_context else ""
+    forbidden = ", ".join(read_titles) or "none"
+    parts: list[str] = []
+    if ctx:
+        parts.append(ctx)
+        parts.append("")
+    parts.extend(
+        [
+            f"User request: {user_msg}",
+            f"Want: {rec_want or 'not specified'}",
+            f"Avoid: {rec_avoid or 'not specified'}",
+            f"FORBIDDEN — already read: {forbidden}",
+            f"Reading taste: {read_taste_summary or 'not summarized'}",
+            f"LOCKED book_ids (return exactly this list in this order): {locked_ids}",
+            "Explain these picks only:",
+            books_text,
+        ]
+    )
+    return "\n".join(parts)
+
+
+async def explain_recommendations(
+    user_msg: str,
+    read_titles: list[str],
+    locked_books: list[dict[str, Any]],
+    store: Store,
+    recommend_context: str = "",
+    *,
+    rec_want: str | None = None,
+    rec_avoid: str | None = None,
+    read_taste_summary: str = "",
+) -> tuple[RecommendOut | None, bool]:
+    """Explain rerank-locked picks — LLM must not change book_ids."""
+    if not locked_books:
+        return None, True
+    locked_ids = [int(b["id"]) for b in locked_books]
+    user_prompt = _build_explain_user_prompt(
+        user_msg,
+        read_titles,
+        locked_books,
+        recommend_context,
+        rec_want=rec_want,
+        rec_avoid=rec_avoid,
+        read_taste_summary=read_taste_summary,
+    )
+
+    def validate_locked(out: RecommendOut) -> RecommendOut:
+        if [int(bid) for bid in out.book_ids] != locked_ids:
+            raise ValueError(f"book_ids must be locked to {locked_ids}, got {out.book_ids}")
+        note_ids = [n.book_id for n in out.book_notes]
+        if note_ids != locked_ids:
+            raise ValueError(f"book_notes must match locked ids {locked_ids}")
+        if not out.intro and not out.reasoning:
+            raise ValueError("intro is required")
+        if not out.intro:
+            out.intro = out.reasoning
+        return out
+
+    system = get_recommend_explain_system()
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            raw = await call_ollama(system, user_prompt)
+            data = _extract_json(raw)
+            parsed = RecommendOut.model_validate(data)
+            parsed = validate_locked(parsed)
+            await store.validate_book_ids(parsed.book_ids)
+            return parsed, False
+        except Exception as exc:
+            last_error = exc
+            user_prompt = (
+                f"{user_prompt}\n\nPrevious attempt failed: {last_error}. "
+                f"Return valid JSON with book_ids exactly {locked_ids}."
+            )
+    return None, True
+
+
+async def explain_recommendations_stream(
+    user_msg: str,
+    read_titles: list[str],
+    locked_books: list[dict[str, Any]],
+    recommend_context: str = "",
+    *,
+    rec_want: str | None = None,
+    rec_avoid: str | None = None,
+    read_taste_summary: str = "",
+) -> AsyncIterator[str]:
+    """Stream prose explanation for rerank-locked picks."""
+    user_prompt = _build_explain_user_prompt(
+        user_msg,
+        read_titles,
+        locked_books,
+        recommend_context,
+        rec_want=rec_want,
+        rec_avoid=rec_avoid,
+        read_taste_summary=read_taste_summary,
+    )
+    async for token in stream_ollama_tokens(
+        get_recommend_explain_stream_system(),
+        user_prompt,
+        model=OLLAMA_MODEL,
+        json_format=False,
+    ):
+        yield token
+
+
 async def recommend_books(
     user_msg: str,
     read_titles: list[str],
@@ -513,3 +647,30 @@ async def recommend_books_stream(
         json_format=False,
     ):
         yield token
+
+
+async def decompose_rec_query(
+    user_msg: str,
+    entities: dict[str, Any],
+    *,
+    taste_summary: str = "",
+) -> RecQueryDecomposeOut | None:
+    """LLM JSON decompose for M1.6 retrieve_query_blob."""
+    from app.catalog_enrichment import CANONICAL_TROPES
+
+    allowed = ", ".join(CANONICAL_TROPES)
+    system = get_rec_query_decompose_system(allowed)
+    want = (entities.get("rec_want") or "").strip()
+    avoid = (entities.get("rec_avoid") or "").strip()
+    user_prompt = (
+        f"User message: {user_msg}\n"
+        f"rec_want: {want or '(none)'}\n"
+        f"rec_avoid: {avoid or '(none)'}\n"
+        f"Read taste summary: {taste_summary or '(none)'}"
+    )
+    try:
+        raw = await call_ollama(system, user_prompt, temperature=0.1)
+        data = _extract_json(raw)
+        return RecQueryDecomposeOut.model_validate(data)
+    except Exception:
+        return None

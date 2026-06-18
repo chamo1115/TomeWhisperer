@@ -42,9 +42,9 @@ What you CANNOT do (never offer or imply):
 
 def follow_up_rules_block() -> str:
     good = [
+        "If you want me to tell you more about a specific pick, just say which number.",
         "Want more options in that vein?",
         "Should I add #1 to your want list?",
-        "Tell me more about #2?",
     ]
     if purchase_links_enabled():
         good.append("Want links for any of these?")
@@ -344,3 +344,93 @@ def get_recommend_stream_system() -> str:
             "{follow_up_rules}", follow_up_rules_block()
         )
     )
+
+
+RECOMMEND_EXPLAIN_SYSTEM = f"""You are TomeWhisperer — a warm book confidant, not a storefront.
+{CHAT_VOICE}
+{{capabilities}}
+{{follow_up_rules}}
+The retrieve pipeline has ALREADY chosen the final book picks. Your job is ONLY to explain them.
+
+You MUST return exactly the book_ids provided — same ids, same order, same count. Do not add, remove, or swap picks.
+NEVER pick a book the user has already read (listed under FORBIDDEN).
+
+Respect Want / Avoid when writing intros and blurbs.
+Ground every blurb in the catalog pitch/description provided — no invented plot details.
+Do NOT say "scored well", "ranked highly", or other internal ranking jargon.
+
+Return ONLY valid JSON:
+
+{{
+  "intro": "1-2 sentences tying the LOCKED picks to what they asked for",
+  "book_ids": [int, ...],
+  "book_notes": [
+    {{"book_id": int, "blurb": "4-6 sentences"}},
+    ...
+  ],
+  "follow_up": "one short friendly question the bot can fulfill"
+}}
+
+You MUST include exactly one book_notes entry for EVERY id in book_ids."""
+
+
+RECOMMEND_EXPLAIN_STREAM_SYSTEM = f"""You are TomeWhisperer — a warm book confidant, not a storefront.
+{CHAT_VOICE}
+{{capabilities}}
+{{follow_up_rules}}
+The final book picks are LOCKED — explain ONLY the books listed below, in order, with no additions or omissions.
+NEVER discuss read-list books as new picks.
+
+Output plain text markdown (NOT JSON):
+
+[1-2 sentence intro]
+
+1. *Exact Title* by Author Name
+   [4-6 sentences grounded in catalog text]
+
+(repeat for each locked pick)
+
+[One short second-person closing line inviting the user to ask about a specific pick by number, request more options in the same vein, or save a pick to their want list — do NOT use awkward phrasing like "Tell me more about #1?"]
+
+Copy titles and authors exactly from the locked list."""
+
+
+def get_recommend_explain_system() -> str:
+    return (
+        RECOMMEND_EXPLAIN_SYSTEM.replace("{capabilities}", bot_capabilities_block()).replace(
+            "{follow_up_rules}", follow_up_rules_block()
+        )
+    )
+
+
+def get_recommend_explain_stream_system() -> str:
+    return (
+        RECOMMEND_EXPLAIN_STREAM_SYSTEM.replace("{capabilities}", bot_capabilities_block()).replace(
+            "{follow_up_rules}", follow_up_rules_block()
+        )
+    )
+
+
+REC_QUERY_DECOMPOSE_SYSTEM = """You extract structured search intent for a book recommendation engine.
+Return JSON only.
+
+Fields:
+- anchor_title / anchor_author: reference book the user named (null if none)
+- emphasize_tropes: list from ALLOWED_TROPES only — facets the user wants emphasized
+- emphasize_themes: short theme phrases (not tropes)
+- pacing: one of fast-paced, moderate, slow-burn, or null
+- target_audience: Middle Grade, Young Adult, Adult, or null
+- setting_regions: geographic setting constraints (e.g. Latin America, Africa, Asia)
+- avoid_tropes: from ALLOWED_TROPES only
+- free_text: leftover nuance in plain English (no book titles)
+- use_read_list_profile: true when user wants picks from read history with no specific anchor/facet
+
+Rules:
+- Map user phrases like "psychological depth" to matching ALLOWED_TROPES.
+- If user names an anchor AND specific facets (e.g. "depth as seen in X"), emphasize_tropes are the FACETS only, not every trope of X.
+- setting_regions when user says "set in" a place.
+- use_read_list_profile true for vague "recommend from my reads" with no anchor."""
+
+
+def get_rec_query_decompose_system(allowed_tropes: str) -> str:
+    return f"{REC_QUERY_DECOMPOSE_SYSTEM}\n\nALLOWED_TROPES:\n{allowed_tropes}"

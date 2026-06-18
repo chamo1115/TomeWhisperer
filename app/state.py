@@ -31,3 +31,7 @@ class AgentState(TypedDict, total=False):
     discuss_guard_triggered: bool
     streamed_recommend: bool
     stream_rerendered: bool
+    retrieve_query_blob: str
+    rec_query_source: str
+    rerank_locked: bool
+    recall_candidates: list[dict[str, Any]]

@@ -5,11 +5,16 @@ from __future__ import annotations
 from app.compound_actions import apply_compound_log_recommend, augment_read_list_for_pending_logs
 from app.actions import primary_legacy_intent, prioritize_actions
 from app.llm import plan_turn
-from app.pending import get_pending_log_read, resolve_pending_author_reply
+from app.list_utils import looks_like_list_request, resolve_list_target
+from app.pending import clear_pending_log_read, get_pending_log_read, resolve_pending_author_reply
 from app.rec_constraints import finalize_rec_entities
 from app.discuss_utils import (
     has_recent_recommendations_in_context,
+    looks_like_discuss_followup,
     looks_like_justify_prior_pick,
+    looks_like_rec_refinement_request,
+    looks_like_refined_rec_request,
+    looks_like_why_about_recommendations,
     redirect_discuss_to_recommend_topic,
 )
 from app.multi_book_log import (
@@ -35,6 +40,23 @@ async def intake_node(state: AgentState) -> AgentState:
         stream.status("Understanding your message…")
 
     await store.get_or_create_user(phone)
+
+    if looks_like_list_request(user_msg):
+        await clear_pending_log_read(store, phone)
+        read_list = await store.get_read_list(phone)
+        want_list = await store.get_want_list_ids(phone)
+        return {
+            **state,
+            "action_plan": ["list"],
+            "intent": "list",
+            "entities": {"list_target": resolve_list_target(user_msg, {})},
+            "read_list": read_list,
+            "want_list": want_list,
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
 
     pending = await get_pending_log_read(store, phone)
     if pending:
@@ -69,7 +91,18 @@ async def intake_node(state: AgentState) -> AgentState:
     # Removed: trust the planner LLM for recommend vs list; guards only fix structural ops.
     conversation_context = state.get("conversation_context", "")
 
-    if looks_like_justify_prior_pick(user_msg, conversation_context):
+    if (
+        not looks_like_rec_refinement_request(user_msg)
+        and not looks_like_refined_rec_request(user_msg)
+        and (
+            looks_like_justify_prior_pick(user_msg, conversation_context)
+            or looks_like_why_about_recommendations(user_msg)
+            or (
+                has_recent_recommendations_in_context(conversation_context)
+                and looks_like_discuss_followup(user_msg, conversation_context)
+            )
+        )
+    ):
         read_list = await store.get_read_list(phone)
         want_list = await store.get_want_list_ids(phone)
         return {
@@ -164,16 +197,18 @@ async def intake_node(state: AgentState) -> AgentState:
 
     intent = primary_legacy_intent(action_plan)
 
-    from app.discuss_utils import looks_like_refined_rec_request
-
-    if looks_like_refined_rec_request(user_msg):
+    if looks_like_refined_rec_request(user_msg) or looks_like_rec_refinement_request(user_msg):
         action_plan = ["recommend"]
         intent = "rec"
 
     if (
         "discuss" in action_plan
-        and has_recent_recommendations_in_context(state.get("conversation_context", ""))
+        and has_recent_recommendations_in_context(conversation_context)
         and not looks_like_refined_rec_request(user_msg)
+        and not looks_like_rec_refinement_request(user_msg)
+        and not looks_like_justify_prior_pick(user_msg, conversation_context)
+        and not looks_like_why_about_recommendations(user_msg)
+        and not looks_like_discuss_followup(user_msg, conversation_context)
     ):
         last_ids = await store.get_last_recommendations(phone)
         last_books = await store.get_books_by_ids(last_ids) if last_ids else []

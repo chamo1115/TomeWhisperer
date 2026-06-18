@@ -744,6 +744,7 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 | 2026-05-26 | Added TW-REG-024–031: batch remove/add, want-list routing fix, case-insensitive delete, duplicates, weak-match intro, why→discuss |
 | 2026-05-26 | **M1.5 shipped:** TW-REG-037–039c retrieve pipeline (work dedupe, filter-before-top-k, diverse top 10, LLM locked to pool) |
 | 2026-05-26 | **Session rec layer:** TW-REG-046–049 refined rec routing, session prior exclusion, work_match anthology dedupe, min 2 picks |
+| 2026-06-18 | **CLI playtest fixes:** TW-REG-062–065 (title split, rec refinement routing, follow-up voice, why+named-title discuss) |
 
 ---
 
@@ -789,3 +790,85 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 | **status** | `fixed` |
 | **expected** | `finalize_recommendation_ids` backfills to min 2 when candidates allow |
 | **automated_test** | `tests/test_rec_dedupe.py::test_backfill_min_two_picks` |
+
+---
+
+### TW-REG-062 — Comma list splits trailing "X and Y" into two books
+
+| Field | Value |
+|-------|-------|
+| **source** | CLI playtest 2026-06-18: batch read log |
+| **status** | `fixed` |
+| **user_input** | `…Inferno and Ishmael. What should I read next?` (after comma-separated titles) |
+| **routing_decision** | `log_read` with two titles: *Inferno*, *Ishmael* — not one combined title |
+| **bot_response** | Read list shows two separate entries |
+| **automated_test** | `tests/test_title_list_parse.py::test_comma_list_splits_trailing_and_pair` |
+
+---
+
+### TW-REG-063 — Rec refinement ("more psychologically driven") → recommend, not discuss
+
+| Field | Value |
+|-------|-------|
+| **source** | CLI playtest 2026-06-18 |
+| **status** | `fixed` |
+| **user_input** | `Can you give me a recommendation that is more psychologically driven?` |
+| **prerequisites** | Prior recommendations in context |
+| **routing_decision** | `["recommend"]`; `exclude_prior_recommendations: true` |
+| **graph_path** | `intake → retrieve → recommend → update` |
+| **bot_response** | Shows "Searching the catalog…"; new catalog picks — NOT discuss of read-list books |
+| **automated_test** | `tests/test_refined_rec_routing.py::test_rec_refinement_*` |
+
+---
+
+### TW-REG-064 — Recommendation follow-up uses second-person voice
+
+| Field | Value |
+|-------|-------|
+| **source** | CLI playtest 2026-06-18 |
+| **status** | `fixed` |
+| **user_input** | (any recommend turn) |
+| **bot_response** | Ends with second-person invite, e.g. *"If you want me to tell you more about a specific pick, just say which number…"* — NOT *"Tell me more about #1?"* |
+| **automated_test** | `tests/test_capabilities.py::test_default_follow_up_second_person` |
+
+---
+
+### TW-REG-065 — "Why do you think I'll like [title]?" → discuss (named pick)
+
+| Field | Value |
+|-------|-------|
+| **source** | CLI playtest 2026-06-18 |
+| **status** | `fixed` |
+| **user_input** | `Why do you think I'll like The Time Traveler's Wife?` |
+| **prerequisites** | Title may or may not be in last rec set |
+| **routing_decision** | `["discuss"]` — never redirect to `recommend` via `like (title)` extraction |
+| **graph_path** | `intake → update` (no retrieve) |
+| **bot_response** | Explains reasoning about the named pick; 2–3 picks only if user asked for new recs |
+| **automated_test** | `tests/test_refined_rec_routing.py::test_why_like_named_book_*` |
+
+---
+
+### TW-REG-066 — "list my read books" must not log reads (planner flake)
+
+| Field | Value |
+|-------|-------|
+| **source** | CLI playtest 2026-06-18 (`+15559999991`) |
+| **status** | `fixed` |
+| **user_input** | `list my read books` |
+| **prerequisites** | Read list already populated; optional pending author disambiguation |
+| **routing_decision** | `["list"]` only — never `log_read` |
+| **bot_response** | `*Books You've Read*` list — not "Added 1 book(s)…" |
+| **observed_failure** | Ollama planner sometimes returned `log_read` for *The Midnight Library* from context |
+| **automated_test** | intake early-return for `looks_like_list_request` |
+
+---
+
+### TW-REG-067 — Adult read list must not surface juvenile picks
+
+| Field | Value |
+|-------|-------|
+| **source** | CLI playtest 2026-06-18; Gemini review |
+| **status** | `fixed` (retrieve gate); catalog re-tag ongoing |
+| **user_input** | Compound log + `What should I read next?` after dystopian/literary reads |
+| **bot_response** | No picture books / early chapter books (e.g. *What Grandmas Do Best*, *My Weird School*) |
+| **automated_test** | `tests/test_audience_filter.py` |

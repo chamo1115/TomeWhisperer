@@ -55,6 +55,46 @@ def blurb_from_catalog(
     )
 
 
+def default_recommendation_follow_up() -> str:
+    return (
+        "If you want me to tell you more about a specific pick, just say which number — "
+        "or ask for more options in the same vein."
+    )
+
+
+_FOLLOW_UP_LINE_RE = re.compile(
+    r"(?i)^(?:tell me more about\s*#?\d+\??|should i add\s*#?\d+.*\??|want more .*\??)\s*$"
+)
+
+
+def strip_llm_follow_up(text: str) -> str:
+    """Drop a trailing LLM follow-up question so we can append the canonical one."""
+    lines = text.rstrip().split("\n")
+    while lines:
+        last = lines[-1].strip()
+        if not last:
+            lines.pop()
+            continue
+        if len(last) > 150:
+            break
+        if _FOLLOW_UP_LINE_RE.match(last) or (
+            last.endswith("?")
+            and re.search(r"tell me more|want more|should i add|#\d", last, re.I)
+        ):
+            lines.pop()
+            continue
+        break
+    return "\n".join(lines).rstrip()
+
+
+def normalize_streamed_recommend_follow_up(text: str) -> str:
+    text = strip_llm_follow_up(text)
+    follow = default_recommendation_follow_up()
+    if follow.lower() not in text.lower():
+        text = text.rstrip() + "\n\n" + follow
+    return text
+
+
 def align_intro_with_pick_count(intro: str, pick_count: int) -> str:
     """Avoid intros that say 'two books' when three are listed."""
     text = intro.strip()
@@ -114,7 +154,7 @@ def build_catalog_recommend_out(
     *,
     read_titles: list[str] | None = None,
     intro: str = "",
-    follow_up: str = "Tell me more about #1?",
+    follow_up: str | None = None,
 ) -> RecommendOut:
     """Validated picks with catalog blurbs when streamed prose must be replaced."""
     by_id = {c["id"]: c for c in candidates}
@@ -128,7 +168,7 @@ def build_catalog_recommend_out(
     out = RecommendOut(
         intro=intro.strip() or default_intro,
         book_ids=book_ids,
-        follow_up=follow_up,
+        follow_up=follow_up or default_recommendation_follow_up(),
     )
     return ensure_recommendation_notes(
         out, candidates, book_ids, read_titles=read_titles

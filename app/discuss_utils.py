@@ -148,7 +148,7 @@ def looks_like_refined_rec_request(user_msg: str) -> bool:
     import re
 
     lower = user_msg.strip().lower()
-    if not re.search(r"\b(recommend|suggest|find me|looking for)\b", lower):
+    if not re.search(r"\b(recommend(?:ation)?s?|suggest(?:ion)?s?|find me|looking for)\b", lower):
         return False
     if looks_like_why_about_recommendations(user_msg):
         return False
@@ -173,11 +173,62 @@ def looks_like_refined_rec_request(user_msg: str) -> bool:
     if any(s in lower for s in refine_signals):
         return True
     if re.search(
-        r"\brecommend\b.{0,120}\b(closer to|similar to|more like|like the|like my|in the style of|in the vein of)\b",
+        r"\brecommend(?:ation)?\b.{0,120}\b(closer to|similar to|more like|like the|like my|in the style of|in the vein of)\b",
         lower,
     ):
         return True
     return False
+
+
+def looks_like_rec_refinement_request(user_msg: str) -> bool:
+    """
+    User tweaks the last rec ask (more/less X) and wants NEW catalog picks — not discuss.
+    e.g. 'Can you give me a recommendation that is more psychologically driven?'
+    """
+    import re
+
+    lower = user_msg.strip().lower()
+    if not lower:
+        return False
+    if looks_like_why_about_recommendations(user_msg):
+        return False
+    if looks_like_justify_prior_pick(user_msg):
+        return False
+
+    wants_new_picks = bool(
+        re.search(
+            r"\b(recommend(?:ation)?s?|suggest(?:ion)?s?|more options|more picks|more books|give me)\b",
+            lower,
+        )
+    )
+    if not wants_new_picks:
+        return False
+
+    tweak_markers = (
+        "more ",
+        "less ",
+        "different",
+        "another",
+        "other options",
+        "other books",
+        "psychologically",
+        "psychological",
+        "romance",
+        "historical",
+        "survival",
+        "sci-fi",
+        "science fiction",
+        "driven",
+        "focused",
+        "emphasis",
+        "instead",
+        "rather than",
+        "in that vein",
+        "same vein",
+        "closer to",
+        "similar to",
+    )
+    return any(m in lower for m in tweak_markers)
 
 
 def extract_refined_rec_want(user_msg: str) -> str | None:
@@ -300,6 +351,9 @@ def looks_like_discuss_followup(user_msg: str, conversation_context: str = "") -
     if looks_like_refined_rec_request(user_msg):
         return False
 
+    if looks_like_rec_refinement_request(user_msg):
+        return False
+
     if looks_like_justify_prior_pick(user_msg, conversation_context):
         return True
 
@@ -344,6 +398,9 @@ def _title_in_allowed(title: str, allowed_books: list[dict]) -> bool:
 def extract_named_book_for_search(user_msg: str) -> str | None:
     """Title the user names when asking about a book outside the last rec set."""
     import re
+
+    if looks_like_why_about_recommendations(user_msg):
+        return None
 
     patterns = (
         r"\babout\s+(.+?)(?:\?|$)",
@@ -414,6 +471,11 @@ def apply_discuss_override(
     if looks_like_justify_prior_pick(user_msg, conversation_context):
         return ["discuss"]
 
+    if looks_like_rec_refinement_request(user_msg):
+        if "recommend" not in actions:
+            actions = ["recommend", *actions]
+        return [a for a in actions if a != "discuss"] or ["recommend"]
+
     if looks_like_refined_rec_request(user_msg):
         if "recommend" not in actions:
             actions = ["recommend", *actions]
@@ -423,6 +485,10 @@ def apply_discuss_override(
         if "recommend" not in actions:
             actions = ["recommend", *actions]
         return [a for a in actions if a != "discuss"] or ["recommend"]
+
+    if looks_like_why_about_recommendations(user_msg):
+        return ["discuss"]
+
     if not looks_like_discuss_followup(user_msg, conversation_context):
         return actions
     # Drop help/recommend/list — this turn is Q&A about existing picks

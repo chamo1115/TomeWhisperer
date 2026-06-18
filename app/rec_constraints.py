@@ -194,8 +194,15 @@ def build_retrieve_query(
     user_msg: str,
     *,
     taste_search_summary: str = "",
+    retrieve_query_blob: str = "",
 ) -> str:
-    """Embedding query text — no read titles (steers toward duplicate works)."""
+    """Embedding query text — prefers M1.6 retrieve_query_blob when set."""
+    if retrieve_query_blob.strip():
+        avoid = (entities.get("rec_avoid") or "").strip()
+        if avoid and avoid.lower() not in retrieve_query_blob.lower():
+            return f"{retrieve_query_blob.strip()}. Must not be about: {avoid}"
+        return retrieve_query_blob.strip()
+
     want = (entities.get("rec_want") or "").strip()
     legacy = (entities.get("rec_query") or "").strip()
     base = want or legacy or user_msg.strip()
@@ -321,11 +328,17 @@ def finalize_rec_entities(user_msg: str, entities: dict[str, Any], *, has_recomm
     from app.discuss_utils import (
         extract_refined_rec_want,
         looks_like_alternate_rec_request,
+        looks_like_rec_refinement_request,
         looks_like_refined_rec_request,
     )
 
     if looks_like_refined_rec_request(user_msg):
         entities.setdefault("rec_want", extract_refined_rec_want(user_msg) or user_msg.strip())
+        entities["rec_query"] = build_rec_query(entities)
+        entities["exclude_prior_recommendations"] = True
+
+    if looks_like_rec_refinement_request(user_msg):
+        entities.setdefault("rec_want", user_msg.strip())
         entities["rec_query"] = build_rec_query(entities)
         entities["exclude_prior_recommendations"] = True
 

@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from app.embedder import warmup_embedding_model
+from app.reranker import reranker_enabled, warmup_reranker
 from app.store import Store
 from app.telegram_client import delete_webhook, get_updates
 from app.telegram_handlers import process_telegram_update
@@ -33,6 +34,8 @@ async def main() -> None:
     await store.init_schema()
     print("Loading embedding model…")
     warmup_embedding_model()
+    if reranker_enabled():
+        warmup_reranker()
     count = await store.count_books()
     print(f"TomeWhisperer ready — {count} books. Long-polling Telegram…")
     print("Press Ctrl+C to stop.\n")

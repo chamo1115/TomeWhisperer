@@ -17,6 +17,7 @@ load_dotenv(ROOT / ".env")
 
 from app.embedder import warmup_embedding_model
 from app.graph import run_agent
+from app.reranker import reranker_enabled, warmup_reranker
 from app.streaming import TerminalReplyStream
 
 
@@ -40,6 +41,8 @@ async def main() -> None:
     print("Latency: on — per-turn breakdown printed as [latency] … (retrieve = search pipeline)")
     print("Loading embedding model (cached locally after first run)...")
     warmup_embedding_model()
+    if reranker_enabled():
+        warmup_reranker()
     print("Ready.")
     print("Commands: quit | exit | Ctrl+C\n")
 

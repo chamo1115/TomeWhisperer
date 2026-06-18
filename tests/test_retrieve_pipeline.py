@@ -39,6 +39,32 @@ def test_dedupe_pool_by_work_keeps_best_rated():
     assert 3 in ids
 
 
+def test_dedupe_prefers_enriched_row_on_equal_rating():
+    pool = [
+        {
+            "id": 1,
+            "title": "The Rose Code",
+            "author": "Kate Quinn",
+            "avg_rating": 4.5,
+            "enrichment_tier": "C",
+            "tropes": [],
+            "search_text_blob": "",
+        },
+        {
+            "id": 2,
+            "title": "The Rose Code",
+            "author": "Kate Quinn",
+            "avg_rating": 4.5,
+            "enrichment_tier": "A",
+            "tropes": ["historical-fiction", "war-story"],
+            "search_text_blob": "The Rose Code historical-fiction war-story",
+        },
+    ]
+    out = dedupe_pool_by_work(pool)
+    assert len(out) == 1
+    assert out[0]["id"] == 2
+
+
 def test_pipeline_excludes_read_works_before_top_k():
     read_list = [{"id": 99, "title": "The Book Thief", "author": "Markus Zusak"}]
     pool = [

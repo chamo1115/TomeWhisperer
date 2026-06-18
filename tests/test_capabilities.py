@@ -1,6 +1,7 @@
 """Bot capability boundaries — no unsupported CTAs or link promises."""
 
 from app.formatting import format_recommendations
+from app.recommend_notes import default_recommendation_follow_up, normalize_streamed_recommend_follow_up, strip_llm_follow_up
 from app.llm import BookNote, RecommendOut
 from app.prompts import bot_capabilities_block, follow_up_rules_block, get_recommend_system
 from app.purchase_links import (
@@ -25,6 +26,21 @@ def test_prompts_forbid_buy_links_by_default():
     assert "not available yet" in caps or "cannot" in caps
     assert "amazon" in caps or "buy links" in caps
     assert "want links" not in rules.split("bad:")[0]
+    assert "tell me more about #1" not in rules
+
+
+def test_default_follow_up_second_person():
+    follow = default_recommendation_follow_up().lower()
+    assert "you" in follow
+    assert "tell me more about #1" not in follow
+
+
+def test_strip_llm_follow_up():
+    text = "Here are picks.\n\n1. *Dune* by Frank Herbert\n   Great.\n\nTell me more about #1?"
+    stripped = strip_llm_follow_up(text)
+    assert "Tell me more" not in stripped
+    normalized = normalize_streamed_recommend_follow_up(text)
+    assert default_recommendation_follow_up() in normalized
 
 
 def test_formatted_rec_has_no_link_footer():

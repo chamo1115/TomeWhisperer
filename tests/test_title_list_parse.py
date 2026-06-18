@@ -26,6 +26,13 @@ def test_and_without_comma_splits_two_books():
     assert parsed == ["The Martian", "Harry Potter #1"]
 
 
+def test_comma_list_splits_trailing_and_pair():
+    titles = split_title_segments(
+        "The Martian, Crime and Punishment, Inferno and Ishmael"
+    )
+    assert titles == ["The Martian", "Crime and Punishment", "Inferno", "Ishmael"]
+
+
 def test_crime_and_punishment_stays_one_title():
     assert is_compound_book_title("Crime and Punishment")
     assert is_compound_book_title("Crime and Punishment by Dostoevsky")

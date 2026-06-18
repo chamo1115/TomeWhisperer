@@ -1,12 +1,16 @@
-"""M1.5 retrieval: filter-before-rank pipeline with work dedupe and diversity."""
+"""M1.5–M1.6 retrieval: filter-before-rank with optional BM25 + dense RRF hybrid."""
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import numpy as np
 
+from app.audience_filter import filter_by_reader_audience
+from app.bm25_retrieve import hybrid_fuse_dense_bm25, hybrid_retrieve_enabled
 from app.catalog_hygiene import filter_catalog_rows
+from app.books_ol_enrichment import has_enrichment_in_db
 from app.rec_constraints import (
     avoid_hit_count,
     filter_candidates_for_request,
@@ -26,8 +30,17 @@ def _author_key(author: str | None) -> str:
     return author.split(",")[0].strip().lower()
 
 
+def _catalog_row_rank(book: dict[str, Any]) -> tuple[float, int, int]:
+    """Sort key for dedupe: prefer higher rating, then enrichment, then tier A/B/C."""
+    rating = float(book.get("avg_rating") or 0)
+    enriched = 1 if has_enrichment_in_db(book) else 0
+    tier = str(book.get("enrichment_tier") or "").upper()
+    tier_rank = {"A": 3, "B": 2, "C": 1}.get(tier, 0)
+    return (rating, enriched, tier_rank)
+
+
 def dedupe_pool_by_work(books: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep one catalog row per work — highest avg_rating wins."""
+    """Keep one catalog row per work — best rating + enrichment wins."""
     by_work: dict[str, dict[str, Any]] = {}
     for book in books:
         key = work_key_for_book(book)
@@ -37,9 +50,7 @@ def dedupe_pool_by_work(books: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if existing is None:
             by_work[key] = book
             continue
-        rating = float(book.get("avg_rating") or 0)
-        existing_rating = float(existing.get("avg_rating") or 0)
-        if rating > existing_rating:
+        if _catalog_row_rank(book) > _catalog_row_rank(existing):
             by_work[key] = book
     return list(by_work.values())
 
@@ -143,9 +154,10 @@ def select_diverse_top_k(
 
 def strip_pipeline_internals(books: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Remove embedding blobs and temp vectors before passing to graph state."""
+    drop = ("embedding", "_vec", "bm25_score", "rrf_score", "rerank_score")
     cleaned: list[dict[str, Any]] = []
     for book in books:
-        row = {k: v for k, v in book.items() if k not in ("embedding", "_vec")}
+        row = {k: v for k, v in book.items() if k not in drop}
         cleaned.append(row)
     return cleaned
 
@@ -159,10 +171,11 @@ def run_retrieve_pipeline(
     entities: dict[str, Any],
     user_msg: str,
     top_k: int = 10,
+    retrieve_query_blob: str = "",
 ) -> list[dict[str, Any]]:
     """
     P1.4 order: work dedupe → read exclusion → prior rec exclusion → avoid drop
-    → genre filter → score all → diverse top-k.
+    → genre filter → score (hybrid RRF or dense-only) → diverse top-k.
     """
     prior_books = prior_books or []
     if not pool:
@@ -179,10 +192,29 @@ def run_retrieve_pipeline(
         avoid_merged = f"{avoid_merged or ''}; {avoid_msg}".strip("; ")
     books = hard_drop_avoid_candidates(books, avoid_merged, hard_drop_at=1)
     books = filter_candidates_for_request(books, entities, user_msg)
+    books = filter_by_reader_audience(
+        books,
+        read_list,
+        explicit_audience=entities.get("target_audience"),
+    )
 
     scored = score_candidate_pool(query_vec, books)
     if not scored:
         return []
+
+    use_hybrid = (
+        hybrid_retrieve_enabled(books)
+        and retrieve_query_blob.strip()
+    )
+    if use_hybrid:
+        scored = hybrid_fuse_dense_bm25(scored, books, retrieve_query_blob)
+        if os.getenv("DEBUG_RETRIEVE", "").strip() in ("1", "true", "yes"):
+            import sys
+
+            print(
+                f"[retrieve] hybrid RRF on {len(books)} books, blob={retrieve_query_blob[:120]}…",
+                file=sys.stderr,
+            )
 
     diverse = select_diverse_top_k(scored, top_k=top_k)
     return strip_pipeline_internals(diverse)

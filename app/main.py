@@ -13,6 +13,7 @@ load_dotenv()
 
 from app.embedder import warmup_embedding_model
 from app.graph import run_agent
+from app.reranker import reranker_enabled, warmup_reranker
 from app.store import Store
 from app.telegram_client import get_webhook_secret
 from app.telegram_handlers import process_telegram_update
@@ -28,6 +29,8 @@ async def lifespan(app: FastAPI):
     count = await store.count_books()
     print("Loading embedding model (cached locally after first run)...")
     warmup_embedding_model()
+    if reranker_enabled():
+        warmup_reranker()
     print(f"TomeWhisperer ready — {count} books in database")
     yield
 

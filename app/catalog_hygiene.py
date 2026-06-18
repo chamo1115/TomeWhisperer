@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.books_ol_enrichment import parse_json_list_field
+from app.catalog_config import using_openlibrary_catalog
 from app.list_match_utils import normalize_title_key
 
 # Known-bad Goodreads rows (anthology mislabeled as a single work, etc.)
@@ -35,6 +37,17 @@ def is_title_author_mirror(title: str, author: str | None) -> bool:
     return False
 
 
+def is_weak_retrieve_row(book: dict[str, Any]) -> bool:
+    """Tier C / empty enrichment — poor hybrid and dense matches."""
+    if not (book.get("search_text_blob") or "").strip():
+        return True
+    tropes = parse_json_list_field(book.get("tropes"))
+    tier = str(book.get("enrichment_tier") or "").upper()
+    if tier == "C" and not tropes:
+        return True
+    return False
+
+
 def is_bad_catalog_row(book: dict[str, Any]) -> bool:
     """True when this row should never surface as a recommendation."""
     bid = book.get("id")
@@ -48,4 +61,11 @@ def is_bad_catalog_row(book: dict[str, Any]) -> bool:
 
 
 def filter_catalog_rows(books: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [b for b in books if not is_bad_catalog_row(b)]
+    out: list[dict[str, Any]] = []
+    for book in books:
+        if is_bad_catalog_row(book):
+            continue
+        if using_openlibrary_catalog() and is_weak_retrieve_row(book):
+            continue
+        out.append(book)
+    return out

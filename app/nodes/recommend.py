@@ -1,17 +1,22 @@
-"""Recommend node: LLM picks book_ids from candidates."""
+"""Recommend node: explain rerank-locked picks or LLM-select from candidates."""
 
 from __future__ import annotations
 
 from app.context import build_recommend_context
 from app.formatting import stream_recommendations
-from app.llm import recommend_books, recommend_books_stream
+from app.llm import (
+    explain_recommendations,
+    explain_recommendations_stream,
+    recommend_books,
+    recommend_books_stream,
+)
 from app.observability import assess_weak_match
 from app.rec_constraints import (
     filter_out_read_books,
     finalize_recommendation_ids,
     infer_requested_pick_count,
 )
-from app.recommend_notes import build_catalog_recommend_out, ensure_recommendation_notes
+from app.recommend_notes import build_catalog_recommend_out, ensure_recommendation_notes, normalize_streamed_recommend_follow_up
 from app.recommend_stream_parse import parse_streamed_pick_ids
 from app.recommend_stream_sanitize import (
     sanitize_recommend_stream_leakage,
@@ -32,8 +37,9 @@ async def recommend_node(state: AgentState) -> AgentState:
         return state
 
     stream = state.get("stream")
+    rerank_locked = bool(state.get("rerank_locked"))
     if stream and stream.enabled:
-        stream.status("Choosing books for you…")
+        stream.status("Choosing books for you…" if not rerank_locked else "Writing your picks…")
 
     candidates = list(state.get("candidate_books", []))
     read_list = state.get("read_list", [])
@@ -63,8 +69,118 @@ async def recommend_node(state: AgentState) -> AgentState:
         user_msg=state["user_msg"],
     )
 
+    if rerank_locked:
+        locked_books = candidates[:pick_max]
+        locked_ids = [int(b["id"]) for b in locked_books]
+
+        if stream and stream.enabled:
+            parts: list[str] = []
+            async for token in explain_recommendations_stream(
+                rec_prompt,
+                read_titles,
+                locked_books,
+                recommend_context,
+                rec_want=entities.get("rec_want"),
+                rec_avoid=entities.get("rec_avoid"),
+                read_taste_summary=taste_summary,
+            ):
+                parts.append(token)
+
+            raw = "".join(parts)
+            cleaned = sanitize_recommend_stream_leakage(raw)
+            needs_rerender = stream_recommend_needs_rerender(
+                raw,
+                locked_ids,
+                read_list,
+                locked_books,
+                min_count=min(pick_min, len(locked_ids)),
+            )
+            if needs_rerender or not cleaned.strip():
+                llm_out = build_catalog_recommend_out(
+                    locked_ids,
+                    locked_books,
+                    read_titles=read_titles,
+                )
+                stream_recommendations(
+                    stream,
+                    llm_out,
+                    locked_books,
+                    read_titles=read_titles,
+                )
+                return {
+                    **state,
+                    "candidate_books": locked_books,
+                    "llm_out": llm_out,
+                    "parse_fail": True,
+                    "book_ids_recommended": locked_ids,
+                    "weak_match": weak,
+                    "streamed_recommend": True,
+                    "stream_rerendered": True,
+                }
+
+            display_text = normalize_streamed_recommend_follow_up(cleaned)
+            stream.start_reply()
+            stream.write(display_text)
+
+            return {
+                **state,
+                "candidate_books": locked_books,
+                "llm_out": None,
+                "parse_fail": False,
+                "book_ids_recommended": locked_ids,
+                "weak_match": weak,
+                "streamed_recommend": True,
+            }
+
+        llm_out, parse_fail = await explain_recommendations(
+            rec_prompt,
+            read_titles,
+            locked_books,
+            store,
+            recommend_context,
+            rec_want=entities.get("rec_want"),
+            rec_avoid=entities.get("rec_avoid"),
+            read_taste_summary=taste_summary,
+        )
+        if llm_out is None:
+            locked_ids = finalize_recommendation_ids(
+                locked_ids,
+                locked_books,
+                entities,
+                state["user_msg"],
+                read_list=read_list,
+                prior_books=prior_books,
+                min_count=min(pick_min, len(locked_ids)),
+                max_count=pick_max,
+            )
+            llm_out = build_catalog_recommend_out(
+                locked_ids,
+                locked_books,
+                read_titles=read_titles,
+            )
+            return {
+                **state,
+                "candidate_books": locked_books,
+                "llm_out": llm_out,
+                "parse_fail": True,
+                "book_ids_recommended": locked_ids,
+                "weak_match": weak,
+            }
+
+        llm_out.book_ids = locked_ids
+        ensure_recommendation_notes(
+            llm_out, locked_books, locked_ids, read_titles=read_titles
+        )
+        return {
+            **state,
+            "candidate_books": locked_books,
+            "llm_out": llm_out,
+            "parse_fail": parse_fail,
+            "book_ids_recommended": locked_ids,
+            "weak_match": weak,
+        }
+
     if stream and stream.enabled:
-        stream.start_reply()
         parts: list[str] = []
         async for token in recommend_books_stream(
             rec_prompt,
@@ -77,7 +193,6 @@ async def recommend_node(state: AgentState) -> AgentState:
             pick_min=pick_min,
             pick_max=pick_max,
         ):
-            stream.write(token)
             parts.append(token)
 
         raw = "".join(parts)
@@ -113,8 +228,6 @@ async def recommend_node(state: AgentState) -> AgentState:
             min_count=pick_min,
         )
         if needs_rerender:
-            if hasattr(stream, "reset_reply"):
-                stream.reset_reply()
             llm_out = build_catalog_recommend_out(
                 book_ids,
                 candidates,
@@ -140,10 +253,8 @@ async def recommend_node(state: AgentState) -> AgentState:
                 "stream_rerendered": True,
             }
 
-        if cleaned != raw and hasattr(stream, "reset_reply"):
-            stream.reset_reply()
-            stream.start_reply()
-            stream.write(cleaned)
+        stream.start_reply()
+        stream.write(cleaned)
 
         return {
             **state,
