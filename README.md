@@ -1,112 +1,85 @@
-# TomeWhisperer v0.1
+# TomeWhisperer
 
-Telegram book memory + recommendation bot powered by pre-seeded OpenLibrary books, local Ollama LLM, and LangGraph.
+Telegram + CLI book memory and recommendation bot. Remembers what you've read, recommends what to read next, and explains why — powered by a local **Open Library** catalog, **hybrid retrieval** (BM25 + dense + rerank), and **Ollama** (`qwen2.5:14b`).
 
 ## What it does
 
-- Log books you've **read** and build a personal memory
-- Get **recommendations** via vector search + LLM (book IDs only — no hallucinated titles)
-- Save recs to a **want list**
-- Reply over **Telegram** (Bot API webhook) or **CLI** (`POST /chat` / `chat_cli.py`)
+- **Log reads** — single titles or batch lists (“I finished Dune, The Martian, and Ishmael”)
+- **Recommend** — hybrid search over ~15k enriched catalog rows; LLM explains locked top-3 picks (no hallucinated titles)
+- **Discuss** — Q&A about prior recommendations (“why did you pick #2?”)
+- **Want / read lists** — add, list, remove by title or ordinal
+- **Telegram** (polling or webhook) or **CLI** (`chat_cli.py` / `POST /chat`)
 
-## Dataset placement
+## Catalog (Open Library — current default)
 
-Book catalog comes from `scripts/prune_goodreads.py`, which writes:
+The active beta catalog is **not Goodreads**. Books come from [Open Library](https://openlibrary.org/) ingest:
 
 ```
-data/books_catalog.jsonl
+data/books_catalog_ol.jsonl   # gitignored — build locally
+data/tomewhisperer.db         # SQLite: books_ol + users + interactions
 ```
 
-`init_db.py` loads this file by default (no `--jsonl` flag needed).
+**Typical setup:**
+
+```bash
+# 1. Ingest + clean (once; see docs/M1_75_OPEN_LIBRARY.md)
+python scripts/ingest_openlibrary.py --max-works 15000
+python scripts/clean_books_catalog_ol.py
+
+# 2. Optional: rules enrichment + hygiene
+python scripts/hygiene_catalog_ol.py
+
+# 3. Load into SQLite (embeds each row)
+python scripts/init_db_ol.py --append
+```
+
+In `.env`:
+
+```bash
+CATALOG_SOURCE=openlibrary
+HYBRID_RETRIEVE=1
+RERANKER_ENABLED=1
+```
+
+Legacy Goodreads scripts (`prune_goodreads.py`, `init_db.py`, `books` table) remain in the repo for reference but are **not** the prototype path. See `docs/PRODUCT_ROADMAP.md`.
 
 ## Prerequisites
 
 - Python 3.11+
-- [Ollama](https://ollama.com/) with **`qwen2.5:14b`** (intent parsing + recommendations):
+- [Ollama](https://ollama.com/) with **`qwen2.5:14b`** (planner + recommend/discuss):
   ```bash
   ollama pull qwen2.5:14b
   ```
-- **Embeddings** use `sentence-transformers/all-MiniLM-L6-v2` via pip (not Ollama). First `init_db` run downloads the model automatically.
-- **No separate vector database** — embeddings are stored as blobs in SQLite; similarity search runs in Python.
-- ~16GB RAM recommended for full catalog init (M1/M2 friendly)
-- A **Telegram bot** from [@BotFather](https://t.me/BotFather) (`/newbot`)
-- **ngrok** (or similar) for HTTPS webhook while developing locally
+- **Embeddings:** `sentence-transformers/all-MiniLM-L6-v2` (pip; downloaded on first run)
+- **Reranker (optional but recommended):** `BAAI/bge-reranker-v2-m3` via ModelScope — warmed by `scripts/warmup_models.py`
+- **Storage:** SQLite only (no Redis / vector DB); similarity search in-process
+- ~16GB RAM recommended for catalog embed + reranker on Apple Silicon
+- Telegram bot ([@BotFather](https://t.me/BotFather)) if using Telegram
 
 ## Quick start
 
 ```bash
-cd TomeWhisperer   # your repo root
+cd TomeWhisperer
 python -m venv tomewhisperer
 source tomewhisperer/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # edit as needed
+cp .env.example .env   # set CATALOG_SOURCE=openlibrary after init_db_ol
 ```
 
-### 1. Build catalog + initialize database
-
-**English-only catalog (~300k books, US-focused):**
+After `init_db_ol.py` (see above):
 
 ```bash
-# Streams 2.3M Goodreads rows — takes 30–90+ minutes on a laptop
-python scripts/prune_goodreads.py \
-  --input data/goodreads_books.json \
-  --authors data/goodreads_book_authors.json \
-  --output data/books_catalog.jsonl \
-  --max-books 300000 \
-  --english-only \
-  --sample-by popularity
+python scripts/warmup_models.py   # cache embedding + reranker locally
+./scripts/run_server.sh           # or: uvicorn app.main:app --port 8000
 ```
 
-Then embed into SQLite (also long — plan several hours for 300k):
+**Interactive CLI** (multi-turn, streaming):
 
 ```bash
-python scripts/init_db.py --jsonl data/books_catalog.jsonl
+python scripts/chat_cli.py +15551234567   # phone = user id
 ```
 
-This creates `data/tomewhisperer.db`, loads the catalog, and embeds each book. User **read_list**, **want_list**, and **interactions** tables are preserved if you reuse the same DB path (back up `tomewhisperer.db` first if you want to keep beta chat logs while re-embedding only `books`).
-
-Default catalog (80k, all languages) if you skip the prune step above:
-
-```bash
-python scripts/init_db.py
-```
-
-For a faster smoke test, use a subset:
-
-```bash
-head -n 500 data/books_catalog.jsonl > data/books_sample.jsonl
-python scripts/init_db.py --jsonl data/books_sample.jsonl
-```
-
-**Inspect the database** (CLI):
-
-```bash
-sqlite3 data/tomewhisperer.db
-.tables
-SELECT COUNT(*) FROM books;
-SELECT id, title, author FROM books LIMIT 5;
-SELECT * FROM users;
-.quit
-```
-
-Or open `data/tomewhisperer.db` in [DB Browser for SQLite](https://sqlitebrowser.org/).
-
-### 2. Run the API
-
-```bash
-./scripts/run_server.sh
-# or: uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
-
-### 3. Test via CLI
-
-**Interactive chat** (multi-turn, same user memory):
-
-```bash
-python scripts/chat_cli.py
-```
-
-**Single HTTP request** (one shot; use the same `phone` each time for continuity):
+**Single HTTP turn:**
 
 ```bash
 curl -s -X POST http://localhost:8000/chat \
@@ -114,163 +87,84 @@ curl -s -X POST http://localhost:8000/chat \
   -d '{"phone":"+15551234567","message":"I finished The Martian, loved it"}'
 ```
 
-Follow-ups like `add first` or `tell me more about the second one` work when you keep the same `phone` — history is stored in SQLite (`interactions`, `read_list`, `want_list`).
+### Smoke acceptance (same user / phone each turn)
 
-### 3-minute acceptance test
-
-1. `"I finished The Martian, loved it"` → logged, asks rec type
-2. `"similar sci-fi"` → 1–3 recs with Amazon links, mentions Martian
-3. `"add first"` → added to want list
-4. `"list"` → shows want list
-
-## Telegram
-
-### Option A — Long polling (easiest local test; no ngrok)
-
-1. Token in `.env` (`TELEGRAM_BOT_TOKEN` from @BotFather).
-2. Check Telegram is reachable from your Mac:
-   ```bash
-   python scripts/check_telegram.py
-   ```
-3. Start Ollama, then:
-   ```bash
-   python scripts/run_telegram_polling.py
-   ```
-4. Message your bot in Telegram.
-
-You do **not** need `run_server.sh` or ngrok for this mode.
-
-### Option B — Webhook (for 24/7 server / production)
-
-1. In Telegram, open **@BotFather** → `/newbot` → copy the token into `.env`:
-   ```bash
-   TELEGRAM_BOT_TOKEN=your_token
-   TELEGRAM_WEBHOOK_SECRET=any-long-random-string-you-invent
-   ```
-
-2. Start Ollama and the API (see above).
-
-3. Expose port 8000 with HTTPS (ngrok):
-   ```bash
-   ngrok http 8000
-   ```
-
-4. Register the webhook (use the **https** URL ngrok prints):
-   ```bash
-   python scripts/set_telegram_webhook.py https://YOUR-SUBDOMAIN.ngrok-free.app/webhook
-   ```
-
-5. Open your bot in Telegram (`t.me/YourBotUsername`) → tap **Start** → send a message.
-
-**Check webhook:** `curl https://api.telegram.org/bot<TOKEN>/getWebhookInfo`
-
-User IDs in SQLite look like `tg:123456789` (Telegram `chat_id`).
-
-**Friends beta:** share the `t.me/...` link; each person taps Start once.
-
-### Telegram won't connect?
-
-If `set_telegram_webhook` or `check_telegram.py` fails with **ConnectTimeout** / **ConnectError**:
-
-- Your Mac cannot reach `api.telegram.org` (network/VPN/firewall) — not an ngrok bug.
-- Try: phone hotspot, toggle VPN, or open `https://api.telegram.org/bot<TOKEN>/getMe` in a browser.
-- Until fixed, use **`python scripts/chat_cli.py`** for the same bot logic.
+1. `"I finished The Martian, loved it"` → logged; may ask what to recommend next
+2. `"similar sci-fi"` → Searching catalog… → 2–3 picks grounded in catalog
+3. `"add first"` → saved to want list
+4. `"list my read books"` → shows read list
 
 ## Architecture
 
 ```
-intake → (rec?) retrieve → recommend → update
-              ↘ (other intents) → update
+intake → (recommend?) retrieve → recommend → update
+              ↘ discuss / list / log_read / … → update
 ```
 
 | Layer | Choice |
 |-------|--------|
-| LLM (recommend / discuss) | Ollama + `qwen2.5:14b` |
-| LLM (intent classify) | Ollama + `qwen2.5:7b` |
-| Orchestration | LangGraph 0.2+ |
+| Orchestration | LangGraph |
+| Planner + recommend/discuss | Ollama `qwen2.5:14b` |
+| Retrieve | BM25 + dense RRF → cross-encoder rerank → top 3 locked |
+| Query decompose | Rules + optional LLM (`rec_query_decompose.py`) |
 | API | FastAPI |
-| Storage | SQLite + aiosqlite |
-| Embeddings | `sentence-transformers/all-MiniLM-L6-v2` |
+| Storage | SQLite (`books_ol`, read/want lists, interactions) |
+| Embeddings | MiniLM-L6-v2 |
 
-## Key rules
+Retrieval is **filter-before-rank** (read/want exclusion, audience gates, work dedupe). The recommend LLM **explains** fixed picks — it does not choose from the full catalog.
 
-- LLM can **only** output `book_id` values that exist in the `books` table
-- Pydantic validates IDs; retries up to 2× on parse failure
-- Multi-book messages → "one at a time for now"
-- Missing books → "I don't have that one yet. Author?"
+## Telegram
 
-## Beta observability
-
-Every turn logs to SQLite `interactions`: `action_plan_json`, `entities_json` (`rec_want`, `rec_avoid`), `parse_fail`, `latency_ms`, `node_timings_ms`, `weak_match`, `discuss_guard_triggered`, and `user_feedback` when friends reply *wrong* or *bad rec*.
-
-**Daily CLI review**
+**Polling (easiest locally):**
 
 ```bash
-python scripts/review_interactions.py
-python scripts/review_interactions.py --feedback-only
-python scripts/review_interactions.py --json
+python scripts/check_telegram.py
+python scripts/run_telegram_polling.py
 ```
 
-**Dashboard (Streamlit)**
-
-```bash
-pip install streamlit   # included in requirements.txt
-streamlit run scripts/dashboard.py
-```
-
-**Server logs with latency**
-
-```bash
-./scripts/run_server.sh   # sets LOG_LATENCY=1, tees to logs/server-YYYYMMDD.log
-```
-
-## Metrics (manual SQL)
-
-```sql
--- Parse fail rate
-SELECT AVG(parse_fail) * 100 FROM interactions;
-
--- Flagged turns
-SELECT id, user_msg, substr(bot_msg, 1, 80), user_feedback
-FROM interactions WHERE user_feedback IS NOT NULL ORDER BY id DESC;
-
--- Weak catalog matches
-SELECT id, entities_json, weak_match FROM interactions WHERE weak_match = 1;
-
--- Per-node latency breakdown (last 10 turns)
-SELECT intent, action_plan_json, latency_ms, node_timings_ms, substr(user_msg, 1, 40) AS msg
-FROM interactions ORDER BY id DESC LIMIT 10;
-
--- p95 latency
-SELECT latency_ms FROM interactions ORDER BY latency_ms
-LIMIT 1 OFFSET (SELECT CAST(COUNT(*) * 0.95 AS INT) FROM interactions);
-
--- Rec coverage (interactions with recommendations)
-SELECT AVG(CASE WHEN book_ids_recommended != '[]' THEN 1.0 ELSE 0.0 END) * 100
-FROM interactions WHERE intent = 'rec';
-```
+**Webhook:** see `scripts/set_telegram_webhook.py` + ngrok in older docs; user ids stored as `tg:<chat_id>`.
 
 ## Tests
 
 ```bash
-pytest tests/ -v
+pytest tests/ -q
 ```
 
-Unit/e2e tests mock the LLM so Ollama doesn't need to be running.
+Most tests mock the LLM; retrieval tests use the test DB fixture.
+
+## Observability
+
+```bash
+python scripts/review_interactions.py
+python scripts/verify_m16_step3.py --known-anchors   # retrieve pipeline smoke
+streamlit run scripts/dashboard.py
+```
+
+Regression catalog: `tests/REGRESSION_CASES.md`.
 
 ## Environment variables
 
-| Item | Env var | Required? |
-|------|---------|-------------|
-| Telegram bot token | `TELEGRAM_BOT_TOKEN` | Yes |
-| Webhook secret | `TELEGRAM_WEBHOOK_SECRET` | Recommended |
-| Amazon affiliate tag | `AMAZON_AFFILIATE_TAG` | Optional |
+| Variable | Purpose |
+|----------|---------|
+| `CATALOG_SOURCE` | `openlibrary` → `books_ol` table (prototype) |
+| `HYBRID_RETRIEVE` | `1` = BM25 + dense RRF |
+| `RERANKER_ENABLED` | `1` = cross-encoder rerank top 3 |
+| `OLLAMA_MODEL` / `OLLAMA_INTENT_MODEL` | Default `qwen2.5:14b` |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot |
+| `DATABASE_PATH` | SQLite path |
+| `ENABLE_PURCHASE_LINKS` | `1` for Libby/Amazon deep links (M1.69) |
 
-## Explicitly out of v0.1
+Full list: `.env.example`.
 
-- Goodreads API / live search
-- Multi-book in one message
-- Edit/delete lists
-- User prefs UI
-- Cover images
+## Docs
+
+- [PRODUCT_ROADMAP.md](docs/PRODUCT_ROADMAP.md) — milestones, survey-backed priority
+- [M1_75_OPEN_LIBRARY.md](docs/M1_75_OPEN_LIBRARY.md) — catalog ingest + enrichment
+- [M2B_INPUT_CONTRACT.md](docs/M2B_INPUT_CONTRACT.md) — future metadata tiers
+
+## Out of scope (beta)
+
+- Goodreads API / live search / profile scrape
+- Redis, Postgres, Neo4j
+- Edition picker during recommendation
 - Proactive broadcasts
