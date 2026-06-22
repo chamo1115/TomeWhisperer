@@ -14,4 +14,7 @@ async def update_node(state: AgentState) -> AgentState:
         return state
 
     bot_reply, observability = await run_action_plan(state, store)
-    return {**state, "bot_reply": bot_reply, **observability}
+    out: AgentState = {**state, "bot_reply": bot_reply, **observability}
+    if state.get("reply_parse_mode"):
+        out["reply_parse_mode"] = state["reply_parse_mode"]
+    return out

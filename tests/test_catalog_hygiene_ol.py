@@ -26,7 +26,7 @@ def test_rules_enrich_altered_carbon():
         "enrichment_tier": "C",
     }
     out = rules_enrich_row(row)
-    assert out["enrichment_version"] == "m1.75e-rules-1"
+    assert out["enrichment_version"] == "m1.75f-rules-1"
     assert "soft-sci-fi" in out["tropes"] or "murder-mystery" in out["tropes"]
     assert len(out["search_text_blob"]) > 20
     assert len(out["llm_pitch_snippet"]) >= 20
@@ -81,5 +81,10 @@ def test_hygiene_adds_canonical_dune():
 def test_needs_rules_reenrich_tier_c():
     assert needs_rules_reenrich({"enrichment_tier": "C", "enrichment_version": "m1.75c-poc-1"})
     assert not needs_rules_reenrich(
-        {"enrichment_tier": "A", "enrichment_version": "m1.75e-rules-1", "tropes": ["survival"]}
+        {
+            "enrichment_tier": "A",
+            "enrichment_version": "m1.75f-rules-1",
+            "tropes": ["survival"],
+            "work_origin": "standalone",
+        }
     )

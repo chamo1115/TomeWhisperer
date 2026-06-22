@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import Any
 
 from app.formatting import (
@@ -12,12 +14,9 @@ from app.formatting import (
 from app.list_utils import resolve_list_target
 from app.llm import discuss_recommendations, discuss_recommendations_stream
 from app.purchase_links import (
-    append_purchase_links_block,
-    is_purchase_link_primary_request,
+    find_book_enabled,
     links_unavailable_reply,
-    recommendation_footer_lines,
-    resolve_purchase_links,
-    user_requested_purchase_links,
+    recommendation_footer_lines_for_user,
 )
 from app.book_match import pick_best_match
 from app.list_sync import ReadLogOutcome, format_batch_read_reply, format_single_read_reply
@@ -45,6 +44,8 @@ HELP_TEXT = """I'm TomeWhisperer — I remember what you've read and help you fi
 You can tell me:
 • "I finished [book]" — I'll log it for you
 • "similar sci-fi" / "something like Dune" — I'll suggest a few titles
+• "help me find [book]" / "find book [title]" / "where can I get [book]" — Libby, Kindle, audiobook, and buy links (anytime, no prior rec needed)
+• "where can I get #2?" — links for a pick I just recommended
 • "add first" — I'll save a pick to your want list
 • "remove first" / "delete from want list" — remove a saved pick
 • "books I've read" or "want list" — I'll show your lists
@@ -80,59 +81,50 @@ def _emit(stream: ReplyStream, text: str) -> str:
 
 async def _run_recommend(state: AgentState, store: Store) -> str | None:
     stream = _stream(state)
-    include_links = user_requested_purchase_links(state["user_msg"])
     read_titles = [b["title"] for b in state.get("read_list", [])]
+    phone = state["phone"]
+    book_ids = state.get("book_ids_recommended") or []
+    footer_lines = await recommendation_footer_lines_for_user(
+        store, phone, pick_count=len(book_ids)
+    )
+    if book_ids:
+        from app.find_book_context import record_recommendation_session
+
+        await record_recommendation_session(store, phone, book_ids)
 
     if state.get("streamed_recommend"):
         if state.get("stream_rerendered"):
-            reply = stream.full_reply if stream.enabled else ""
-            if include_links and state.get("book_ids_recommended"):
-                books = await store.get_books_by_ids(state["book_ids_recommended"])
-                link_by_id = await resolve_purchase_links(books)
-                extra = append_purchase_links_block(books, link_by_id)
-                if extra and extra not in reply:
-                    stream.write(extra)
-                    reply = stream.full_reply
-            return reply
+            return stream.full_reply if stream.enabled else ""
 
         reply = stream.full_reply if stream.enabled else ""
         if stream.enabled:
-            footer = "\n".join(recommendation_footer_lines())
+            footer = "\n".join(footer_lines)
             if footer and footer not in reply:
                 stream.write("\n" + footer + "\n")
-            if include_links and state.get("book_ids_recommended"):
-                books = await store.get_books_by_ids(state["book_ids_recommended"])
-                link_by_id = await resolve_purchase_links(books)
-                extra = append_purchase_links_block(books, link_by_id)
-                if extra:
-                    stream.write(extra)
             stream.end_reply()
             return stream.full_reply
         return reply
 
     llm_out = state.get("llm_out")
-    if llm_out and state.get("book_ids_recommended"):
-        books = await store.get_books_by_ids(state["book_ids_recommended"])
-        link_by_id = await resolve_purchase_links(books) if include_links else {}
+    if llm_out and book_ids:
+        books = await store.get_books_by_ids(book_ids)
         if stream.enabled:
             return stream_recommendations(
                 stream,
                 llm_out,
                 books,
-                include_links=include_links,
-                link_by_id=link_by_id,
                 read_titles=read_titles,
+                footer_lines=footer_lines,
             )
         return format_recommendations(
             llm_out,
             books,
-            include_links=include_links,
-            link_by_id=link_by_id,
             read_titles=read_titles,
+            footer_lines=footer_lines,
         )
 
-    if state.get("book_ids_recommended"):
-        books = await store.get_books_by_ids(state["book_ids_recommended"])
+    if book_ids:
+        books = await store.get_books_by_ids(book_ids)
         if books:
             text = format_fallback_recommendations(books)
             return _emit(stream, text) if not stream.enabled else _stream_lines(stream, text)
@@ -158,10 +150,32 @@ def _stream_lines(stream: ReplyStream, text: str) -> str:
     return stream.full_reply if hasattr(stream, "full_reply") else text
 
 
+async def _stream_lines_paced(
+    stream: ReplyStream,
+    text: str,
+    *,
+    line_delay_s: float = 0.05,
+) -> str:
+    """Stream deterministic replies line-by-line so output feels like LLM turns."""
+    if hasattr(stream, "reset_reply"):
+        stream.reset_reply()
+    stream.start_reply()
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        suffix = "\n" if i < len(lines) - 1 else ""
+        stream.write(line + suffix)
+        if line_delay_s > 0 and i < len(lines) - 1:
+            await asyncio.sleep(line_delay_s)
+    stream.end_reply()
+    return stream.full_reply if hasattr(stream, "full_reply") else text
+
+
 async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, bool]:
     stream = _stream(state)
+    from app.purchase_links import is_purchase_link_primary_request
+
     if is_purchase_link_primary_request(state["user_msg"]):
-        return _emit(stream, links_unavailable_reply()), False
+        return None, False
 
     phone = state["phone"]
     last_rec_ids = await store.get_last_recommendations(phone)
@@ -184,13 +198,11 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
             stream.write(token)
             parts.append(token)
         reply = "".join(parts)
-        if user_requested_purchase_links(state["user_msg"]):
-            link_by_id = await resolve_purchase_links(books)
-            extra = append_purchase_links_block(books, link_by_id)
-            stream.write(extra)
-            reply += extra
         stream.end_reply()
-        guarded, triggered = apply_discuss_guard(reply, books)
+        from app.find_book_context import record_discuss_focus
+
+        await record_discuss_focus(store, phone, books, state["user_msg"])
+        guarded, triggered = apply_discuss_guard(reply, books, read_list=read_books)
         if triggered:
             return guarded, True
         return reply, False
@@ -204,15 +216,63 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
     )
     if discuss_out:
         reply = discuss_out.reply
-        if user_requested_purchase_links(state["user_msg"]):
-            link_by_id = await resolve_purchase_links(books)
-            reply += append_purchase_links_block(books, link_by_id)
-        guarded, triggered = apply_discuss_guard(reply, books)
+        from app.find_book_context import record_discuss_focus
+
+        await record_discuss_focus(store, phone, books, state["user_msg"])
+        guarded, triggered = apply_discuss_guard(reply, books, read_list=read_books)
         return guarded, triggered
     return (
         "I'm having trouble answering that. Try asking about a specific title from the list.",
         False,
     )
+
+
+async def _run_find_book(state: AgentState, store: Store) -> str | None:
+    stream = _stream(state)
+    if not find_book_enabled():
+        return _emit(stream, links_unavailable_reply())
+
+    from app.acquisition_links import format_find_book_reply
+    from app.find_book_context import record_find_book
+    from app.find_book_utils import (
+        find_book_prompt_reply,
+        parse_find_book_ordinal,
+        resolve_find_book_target,
+    )
+
+    phone = state["phone"]
+    user_msg = state["user_msg"]
+    entities = state.get("entities", {})
+    from_ordinal = parse_find_book_ordinal(user_msg, entities)
+    rec_ids = await store.get_last_recommendations(phone)
+
+    target = await resolve_find_book_target(
+        store,
+        phone,
+        user_msg,
+        entities,
+    )
+    if target is None:
+        return _emit(stream, find_book_prompt_reply())
+
+    await record_find_book(
+        store,
+        phone,
+        target,
+        from_ordinal=from_ordinal,
+        rec_book_ids=rec_ids or [],
+    )
+
+    next_hint = None
+    if from_ordinal is not None and rec_ids and from_ordinal < len(rec_ids):
+        next_hint = from_ordinal + 1
+
+    text = format_find_book_reply(target, next_ordinal_hint=next_hint)
+    state["reply_parse_mode"] = "HTML"
+    if stream.enabled:
+        stream.status("Pulling up links…")
+        return await _stream_lines_paced(stream, text)
+    return text
 
 
 async def _run_list(state: AgentState, store: Store) -> str | None:
@@ -698,6 +758,7 @@ async def run_action_plan(state: AgentState, store: Store) -> tuple[str, dict[st
         handler = {
             "recommend": _run_recommend,
             "discuss": _run_discuss,
+            "find_book": _run_find_book,
             "list": _run_list,
             "add_want": _run_add_want,
             "remove_want": _run_remove_want,

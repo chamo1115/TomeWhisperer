@@ -1,7 +1,11 @@
 """Tests for discuss follow-up detection."""
 
 from app.actions import infer_actions_from_message
-from app.discuss_utils import looks_like_discuss_followup
+from app.discuss_utils import (
+    looks_like_alternate_rec_request,
+    looks_like_discuss_content,
+    looks_like_discuss_followup,
+)
 from app.intent_utils import looks_like_new_rec_request
 
 
@@ -54,8 +58,47 @@ def test_new_topic_after_rejection_is_recommend_not_discuss():
     assert actions == ["recommend"]
 
 
-def test_pages_question_about_second_pick_stays_discuss():
-    msg = "The second one. How many pages does it have?"
+def test_tropes_question_stays_discuss_not_recommend():
+    msg = (
+        "What tropes and other qualities does this book have "
+        "that align with my reading profile?"
+    )
+    assert not looks_like_alternate_rec_request(msg)
     assert looks_like_discuss_followup(msg, CTX_WITH_RECS)
+    actions = infer_actions_from_message(msg, {}, conversation_context=CTX_WITH_RECS)
+    assert actions == ["discuss"]
+
+
+def test_other_books_like_this_one_is_alternate_rec_not_discuss():
+    msg = "Are there any other books about survival and moral choices like this one?"
+    assert looks_like_alternate_rec_request(msg)
+    assert not looks_like_discuss_content(msg)
+    actions = infer_actions_from_message(msg, {}, conversation_context=CTX_WITH_RECS)
+    assert actions == ["recommend"]
+
+
+def test_what_about_named_pick_stays_discuss():
+    msg = "What about Tanequil makes you think I'll like it?"
+    assert looks_like_discuss_followup(msg, CTX_WITH_RECS)
+    actions = infer_actions_from_message(msg, {}, conversation_context=CTX_WITH_RECS)
+    assert actions == ["discuss"]
+
+
+def test_audiobook_pick_question_is_discuss_not_find_book():
+    msg = "Would the second pick work as an audiobook?"
+    from app.find_book_utils import looks_like_find_book_request
+
+    assert looks_like_discuss_content(msg)
+    assert not looks_like_find_book_request(msg)
+    actions = infer_actions_from_message(msg, {}, conversation_context=CTX_WITH_RECS)
+    assert actions == ["discuss"]
+
+
+def test_tell_me_more_about_book_ordinal_is_discuss_not_recommend():
+    msg = "tell me more about book 3"
+    from app.discuss_utils import redirect_discuss_to_recommend_topic
+
+    assert looks_like_discuss_content(msg)
+    assert not redirect_discuss_to_recommend_topic(msg, [{"title": "The Greek Myths"}])
     actions = infer_actions_from_message(msg, {}, conversation_context=CTX_WITH_RECS)
     assert actions == ["discuss"]

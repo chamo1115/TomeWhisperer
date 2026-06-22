@@ -18,6 +18,8 @@ ENRICHMENT_DB_COLUMNS: tuple[str, ...] = (
     "enrichment_version",
     "enrichment_source",
     "enrichment_tier",
+    "work_origin",
+    "franchise_key",
 )
 
 # Pool/detail fetches include these alongside core catalog columns.
@@ -86,6 +88,8 @@ def extract_enrichment_for_db(row: dict[str, Any]) -> dict[str, str | None]:
         "enrichment_version": _text_or_none(row.get("enrichment_version")),
         "enrichment_source": _text_or_none(row.get("enrichment_source")),
         "enrichment_tier": _text_or_none(row.get("enrichment_tier")),
+        "work_origin": _text_or_none(row.get("work_origin")),
+        "franchise_key": _text_or_none(row.get("franchise_key")),
     }
 
 

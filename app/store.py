@@ -15,6 +15,7 @@ import numpy as np
 from app.catalog_config import (
     BOOKS_TABLE_OPENLIBRARY,
     books_table,
+    using_openlibrary_catalog,
     vector_candidate_pool_size,
 )
 from app.catalog_hygiene import filter_catalog_rows
@@ -127,7 +128,9 @@ CREATE TABLE IF NOT EXISTS books_ol (
     llm_pitch_snippet TEXT,
     enrichment_version TEXT,
     enrichment_source TEXT,
-    enrichment_tier TEXT
+    enrichment_tier TEXT,
+    work_origin TEXT,
+    franchise_key TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_books_ol_title ON books_ol(title);
 CREATE INDEX IF NOT EXISTS idx_books_ol_author ON books_ol(author);
@@ -146,9 +149,12 @@ class Store:
     def _normalize_catalog_row(self, row: dict[str, Any]) -> dict[str, Any]:
         if self._books_tbl() != BOOKS_TABLE_OPENLIBRARY:
             return dict(row)
+        from app.author_normalize import normalize_author_field
         from app.books_ol_enrichment import normalize_enrichment_fields
 
-        return normalize_enrichment_fields(dict(row))
+        out = normalize_enrichment_fields(dict(row))
+        out["author"] = normalize_author_field(out.get("author"))
+        return out
 
     def _catalog_pool_columns(self) -> str:
         base = "id, title, author, isbn13, genres, avg_rating, description, embedding"
@@ -726,6 +732,60 @@ class Store:
                 continue
             out.append(self._normalize_catalog_row(dict(row)))
         return filter_catalog_rows(out)
+
+    async def fetch_similarity_pool(
+        self,
+        query_embedding: np.ndarray,
+        exclude_ids: set[int] | None = None,
+        pool_size: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Rank full catalog by embedding similarity (OL path — not rating-first)."""
+        exclude_ids = exclude_ids or set()
+        pool_size = pool_size or vector_candidate_pool_size()
+        tbl = self._books_tbl()
+        cols = self._catalog_pool_columns()
+
+        query = query_embedding.astype(np.float32)
+        query = query / (np.linalg.norm(query) + 1e-8)
+
+        async with self.connection() as conn:
+            cur = await conn.execute(f"SELECT {cols} FROM {tbl}")
+            rows = await cur.fetchall()
+
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for row in rows:
+            book = dict(row)
+            bid = book.get("id")
+            if bid is None or bid in exclude_ids:
+                continue
+            blob = book.get("embedding")
+            if not blob:
+                continue
+            vec = blob_to_embedding(blob).astype(np.float32)
+            vec = vec / (np.linalg.norm(vec) + 1e-8)
+            sim = float(np.dot(vec, query))
+            scored.append((sim, book))
+
+        scored.sort(key=lambda item: -item[0])
+        out: list[dict[str, Any]] = []
+        for sim, raw in scored[:pool_size]:
+            book = self._normalize_catalog_row(raw)
+            book["score"] = sim
+            out.append(book)
+        return filter_catalog_rows(out)
+
+    async def fetch_retrieve_pool(
+        self,
+        query_embedding: np.ndarray,
+        exclude_ids: set[int] | None = None,
+        pool_size: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Similarity-ranked pool for OL; legacy rating pool for Goodreads."""
+        if using_openlibrary_catalog():
+            return await self.fetch_similarity_pool(
+                query_embedding, exclude_ids=exclude_ids, pool_size=pool_size
+            )
+        return await self.fetch_rating_pool(exclude_ids=exclude_ids, pool_size=pool_size)
 
     async def vector_search(
         self,

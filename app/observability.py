@@ -247,11 +247,55 @@ DISCUSS_GUARD_REPLY = (
 )
 
 
+def discuss_reply_looks_like_rec_list(reply: str) -> bool:
+    """Discuss should explain prior picks — not emit a fresh numbered recommendation list."""
+    import re
+
+    numbered = re.findall(r"(?m)^\s*\d+\.\s+\S", reply.strip())
+    return len(numbered) >= 2
+
+
+def discuss_reply_recommends_read_books(
+    reply: str,
+    read_list: list[dict[str, Any]],
+) -> bool:
+    """Catch discuss replies that suggest books the user already finished."""
+    if not read_list:
+        return False
+    from app.list_match_utils import title_matches_query
+
+    for raw in extract_mentioned_titles(reply):
+        for entry in read_list:
+            read_title = (entry.get("title") or "").strip()
+            if read_title and title_matches_query(raw, read_title):
+                return True
+    return False
+
+
 def apply_discuss_guard(
     reply: str,
     allowed_books: list[dict[str, Any]],
+    *,
+    read_list: list[dict[str, Any]] | None = None,
 ) -> tuple[str, bool]:
-    """Replace reply when discuss invented titles outside the last rec set."""
+    """Replace reply when discuss invented titles or behaved like a rec list."""
+    read_list = read_list or []
+
+    if discuss_reply_looks_like_rec_list(reply):
+        return (
+            "Sounds like you want fresh picks — tell me what you're in the mood for "
+            "(e.g. *recommend books about survival and moral choices*) and I'll search "
+            "the catalog for unread titles.",
+            True,
+        )
+
+    if discuss_reply_recommends_read_books(reply, read_list):
+        return (
+            "Those are already on your read list — I won't suggest finished books again. "
+            "Ask me to *recommend* something new in that vein and I'll search for unread picks.",
+            True,
+        )
+
     triggered, foreign = discuss_reply_has_foreign_titles(reply, allowed_books)
     if not triggered:
         return reply, False

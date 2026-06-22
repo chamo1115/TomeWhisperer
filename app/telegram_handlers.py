@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.graph import run_agent
+from app.graph import get_last_reply_parse_mode, run_agent
 from app.telegram_client import send_chat_action, send_message, user_id_from_chat
+from app.telegram_format import plain_find_book_to_html
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,10 @@ async def process_telegram_update(update: dict[str, Any]) -> None:
     try:
         await send_chat_action(chat_id, "typing")
         reply = await run_agent(user_id, text)
-        await send_message(chat_id, reply)
+        parse_mode = get_last_reply_parse_mode()
+        if parse_mode == "HTML":
+            reply = plain_find_book_to_html(reply)
+        await send_message(chat_id, reply, parse_mode=parse_mode)
     except Exception:
         logger.exception("Telegram update failed chat_id=%s", chat_id)
         await send_message(

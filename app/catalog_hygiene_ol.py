@@ -1,4 +1,4 @@
-"""M1.75e: JSONL catalog hygiene — title fixes, dedupe, canonical seeds."""
+"""M1.75f: JSONL catalog hygiene — title fixes, dedupe, canonical seeds, IP tags."""
 
 from __future__ import annotations
 
@@ -7,6 +7,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.books_ol_enrichment import parse_json_list_field
+from app.author_normalize import normalize_author_field, normalize_catalog_row_authors
+from app.catalog_text_hygiene import sanitize_catalog_row
+from app.catalog_ip_tags import apply_ip_tags_to_row, is_juvenile_title_row, refresh_search_blob_ip
 from app.catalog_rules_enrich import rules_enrich_row
 
 # ol_work_key → canonical title (OL mislabels / edition pollution)
@@ -82,7 +85,7 @@ def _row_quality_score(row: dict[str, Any]) -> tuple[int, int, int, int, float]:
     desc_len = len((row.get("description") or "").strip())
     rating = float(row.get("avg_rating") or 0)
     blob = len((row.get("search_text_blob") or "").strip())
-    version_boost = 1 if (row.get("enrichment_version") or "").startswith("m1.75e") else 0
+    version_boost = 1 if (row.get("enrichment_version") or "").startswith("m1.75f") else 0
     return (version_boost, tier_rank, len(tropes), desc_len + blob // 10, rating)
 
 
@@ -119,18 +122,7 @@ def is_picture_board_book(row: dict[str, Any]) -> bool:
     ):
         return True
     title = (row.get("title") or "").lower()
-    if any(
-        x in title
-        for x in (
-            "llama llama",
-            "pigeon drive",
-            "tap the magic",
-            "gossie and gertie",
-            "grumpy monkey",
-            "when i'm big",
-            "the rabbit listened",
-        )
-    ):
+    if is_juvenile_title_row(row):
         return True
     return False
 
@@ -181,14 +173,20 @@ def hygiene_pass(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "input": len(rows),
         "titles_fixed": 0,
         "reenriched": 0,
+        "ip_tagged": 0,
         "picture_removed": 0,
+        "text_sanitized": 0,
         "dedupe_removed": 0,
         "canonical_added": 0,
     }
 
     step: list[dict[str, Any]] = []
     for row in rows:
-        fixed = fix_title(row)
+        fixed = sanitize_catalog_row(normalize_catalog_row_authors(fix_title(row)))
+        if fixed.get("description") != row.get("description") or fixed.get("llm_pitch_snippet") != row.get(
+            "llm_pitch_snippet"
+        ):
+            stats["text_sanitized"] += 1
         if fixed.get("title") != row.get("title"):
             stats["titles_fixed"] += 1
         if is_picture_board_book(fixed):
@@ -210,7 +208,10 @@ def hygiene_pass(rows: list[dict[str, Any]]) -> dict[str, Any]:
             final.append(rules_enrich_row(row))
             stats["reenriched"] += 1
         else:
-            final.append(row)
+            tagged = refresh_search_blob_ip(apply_ip_tags_to_row(row))
+            if not row.get("work_origin"):
+                stats["ip_tagged"] += 1
+            final.append(tagged)
 
     stats["output"] = len(final)
     return {"rows": final, "stats": stats}

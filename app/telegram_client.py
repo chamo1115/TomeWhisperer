@@ -60,16 +60,24 @@ def split_message(text: str, limit: int = MAX_MESSAGE_LEN) -> list[str]:
     return chunks
 
 
-async def send_message(chat_id: int | str, text: str) -> None:
+async def send_message(
+    chat_id: int | str,
+    text: str,
+    *,
+    parse_mode: str | None = None,
+) -> None:
     async with _http_client(timeout=60.0) as client:
         for chunk in split_message(text):
+            payload: dict[str, Any] = {
+                "chat_id": chat_id,
+                "text": chunk,
+                "disable_web_page_preview": True,
+            }
+            if parse_mode:
+                payload["parse_mode"] = parse_mode
             resp = await client.post(
                 _api_url("sendMessage"),
-                json={
-                    "chat_id": chat_id,
-                    "text": chunk,
-                    "disable_web_page_preview": True,
-                },
+                json=payload,
             )
             resp.raise_for_status()
             data = resp.json()

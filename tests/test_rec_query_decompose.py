@@ -12,11 +12,13 @@ from app.rec_constraints import build_retrieve_query
 from app.rec_query_decompose import (
     RecQueryConstraints,
     aggregate_read_list_profile,
+    apply_read_list_taste_intersection,
     build_retrieve_query_context,
     decompose_rec_query_rules,
     extract_anchor_from_message,
     extract_setting_regions,
     format_retrieve_query_blob,
+    has_explicit_search_criteria,
     merge_anchor_emphasis,
 )
 from app.store import Store, embedding_to_blob
@@ -107,6 +109,122 @@ def test_decompose_rules_maps_psychological_depth():
     )
     assert d.anchor_title is not None
     assert "psychological-thriller" in d.emphasize_tropes or "literary-fiction" in d.emphasize_tropes
+
+
+def test_query_first_comedy_romance_asia_not_read_profile():
+    msg = "recommend a book that is a comedy romance set in Asia"
+    d = decompose_rec_query_rules(msg, {"rec_want": msg, "rec_avoid": ""})
+    assert d.use_read_list_profile is False
+    assert has_explicit_search_criteria(msg, {"rec_want": msg}, d)
+    assert "Asia" in d.constraints.setting_regions
+    assert "slow-burn-romance" in d.emphasize_tropes or "satire" in d.emphasize_tropes
+
+
+def test_vague_read_history_still_uses_profile():
+    d = decompose_rec_query_rules(
+        "recommend something vibe-wise like my reads",
+        {"rec_want": "next book from read history", "rec_avoid": ""},
+    )
+    assert d.use_read_list_profile is True
+    assert d.anchor_title is None
+
+
+def test_my_reads_is_not_anchor_title():
+    from app.rec_query_decompose import extract_anchor_from_message, is_read_profile_reference
+
+    assert is_read_profile_reference("my reads")
+    title, author = extract_anchor_from_message("recommend something vibe-wise like my reads")
+    assert title is None
+    assert author is None
+
+
+def test_vibe_wise_like_my_reads_not_query_led():
+    from app.rec_query_decompose import looks_like_read_profile_rec_request
+
+    msg = "recommend something vibe-wise like my reads"
+    d = decompose_rec_query_rules(msg, {"rec_want": msg, "rec_avoid": ""})
+    assert looks_like_read_profile_rec_request(msg, {"rec_want": msg})
+    assert not has_explicit_search_criteria(msg, {"rec_want": msg}, d)
+    assert d.use_read_list_profile is True
+
+
+def test_query_led_why_blurb_leads_with_ask():
+    from app.recommend_notes import build_why_youll_like_section
+
+    book = {"title": "Example", "tropes": '["slow-burn-romance"]', "themes": "[]"}
+    why = build_why_youll_like_section(
+        book,
+        read_titles=["Dune"],
+        query_led=True,
+        rec_want="comedy romance set in Asia",
+    )
+    assert "comedy romance set in Asia" in why
+    assert "Dune" not in why
+
+
+def test_explain_prompt_includes_query_led_mode():
+    from app.llm import _build_explain_user_prompt
+
+    prompt = _build_explain_user_prompt(
+        "recommend a comedy romance set in Asia",
+        ["Dune"],
+        [{"id": 1, "title": "A", "author": "B", "description": "A book."}],
+        query_led=True,
+        rec_want="comedy romance set in Asia",
+        retrieve_query_blob="Setting regions: Asia",
+    )
+    assert "QUERY-LED MODE" in prompt
+    assert "comedy romance set in Asia" in prompt
+
+
+def test_apply_read_list_taste_intersection_keeps_query_tropes():
+    constraints = apply_read_list_taste_intersection(
+        RecQueryConstraints(),
+        [
+            {
+                "rating": 5,
+                "tropes": '["space-opera"]',
+                "themes": "[]",
+                "pacing": "slow-burn",
+                "target_audience": "Adult",
+            }
+        ],
+    )
+    assert constraints.pacing == "slow-burn"
+    assert constraints.target_audience == "Adult"
+
+
+@pytest.mark.asyncio
+async def test_build_context_query_first_intersects_pacing_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("REC_QUERY_DECOMPOSE_LLM", "0")
+    monkeypatch.setenv("CATALOG_SOURCE", "openlibrary")
+    db_path = tmp_path / "ol.db"
+    store = Store(db_path)
+    await store.init_schema()
+
+    read_books = [
+        {
+            "id": 1,
+            "rating": 5,
+            "tropes": json.dumps(["space-opera", "hard-sci-fi"]),
+            "themes": json.dumps(["exploration"]),
+            "pacing": "slow-burn",
+            "target_audience": "Adult",
+        }
+    ]
+    msg = "recommend a book that is a comedy romance set in Asia"
+    ctx = await build_retrieve_query_context(
+        store,
+        msg,
+        {"rec_want": msg, "rec_avoid": ""},
+        read_books,
+        catalog_read_books=read_books,
+    )
+    assert ctx.decomposed.use_read_list_profile is False
+    assert ctx.source != "read_profile"
+    assert "space-opera" not in ctx.blob
+    assert "Asia" in ctx.blob
+    assert "slow-burn" in ctx.blob.lower() or "Pacing" in ctx.blob
 
 
 def test_merge_anchor_emphasis_intersects_facets():

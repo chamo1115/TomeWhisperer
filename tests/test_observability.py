@@ -85,6 +85,19 @@ def test_discuss_guard_foreign_titles():
     assert foreign
 
 
+def test_discuss_guard_blocks_rec_list_shape():
+    reply = (
+        "1. **The Martian** by Andy Weir — already on your list.\n"
+        "2. **Dune** by Frank Herbert — also read.\n"
+        "3. **The Road** by Cormac McCarthy — try this one."
+    )
+    allowed = [{"title": "Futuristic Violence and Fancy Suits", "author": "David Wong"}]
+    read_list = [{"title": "The Martian"}, {"title": "Dune"}]
+    out, triggered = apply_discuss_guard(reply, allowed, read_list=read_list)
+    assert triggered is True
+    assert "read list" in out.lower() or "fresh picks" in out.lower()
+
+
 def test_apply_discuss_guard_replaces():
     reply = 'Try **"Catching Fire"** by Wrangham for cooking.'
     allowed = [{"title": "Homo Deus", "author": "Harari"}]

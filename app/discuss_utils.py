@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 # Referring to a pick the bot just made — not asking for a new list.
 PRIOR_REC_REFERENCE_PHRASES = (
     "this book",
@@ -102,6 +104,15 @@ DISCUSS_QUESTION_SIGNALS = (
     "why that",
     "why these",
     "why those",
+    "what tropes",
+    "what themes",
+    "what qualities",
+    "reading profile",
+    "align with my",
+    "makes you think",
+    "think i'll like",
+    "think i will like",
+    "what about",
 )
 
 
@@ -308,6 +319,11 @@ def looks_like_alternate_rec_request(user_msg: str) -> bool:
     lower = user_msg.strip().lower()
     if not lower:
         return False
+
+    # "Other books like this one" is a new rec — even though it references the current pick.
+    if re.search(r"\b(?:other|another|more|any)\s+books?\b", lower):
+        if any(w in lower for w in ("about", "that", "on", "for", "like", "how", "similar")):
+            return True
     if any(p in lower for p in NEW_TOPIC_REC_PHRASES):
         return True
     if re.search(
@@ -315,9 +331,11 @@ def looks_like_alternate_rec_request(user_msg: str) -> bool:
         lower,
     ):
         return True
-    if re.search(r"\b(any|other|another|more)\b.{0,40}\bbooks?\b", lower):
-        if any(w in lower for w in ("about", "that", "on", "for", "like", "how")):
-            return True
+
+    if refers_to_prior_recommendation(user_msg):
+        return False
+    if re.search(r"\bthis book\b", lower):
+        return False
     if any(
         p in lower
         for p in (
@@ -334,12 +352,64 @@ def looks_like_alternate_rec_request(user_msg: str) -> bool:
     return False
 
 
-def looks_like_discuss_followup(user_msg: str, conversation_context: str = "") -> bool:
-    """
-  True when the user is asking about a book already recommended, not requesting new picks.
-    """
-    if not has_recent_recommendations_in_context(conversation_context):
+def looks_like_discuss_pick_question(user_msg: str) -> bool:
+    """Question about a numbered pick — not a request for acquisition links."""
+    from app.find_book_context import parse_discuss_pick_ordinal
+    from app.find_book_utils import _has_link_intent
+    from app.intent_utils import looks_like_add_want_request
+    from app.list_utils import looks_like_list_request
+    from app.read_list_utils import looks_like_remove_read_request
+    from app.want_list_utils import looks_like_remove_want_request
+
+    lower = user_msg.strip().lower()
+    if looks_like_list_request(user_msg):
         return False
+    if looks_like_add_want_request(user_msg):
+        return False
+    if looks_like_remove_want_request(user_msg) or looks_like_remove_read_request(user_msg):
+        return False
+
+    ordinal = parse_discuss_pick_ordinal(user_msg)
+    if ordinal is None:
+        return False
+
+    if _has_link_intent(lower):
+        return False
+    if looks_like_alternate_rec_request(user_msg):
+        return False
+    if looks_like_refined_rec_request(user_msg) or looks_like_rec_refinement_request(user_msg):
+        return False
+
+    question_signals = (
+        "?",
+        "would ",
+        "will ",
+        "does ",
+        "is ",
+        "tell me more",
+        "what kind",
+        "what about",
+        "why ",
+        "how ",
+        "work as",
+        "available as",
+        "good as",
+        "audiobook",
+        "audio book",
+        "ebook",
+        "e-book",
+        "paperback",
+        "hardcover",
+        "makes you think",
+        "think i'll like",
+        "think i will like",
+    )
+    return any(s in lower for s in question_signals)
+
+
+def looks_like_discuss_content(user_msg: str) -> bool:
+    """Message reads like Q&A about an existing pick — without requiring conversation context."""
+    from app.find_book_context import parse_discuss_pick_ordinal
 
     lower = user_msg.strip().lower()
     if not lower:
@@ -354,7 +424,10 @@ def looks_like_discuss_followup(user_msg: str, conversation_context: str = "") -
     if looks_like_rec_refinement_request(user_msg):
         return False
 
-    if looks_like_justify_prior_pick(user_msg, conversation_context):
+    if looks_like_discuss_pick_question(user_msg):
+        return True
+
+    if looks_like_justify_prior_pick(user_msg):
         return True
 
     if looks_like_why_about_recommendations(user_msg):
@@ -364,14 +437,79 @@ def looks_like_discuss_followup(user_msg: str, conversation_context: str = "") -
         return True
 
     if any(s in lower for s in DISCUSS_QUESTION_SIGNALS):
-        # "Does it dive into philosophy" — pronoun refers to last rec
-        if "?" in user_msg or lower.startswith(("does ", "is ", "will ", "would ", "can ")):
+        if "?" in user_msg or lower.startswith(("does ", "is ", "will ", "would ", "can ", "what ")):
             return True
+        if "tell me more" in lower:
+            if parse_discuss_pick_ordinal(user_msg) or refers_to_prior_recommendation(user_msg):
+                return True
 
-    # Short follow-up about a specific prior pick (pronouns), not open-ended new-topic asks
-    if "?" in user_msg and len(user_msg) < 280:
+    if parse_discuss_pick_ordinal(user_msg) and "tell me more" in lower:
+        return True
+
+    if "?" in user_msg and len(user_msg) < 320:
         if any(w in lower for w in ("it ", "this ", "that ", "the book", "the one")):
             return True
+
+    return False
+
+
+def looks_like_discuss_followup(user_msg: str, conversation_context: str = "") -> bool:
+    """
+    True when the user is asking about a book already recommended, not requesting new picks.
+    """
+    if not has_recent_recommendations_in_context(conversation_context):
+        return False
+    return looks_like_discuss_content(user_msg)
+
+
+async def should_route_to_discuss(
+    store: Any,
+    phone: str,
+    user_msg: str,
+    conversation_context: str,
+) -> bool:
+    """
+    Stay on discuss across multi-turn Q&A until the user explicitly asks for another route.
+    """
+    from app.find_book_context import load_find_book_session, parse_discuss_pick_ordinal
+    from app.list_utils import looks_like_list_request
+    from app.want_list_log import looks_like_batch_add_want
+    from app.read_list_utils import looks_like_remove_read_request
+    from app.want_list_utils import looks_like_remove_want_request
+
+    if looks_like_list_request(user_msg):
+        return False
+    if looks_like_batch_add_want(user_msg, {}):
+        return False
+    if looks_like_remove_read_request(user_msg):
+        return False
+    if looks_like_remove_want_request(user_msg):
+        return False
+    if looks_like_refined_rec_request(user_msg) or looks_like_rec_refinement_request(user_msg):
+        return False
+    if looks_like_alternate_rec_request(user_msg):
+        return False
+
+    if looks_like_justify_prior_pick(user_msg, conversation_context):
+        return True
+    if looks_like_why_about_recommendations(user_msg):
+        return True
+    if looks_like_discuss_pick_question(user_msg):
+        return True
+
+    session = await load_find_book_session(store, phone)
+    if session.get("focus_book_id") and looks_like_discuss_content(user_msg):
+        return True
+
+    if has_recent_recommendations_in_context(conversation_context) and looks_like_discuss_content(
+        user_msg
+    ):
+        return True
+
+    if parse_discuss_pick_ordinal(user_msg) and has_recent_recommendations_in_context(
+        conversation_context
+    ):
+        return True
 
     return False
 
@@ -427,6 +565,11 @@ def redirect_discuss_to_recommend_topic(
     When discuss would hallucinate about a title not in last recommendations,
     return a rec_want topic for catalog search instead.
     """
+    from app.find_book_context import parse_discuss_pick_ordinal
+
+    if parse_discuss_pick_ordinal(user_msg):
+        return None
+
     topic = extract_named_book_for_search(user_msg)
     if not topic:
         return None
@@ -487,6 +630,11 @@ def apply_discuss_override(
         return [a for a in actions if a != "discuss"] or ["recommend"]
 
     if looks_like_why_about_recommendations(user_msg):
+        return ["discuss"]
+
+    from app.discuss_utils import looks_like_discuss_pick_question
+
+    if looks_like_discuss_pick_question(user_msg):
         return ["discuss"]
 
     if not looks_like_discuss_followup(user_msg, conversation_context):

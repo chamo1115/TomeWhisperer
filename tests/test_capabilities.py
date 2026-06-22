@@ -1,10 +1,15 @@
 """Bot capability boundaries — no unsupported CTAs or link promises."""
 
 from app.formatting import format_recommendations
-from app.recommend_notes import default_recommendation_follow_up, normalize_streamed_recommend_follow_up, strip_llm_follow_up
+from app.recommend_notes import (
+    default_recommendation_follow_up,
+    normalize_streamed_recommend_follow_up,
+    strip_llm_follow_up,
+)
 from app.llm import BookNote, RecommendOut
 from app.prompts import bot_capabilities_block, follow_up_rules_block, get_recommend_system
 from app.purchase_links import (
+    FIND_BOOK_FOOTER_HINT,
     is_purchase_link_primary_request,
     purchase_links_enabled,
     recommendation_footer_lines,
@@ -12,21 +17,20 @@ from app.purchase_links import (
 )
 
 
-def test_footer_omits_links_by_default():
-    assert not purchase_links_enabled()
+def test_footer_includes_find_hint_when_enabled():
+    assert purchase_links_enabled()
     footer = "\n".join(recommendation_footer_lines())
-    assert "buy" not in footer.lower()
-    assert "link" not in footer.lower()
+    assert FIND_BOOK_FOOTER_HINT in footer
     assert "add first" in footer.lower()
+    assert "amazon.com" not in footer.lower()
 
 
-def test_prompts_forbid_buy_links_by_default():
+def test_prompts_allow_find_book_when_enabled():
     caps = bot_capabilities_block().lower()
     rules = follow_up_rules_block().lower()
-    assert "not available yet" in caps or "cannot" in caps
-    assert "amazon" in caps or "buy links" in caps
-    assert "want links" not in rules.split("bad:")[0]
-    assert "tell me more about #1" not in rules
+    assert "libby" in caps or "help me find" in caps
+    assert "find where" in caps or "where to get" in caps
+    assert "want me to find" in rules or "find where" in rules
 
 
 def test_default_follow_up_second_person():
@@ -43,7 +47,7 @@ def test_strip_llm_follow_up():
     assert default_recommendation_follow_up() in normalized
 
 
-def test_formatted_rec_has_no_link_footer():
+def test_formatted_rec_has_no_inline_links():
     out = RecommendOut(
         intro="Here are three picks.",
         book_ids=[1],
@@ -51,16 +55,18 @@ def test_formatted_rec_has_no_link_footer():
         follow_up="Want more options?",
     )
     text = format_recommendations(out, [{"id": 1, "title": "Dune", "author": "Frank Herbert"}])
-    assert "Ask me for links" not in text
+    assert "amazon.com" not in text
+    assert "libbyapp.com" not in text
     assert "add first" in text.lower()
 
 
-def test_user_requested_links_disabled_by_default():
-    assert not user_requested_purchase_links("send me amazon links for those")
+def test_user_requested_find_book():
+    assert user_requested_purchase_links("help me find The Martian")
+    assert user_requested_purchase_links("where can I get #2")
 
 
 def test_link_primary_not_new_rec():
-    assert is_purchase_link_primary_request("send me amazon links for those")
+    assert is_purchase_link_primary_request("where can I get #2")
     assert not is_purchase_link_primary_request("recommend sci-fi and send me links")
 
 

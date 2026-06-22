@@ -41,11 +41,33 @@ _FACET_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("science fiction", ("hard-sci-fi", "soft-sci-fi")),
     ("found family", ("found-family",)),
     ("slow burn", ("slow-burn-romance",)),
+    ("comedy romance", ("slow-burn-romance", "satire", "dark-humor")),
+    ("romantic comedy", ("slow-burn-romance", "satire", "dark-humor")),
+    ("romance", ("slow-burn-romance", "second-chance-romance")),
+    ("comedy", ("satire", "dark-humor")),
+)
+
+_EXPLICIT_QUERY_RE = re.compile(
+    r"\b(?:"
+    r"comedy|romance|romantic|thriller|mystery|horror|fantasy|sci-fi|science fiction|"
+    r"historical|literary|satire|humor|humour|memoir|nonfiction|non-fiction|"
+    r"set in|vibe|mood|tone|genre|trope|theme"
+    r")\b",
+    re.I,
 )
 
 _ANCHOR_PATTERNS = (
     r"(?:as seen in|as in)\s+(.+?)(?:\s*[—–;]|\s+but\b|\s+set in\b|\.|,|$)",
     r"(?:like|similar to|more like|in the style of|in the vein of)\s+(.+?)(?:\s*[—–;]|\s+but\b|\s+set in\b|\.|,|$)",
+)
+
+_READ_PROFILE_REFERENCE_RE = re.compile(
+    r"\b("
+    r"my reads?|my read list|my reading history|my reading taste|"
+    r"what i(?:'|')?ve read|what i have read|books i(?:'|')?ve read|"
+    r"read history|reading history|from my reads?"
+    r")\b",
+    re.I,
 )
 
 # Lowercase tokens often appended from rec_want / facet text, not part of a title.
@@ -143,13 +165,89 @@ def _dedupe_preserve(items: list[str]) -> list[str]:
     return out
 
 
+def is_read_profile_reference(text: str | None) -> bool:
+    """Pseudo-title from 'like my reads' — not a catalog anchor book."""
+    if not text or not str(text).strip():
+        return False
+    return bool(_READ_PROFILE_REFERENCE_RE.search(str(text).strip()))
+
+
+def looks_like_read_profile_rec_request(
+    user_msg: str,
+    entities: dict[str, Any] | None = None,
+) -> bool:
+    """User wants vague picks from read history — not a specific genre/setting ask."""
+    entities = entities or {}
+    combined = f"{user_msg} {entities.get('rec_want') or ''}".strip().lower()
+    if not combined:
+        return False
+    if _READ_PROFILE_REFERENCE_RE.search(combined):
+        return True
+    if re.search(
+        r"\b(?:recommend(?:ation)?s?|suggest(?:ion)?s?|next read)\b.{0,40}\b(?:from|based on)\b.{0,30}\b(?:read|history|taste)\b",
+        combined,
+    ):
+        return True
+    want = str(entities.get("rec_want") or "").strip().lower()
+    if want and any(p in want for p in ("read history", "reading taste", "from my reads")):
+        return True
+    return False
+
+
 def facets_from_text(text: str) -> list[str]:
     lower = text.lower()
     found: list[str] = []
-    for phrase, tropes in _FACET_PHRASES:
+    # Longer phrases first so "comedy romance" wins over bare "romance".
+    for phrase, tropes in sorted(_FACET_PHRASES, key=lambda x: -len(x[0])):
         if phrase in lower:
             found.extend(tropes)
     return _dedupe_preserve(_filter_tropes(found))
+
+
+def has_explicit_search_criteria(
+    user_msg: str,
+    entities: dict[str, Any] | None,
+    decomposed: DecomposedRecQuery,
+) -> bool:
+    """True when the user named concrete search intent — query leads, read list intersects only."""
+    entities = entities or {}
+    if looks_like_read_profile_rec_request(user_msg, entities):
+        return False
+    combined = f"{user_msg} {entities.get('rec_want') or ''}".strip()
+    if decomposed.anchor_title and not is_read_profile_reference(decomposed.anchor_title):
+        return True
+    if decomposed.emphasize_tropes or decomposed.emphasize_themes:
+        return True
+    if decomposed.constraints.setting_regions:
+        return True
+    if decomposed.constraints.pacing or decomposed.constraints.target_audience:
+        return True
+    if _EXPLICIT_QUERY_RE.search(combined):
+        return True
+    want = str(entities.get("rec_want") or "").strip()
+    if len(want) >= 12 and not re.search(
+        r"\bread history\b|\bfrom my reads\b|\bmy read list\b|\breading taste\b",
+        want,
+        re.I,
+    ):
+        return True
+    return False
+
+
+def apply_read_list_taste_intersection(
+    constraints: RecQueryConstraints,
+    read_books: list[dict[str, Any]],
+) -> RecQueryConstraints:
+    """When query-led, only borrow pacing/audience the reader already prefers."""
+    if not read_books:
+        return constraints
+    _rt, _rh, rc = aggregate_read_list_profile(read_books)
+    updated = constraints.model_copy()
+    if not updated.pacing and rc.pacing:
+        updated.pacing = rc.pacing
+    if not updated.target_audience and rc.target_audience:
+        updated.target_audience = rc.target_audience
+    return updated
 
 
 def _strip_trailing_query_tokens(fragment: str) -> str:
@@ -210,8 +308,13 @@ def extract_anchor_from_message(user_msg: str) -> tuple[str | None, str | None]:
         frag = _trim_anchor_fragment(m.group(1))
         if not frag or len(frag) < 2:
             continue
+        if is_read_profile_reference(frag):
+            continue
         title, author = parse_title_author(frag)
-        return (title or frag).strip(" \"'"), author
+        resolved = (title or frag).strip(" \"'")
+        if is_read_profile_reference(resolved):
+            continue
+        return resolved, author
     return None, None
 
 
@@ -253,15 +356,11 @@ def decompose_rec_query_rules(
     anchor_title, anchor_author = extract_anchor_from_message(user_msg.strip())
     if not anchor_title:
         anchor_title, anchor_author = extract_anchor_from_message(combined)
+    if is_read_profile_reference(anchor_title):
+        anchor_title, anchor_author = None, None
     emphasize_tropes = facets_from_text(combined)
     emphasize_themes: list[str] = []
-
-    if re.search(r"\bread history\b|\bfrom my reads\b|\bmy read list\b", combined, re.I):
-        use_profile = True
-    elif not anchor_title and not emphasize_tropes and want:
-        use_profile = "read history" in want.lower() or "reading taste" in want.lower()
-    else:
-        use_profile = not anchor_title and not emphasize_tropes
+    setting_regions = extract_setting_regions(combined)
 
     pacing = None
     for p in ("fast-paced", "slow-burn", "moderate"):
@@ -275,6 +374,32 @@ def decompose_rec_query_rules(
             audience = label
             break
 
+    constraints = RecQueryConstraints(
+        pacing=pacing,
+        target_audience=audience,
+        setting_regions=setting_regions,
+    )
+
+    draft = DecomposedRecQuery(
+        anchor_title=anchor_title,
+        anchor_author=anchor_author,
+        emphasize_tropes=emphasize_tropes,
+        emphasize_themes=emphasize_themes,
+        constraints=constraints,
+        avoid_tropes=_filter_tropes(facets_from_text(avoid)) if avoid else [],
+        free_text="",
+        use_read_list_profile=False,
+    )
+
+    if looks_like_read_profile_rec_request(user_msg, entities):
+        use_profile = True
+    elif has_explicit_search_criteria(user_msg, entities, draft):
+        use_profile = False
+    elif want and ("read history" in want.lower() or "reading taste" in want.lower()):
+        use_profile = True
+    else:
+        use_profile = not anchor_title and not emphasize_tropes and not setting_regions
+
     free_text = want or user_msg.strip()
     if anchor_title and free_text.lower().count(anchor_title.lower()) == 1:
         free_text = re.sub(re.escape(anchor_title), "", free_text, flags=re.I).strip(" ,.")
@@ -284,12 +409,8 @@ def decompose_rec_query_rules(
         anchor_author=anchor_author,
         emphasize_tropes=emphasize_tropes,
         emphasize_themes=emphasize_themes,
-        constraints=RecQueryConstraints(
-            pacing=pacing,
-            target_audience=audience,
-            setting_regions=extract_setting_regions(combined),
-        ),
-        avoid_tropes=_filter_tropes(facets_from_text(avoid)) if avoid else [],
+        constraints=constraints,
+        avoid_tropes=draft.avoid_tropes,
         free_text=free_text[:400],
         use_read_list_profile=use_profile,
     )
@@ -468,6 +589,9 @@ async def build_retrieve_query_context(
         decomposed = decompose_rec_query_rules(user_msg, entities)
         source = "rules"
 
+    if has_explicit_search_criteria(user_msg, entities, decomposed):
+        decomposed.use_read_list_profile = False
+
     anchor_book: dict[str, Any] | None = None
     emphasize_tropes = list(decomposed.emphasize_tropes)
     emphasize_themes = list(decomposed.emphasize_themes)
@@ -492,16 +616,23 @@ async def build_retrieve_query_context(
             if not emphasize_tropes:
                 emphasize_tropes = facets_from_text(decomposed.free_text or user_msg)
 
-    if (
-        decomposed.use_read_list_profile
-        or (not decomposed.anchor_title and not emphasize_tropes and not emphasize_themes)
+    query_led = has_explicit_search_criteria(user_msg, entities, decomposed)
+    read_profile_books: list[dict[str, Any]] = []
+    if catalog_read_books:
+        read_profile_books = catalog_read_books
+    else:
+        ids = [int(b["id"]) for b in read_list if b.get("id")]
+        if ids:
+            read_profile_books = await store.get_books_by_ids(ids)
+
+    if decomposed.use_read_list_profile or (
+        not query_led
+        and not decomposed.anchor_title
+        and not emphasize_tropes
+        and not emphasize_themes
     ):
-        books = catalog_read_books or []
-        if not books:
-            ids = [int(b["id"]) for b in read_list if b.get("id")]
-            books = await store.get_books_by_ids(ids) if ids else []
-        if books:
-            rt, rh, rc = aggregate_read_list_profile(books)
+        if read_profile_books:
+            rt, rh, rc = aggregate_read_list_profile(read_profile_books)
             if not emphasize_tropes:
                 emphasize_tropes = rt
             if not emphasize_themes:
@@ -513,6 +644,10 @@ async def build_retrieve_query_context(
             if source in ("rules", "llm", "generic"):
                 source = "read_profile"
             profile_label = taste_summary or "aggregated from read list"
+    elif query_led and read_profile_books:
+        constraints = apply_read_list_taste_intersection(constraints, read_profile_books)
+        if constraints.pacing or constraints.target_audience:
+            profile_label = "pacing and audience intersected from read list"
 
     blob = format_retrieve_query_blob(
         emphasize_tropes=emphasize_tropes,

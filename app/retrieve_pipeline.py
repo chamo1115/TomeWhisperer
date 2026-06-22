@@ -8,6 +8,13 @@ from typing import Any
 import numpy as np
 
 from app.audience_filter import filter_by_reader_audience
+from app.reader_mode import (
+    ReaderModeContext,
+    apply_mode_affinity,
+    filter_by_reader_mode,
+    infer_reader_mode,
+    mmr_lambda_for_mode,
+)
 from app.bm25_retrieve import hybrid_fuse_dense_bm25, hybrid_retrieve_enabled
 from app.catalog_hygiene import filter_catalog_rows
 from app.books_ol_enrichment import has_enrichment_in_db
@@ -154,7 +161,7 @@ def select_diverse_top_k(
 
 def strip_pipeline_internals(books: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Remove embedding blobs and temp vectors before passing to graph state."""
-    drop = ("embedding", "_vec", "bm25_score", "rrf_score", "rerank_score")
+    drop = ("embedding", "_vec", "bm25_score", "rrf_score", "rerank_score", "mode_affinity")
     cleaned: list[dict[str, Any]] = []
     for book in books:
         row = {k: v for k, v in book.items() if k not in drop}
@@ -172,6 +179,7 @@ def run_retrieve_pipeline(
     user_msg: str,
     top_k: int = 10,
     retrieve_query_blob: str = "",
+    reader_mode_ctx: ReaderModeContext | None = None,
 ) -> list[dict[str, Any]]:
     """
     P1.4 order: work dedupe → read exclusion → prior rec exclusion → avoid drop
@@ -180,6 +188,12 @@ def run_retrieve_pipeline(
     prior_books = prior_books or []
     if not pool:
         return []
+
+    mode_ctx = reader_mode_ctx or infer_reader_mode(
+        read_list,
+        user_msg,
+        entities=entities,
+    )
 
     pool = filter_catalog_rows(pool)
     books = dedupe_pool_by_work(pool)
@@ -192,8 +206,9 @@ def run_retrieve_pipeline(
         avoid_merged = f"{avoid_merged or ''}; {avoid_msg}".strip("; ")
     books = hard_drop_avoid_candidates(books, avoid_merged, hard_drop_at=1)
     books = filter_candidates_for_request(books, entities, user_msg)
-    books = filter_by_reader_audience(
+    books = filter_by_reader_mode(
         books,
+        mode_ctx,
         read_list,
         explicit_audience=entities.get("target_audience"),
     )
@@ -216,5 +231,10 @@ def run_retrieve_pipeline(
                 file=sys.stderr,
             )
 
-    diverse = select_diverse_top_k(scored, top_k=top_k)
+    scored = apply_mode_affinity(scored, mode_ctx)
+    mmr_lambda = mmr_lambda_for_mode(
+        mode_ctx,
+        exclude_prior=bool(entities.get("exclude_prior_recommendations")),
+    )
+    diverse = select_diverse_top_k(scored, top_k=top_k, lambda_param=mmr_lambda)
     return strip_pipeline_internals(diverse)

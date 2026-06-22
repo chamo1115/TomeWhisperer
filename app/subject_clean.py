@@ -101,14 +101,7 @@ def apply_clean_genres_subjects(row: dict[str, Any], *, max_tags: int = 12) -> d
 
 
 def strip_spam_description(text: str | None) -> str | None:
-    """Remove obvious junk (markdown link spam) from OL descriptions."""
-    if not text:
-        return None
-    t = text.strip()
-    if not t:
-        return None
-    # Drop leading markdown link blocks
-    t = re.sub(r"^#+\s*\[[^\]]+\]\([^)]+\)\s*", "", t).strip()
-    t = re.sub(r"\\r\\n|\\n", " ", t)
-    t = re.sub(r"\s+", " ", t).strip()
-    return t or None
+    """Remove obvious junk (markdown link spam, API tags) from OL descriptions."""
+    from app.catalog_text_hygiene import strip_junk_tokens
+
+    return strip_junk_tokens(text)

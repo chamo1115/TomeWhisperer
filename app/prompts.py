@@ -18,17 +18,19 @@ def bot_capabilities_block() -> str:
         "Add/remove books on their read or want list; show their lists.",
     ]
     if purchase_links_enabled():
-        can.append("Share purchase links if they explicitly ask.")
+        can.append(
+            "Find where to get a book (Libby, Kindle, audiobook, buy links) when they ask — "
+            "e.g. *help me find The Martian* or *where can I get #2?*."
+        )
 
     cannot = [
         "Find or compare specific translations, editions, or ISBNs.",
-        "Order books, hold library copies, or check local availability.",
+        "Order books, hold library copies, or check live library availability.",
         "Browse the web or add books not in the catalog.",
     ]
     if not purchase_links_enabled():
         cannot.append(
-            "Share purchase links, Amazon URLs, or where to buy — not available yet; "
-            "offer want-list saves or more options instead."
+            "Share where-to-get links — say they can ask once find_book is enabled."
         )
 
     can_lines = "\n".join(f"- {line}" for line in can)
@@ -47,7 +49,7 @@ def follow_up_rules_block() -> str:
         "Should I add #1 to your want list?",
     ]
     if purchase_links_enabled():
-        good.append("Want links for any of these?")
+        good.append("Want me to find where you can get #1?")
 
     bad = [
         "Want me to find a translation?",
@@ -55,10 +57,7 @@ def follow_up_rules_block() -> str:
         "Want me to order it?",
     ]
     if not purchase_links_enabled():
-        bad.append(
-            'Anything about links, Amazon, buying, or "where to get a copy" '
-            "(we cannot provide buy links yet)."
-        )
+        bad.append('Anything about links, buying, or "where to get a copy".')
 
     good_lines = ", ".join(f'"{g}"' for g in good)
     bad_lines = ", ".join(f'"{b}"' for b in bad)
@@ -74,7 +73,7 @@ Never return book titles, options, or recommendations in this JSON.
 
 Return ONLY valid JSON with this schema:
 {
-  "actions": ["recommend" | "log_read" | "list" | "add_want" | "remove_want" | "remove_read" | "discuss" | "help", ...],
+  "actions": ["recommend" | "log_read" | "list" | "add_want" | "remove_want" | "remove_read" | "discuss" | "find_book" | "help", ...],
   "entities": {
     "title": string or null,
     "author": string or null,
@@ -100,6 +99,9 @@ Available actions:
 - "discuss": Q&A about books ALREADY recommended — NOT a new rec request
   (If they ask to "make a case", "explain why I'll like this one", or use their read list to justify a prior pick — use "discuss", not "recommend")
   (If they ask for OTHER books on a NEW topic — e.g. "any books about energy and evolution" — use "recommend", not "discuss")
+- "find_book": user wants WHERE TO GET a book — Libby, Kindle, buy, or audiobook links (NOT new recommendations)
+  (e.g. "help me find The Martian", "where can I get #2?", "links for the second one", "where to buy Dune")
+  Set title/ordinal when clear. Do NOT use "recommend" when they only want acquisition links.
 - "help": ONLY when user asks what the bot can do
 
 PENDING author follow-up (critical):
@@ -147,6 +149,15 @@ User: "Delete Dune, God Emperor of Dune, and The Martian from my read list"
 User: "add The Martian to my wants list"
 → {"actions": ["add_want"], "entities": {"title": "The Martian", "multiple_books": false}}
 (NOT list — user is saving a book.)
+
+User: "Help me find The Martian"
+→ {"actions": ["find_book"], "entities": {"title": "The Martian", "multiple_books": false}}
+
+User: "Where can I find Demon Copperhead?"
+→ {"actions": ["find_book"], "entities": {"title": "Demon Copperhead", "multiple_books": false}}
+
+User: "Where can I get #2?"
+→ {"actions": ["find_book"], "entities": {"ordinal": 2, "multiple_books": false}}
 
 User: "add Dune, Siddhartha, and Ishmael to my want list"
 → {"actions": ["add_want"], "entities": {"book_titles": ["Dune", "Siddhartha", "Ishmael"], "multiple_books": true}}
@@ -279,15 +290,12 @@ Return ONLY valid JSON:
 
 You MUST include exactly one book_notes entry for EVERY id in book_ids (same count, same ids).
 
-Each blurb MUST be grounded in that book's catalog description and cover:
-- cultural / religious / mythic background (be specific: which tradition, era if known)
-- narrative approach (e.g. frame story, allegory, historical setting)
-- what prior knowledge helps OR is unnecessary
-- why it fits their request (especially if they wanted to avoid something familiar)
-- name at least one title from "Books they've read" when explaining fit (e.g. "Like Crime and Punishment, this…")
-- do NOT repeat the book title or author in the blurb — they already appear in the numbered list line above
-- NO major plot spoilers (no ending, no twist reveals)
-- NEVER say "scored well", "ranked highly", or other internal ranking jargon
+Each blurb MUST use these exact markdown headers (both required):
+1. **Why I think you'll like this:** — tie to read list and/or Reading taste; name at least one read title
+   or trope overlap (pacing, depth, vibe). Explain why THIS reader should care.
+2. **About this book:** — grounded in catalog description only:
+   cultural/religious/mythic background, narrative approach, tone; what prior knowledge helps.
+   Do NOT repeat title/author. NO major spoilers. NEVER say "scored well" or ranking jargon.
 
 CRITICAL: book_ids and book_notes[].book_id MUST be exact IDs from the candidate list. Never invent titles or IDs."""
 
@@ -306,7 +314,8 @@ Output format (plain text markdown — NOT JSON):
 [1-2 sentence intro tying picks to their ask and reading history]
 
 1. *Exact Title* by Author Name
-   [4-6 sentences: narrative tone, themes, why it fits. Name at least one book from their read list and what overlap matters — pacing, depth, vibe, tropes. Do NOT repeat the title or author in this paragraph. Ground in catalog text only. No spoilers.]
+   **Why I think you'll like this:** [2-3 sentences — name at least one read-list title or confirmed trope overlap; pacing, depth, vibe.]
+   **About this book:** [2-4 sentences from catalog text. Do NOT repeat title/author. No spoilers.]
 
 2. *Exact Title* by Author Name
    [4-6 sentences…]
@@ -359,13 +368,19 @@ Respect Want / Avoid when writing intros and blurbs.
 Ground every blurb in the catalog pitch/description provided — no invented plot details.
 Do NOT say "scored well", "ranked highly", or other internal ranking jargon.
 
+Each blurb MUST have two parts (use these exact markdown headers):
+1. **Why I think you'll like this:** — tie the pick to their read list and/or Reading taste summary
+   (name at least one read title OR a confirmed trope/theme overlap — pacing, depth, vibe).
+   When the user prompt includes QUERY-LED MODE, lead with how the pick matches their stated criteria instead.
+2. **About this book:** — 2-4 sentences from catalog text only (tone, setting, approach). No spoilers.
+
 Return ONLY valid JSON:
 
 {{
-  "intro": "1-2 sentences tying the LOCKED picks to what they asked for",
+  "intro": "1-2 sentences tying the LOCKED picks to what they asked for and reading history",
   "book_ids": [int, ...],
   "book_notes": [
-    {{"book_id": int, "blurb": "4-6 sentences"}},
+    {{"book_id": int, "blurb": "must include both Why and About sections"}},
     ...
   ],
   "follow_up": "one short friendly question the bot can fulfill"
@@ -386,9 +401,10 @@ Output plain text markdown (NOT JSON):
 [1-2 sentence intro]
 
 1. *Exact Title* by Author Name
-   [4-6 sentences grounded in catalog text]
+   **Why I think you'll like this:** [2-3 sentences — when QUERY-LED MODE is in the user prompt, lead with how this pick matches their stated genre/mood/setting/tropes; only mention read-list titles if they genuinely overlap that ask. Otherwise name read-list overlap on pacing, depth, or vibe.]
+   **About this book:** [2-4 sentences grounded in catalog text only. No spoilers.]
 
-(repeat for each locked pick)
+(repeat for each locked pick — both sections are mandatory)
 
 [One short second-person closing line inviting the user to ask about a specific pick by number, request more options in the same vein, or save a pick to their want list — do NOT use awkward phrasing like "Tell me more about #1?"]
 
@@ -423,13 +439,14 @@ Fields:
 - setting_regions: geographic setting constraints (e.g. Latin America, Africa, Asia)
 - avoid_tropes: from ALLOWED_TROPES only
 - free_text: leftover nuance in plain English (no book titles)
-- use_read_list_profile: true when user wants picks from read history with no specific anchor/facet
+- use_read_list_profile: true ONLY when user wants vague picks from read history with no specific genre/mood/setting/trope ask
 
 Rules:
 - Map user phrases like "psychological depth" to matching ALLOWED_TROPES.
 - If user names an anchor AND specific facets (e.g. "depth as seen in X"), emphasize_tropes are the FACETS only, not every trope of X.
 - setting_regions when user says "set in" a place.
-- use_read_list_profile true for vague "recommend from my reads" with no anchor."""
+- use_read_list_profile false when user specifies genre, mood, trope, region, or anchor — even if they also have a read list.
+- When use_read_list_profile is false, the engine may still intersect pacing/audience from read history if compatible with the query."""
 
 
 def get_rec_query_decompose_system(allowed_tropes: str) -> str:

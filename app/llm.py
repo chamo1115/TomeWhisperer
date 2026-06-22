@@ -397,6 +397,33 @@ def _format_candidate_for_prompt(book: dict[str, Any]) -> str:
     )
 
 
+def _query_led_prompt_block(
+    *,
+    query_led: bool,
+    rec_want: str | None,
+    user_msg: str,
+    retrieve_query_blob: str = "",
+) -> list[str]:
+    if not query_led:
+        return []
+    criteria = (rec_want or user_msg).strip()
+    lines = [
+        "QUERY-LED MODE: The user named specific search criteria (genre, mood, setting, region, tropes, or anchor book).",
+        f"Their ask: {criteria}",
+    ]
+    if retrieve_query_blob.strip():
+        lines.append(f"Search emphasis: {_truncate(retrieve_query_blob, 500)}")
+    lines.extend(
+        [
+            "Lead every **Why I think you'll like this:** with how THIS PICK matches that ask — setting, genre, tropes, tone.",
+            "Do NOT open every why with 'If you enjoyed [read-list title]…' unless that read genuinely shares the same criteria.",
+            "Reading taste / read-list titles are secondary — use only for pacing or depth overlap when relevant.",
+            "",
+        ]
+    )
+    return lines
+
+
 def _build_recommend_user_prompt(
     user_msg: str,
     read_titles: list[str],
@@ -408,6 +435,8 @@ def _build_recommend_user_prompt(
     read_taste_summary: str = "",
     pick_min: int = 2,
     pick_max: int = 3,
+    query_led: bool = False,
+    retrieve_query_blob: str = "",
 ) -> str:
     candidates_text = "\n".join(_format_candidate_for_prompt(b) for b in prompt_candidates)
     ctx = _truncate(recommend_context) if recommend_context else ""
@@ -421,12 +450,32 @@ def _build_recommend_user_prompt(
         parts.append(ctx)
         parts.append("")
     parts.extend(
+        _query_led_prompt_block(
+            query_led=query_led,
+            rec_want=rec_want,
+            user_msg=user_msg,
+            retrieve_query_blob=retrieve_query_blob,
+        )
+    )
+    parts.extend(
         [
             f"User request: {user_msg}",
             f"Want: {rec_want or 'not specified'}",
             f"Avoid: {rec_avoid or 'not specified'}",
             f"FORBIDDEN — never recommend as picks (already read): {forbidden}",
-            f"Reading taste (use for fit): {read_taste_summary or 'not summarized'}",
+            (
+                "Reading taste (secondary — pacing overlap only when QUERY-LED MODE): "
+                f"{read_taste_summary or 'not summarized'}"
+                if query_led
+                else f"Reading taste (use for fit): {read_taste_summary or 'not summarized'}"
+            ),
+            (
+                "Each blurb MUST include **Why I think you'll like this:** (lead with the user's criteria in QUERY-LED MODE) "
+                "and **About this book:** (catalog only)."
+                if query_led
+                else "Each blurb MUST include **Why I think you'll like this:** (tie to read list/taste) "
+                "and **About this book:** (catalog only)."
+            ),
             "You may reference read titles when explaining fit in blurbs, but forbidden titles must NOT appear as numbered picks.",
             f"{pick_line} ONLY from these {len(prompt_candidates)} candidates — each a different book:",
             candidates_text,
@@ -444,6 +493,8 @@ def _build_explain_user_prompt(
     rec_want: str | None = None,
     rec_avoid: str | None = None,
     read_taste_summary: str = "",
+    query_led: bool = False,
+    retrieve_query_blob: str = "",
 ) -> str:
     locked_ids = [int(b["id"]) for b in locked_books]
     books_text = "\n".join(_format_candidate_for_prompt(b) for b in locked_books)
@@ -454,12 +505,32 @@ def _build_explain_user_prompt(
         parts.append(ctx)
         parts.append("")
     parts.extend(
+        _query_led_prompt_block(
+            query_led=query_led,
+            rec_want=rec_want,
+            user_msg=user_msg,
+            retrieve_query_blob=retrieve_query_blob,
+        )
+    )
+    parts.extend(
         [
             f"User request: {user_msg}",
             f"Want: {rec_want or 'not specified'}",
             f"Avoid: {rec_avoid or 'not specified'}",
             f"FORBIDDEN — already read: {forbidden}",
-            f"Reading taste: {read_taste_summary or 'not summarized'}",
+            (
+                "Reading taste (secondary — pacing overlap only when QUERY-LED MODE): "
+                f"{read_taste_summary or 'not summarized'}"
+                if query_led
+                else f"Reading taste: {read_taste_summary or 'not summarized'}"
+            ),
+            (
+                "Each blurb MUST include **Why I think you'll like this:** (lead with the user's criteria in QUERY-LED MODE) "
+                "and **About this book:** (catalog only)."
+                if query_led
+                else "Each blurb MUST include **Why I think you'll like this:** (tie to read list/taste) "
+                "and **About this book:** (catalog only)."
+            ),
             f"LOCKED book_ids (return exactly this list in this order): {locked_ids}",
             "Explain these picks only:",
             books_text,
@@ -478,6 +549,8 @@ async def explain_recommendations(
     rec_want: str | None = None,
     rec_avoid: str | None = None,
     read_taste_summary: str = "",
+    query_led: bool = False,
+    retrieve_query_blob: str = "",
 ) -> tuple[RecommendOut | None, bool]:
     """Explain rerank-locked picks — LLM must not change book_ids."""
     if not locked_books:
@@ -491,6 +564,8 @@ async def explain_recommendations(
         rec_want=rec_want,
         rec_avoid=rec_avoid,
         read_taste_summary=read_taste_summary,
+        query_led=query_led,
+        retrieve_query_blob=retrieve_query_blob,
     )
 
     def validate_locked(out: RecommendOut) -> RecommendOut:
@@ -533,6 +608,8 @@ async def explain_recommendations_stream(
     rec_want: str | None = None,
     rec_avoid: str | None = None,
     read_taste_summary: str = "",
+    query_led: bool = False,
+    retrieve_query_blob: str = "",
 ) -> AsyncIterator[str]:
     """Stream prose explanation for rerank-locked picks."""
     user_prompt = _build_explain_user_prompt(
@@ -543,6 +620,8 @@ async def explain_recommendations_stream(
         rec_want=rec_want,
         rec_avoid=rec_avoid,
         read_taste_summary=read_taste_summary,
+        query_led=query_led,
+        retrieve_query_blob=retrieve_query_blob,
     )
     async for token in stream_ollama_tokens(
         get_recommend_explain_stream_system(),
@@ -565,6 +644,8 @@ async def recommend_books(
     read_taste_summary: str = "",
     pick_min: int = 2,
     pick_max: int = 3,
+    query_led: bool = False,
+    retrieve_query_blob: str = "",
 ) -> tuple[RecommendOut | None, bool]:
     prompt_candidates = candidate_books[:10]
     valid_ids = {b["id"] for b in prompt_candidates}
@@ -578,6 +659,8 @@ async def recommend_books(
         read_taste_summary=read_taste_summary,
         pick_min=pick_min,
         pick_max=pick_max,
+        query_led=query_led,
+        retrieve_query_blob=retrieve_query_blob,
     )
 
     def validate_ids(out: RecommendOut) -> RecommendOut:
@@ -626,6 +709,8 @@ async def recommend_books_stream(
     read_taste_summary: str = "",
     pick_min: int = 2,
     pick_max: int = 3,
+    query_led: bool = False,
+    retrieve_query_blob: str = "",
 ) -> AsyncIterator[str]:
     """Stream a plain-text recommendation reply (CLI/Telegram perceived latency)."""
     prompt_candidates = candidate_books[:10]
@@ -639,6 +724,8 @@ async def recommend_books_stream(
         read_taste_summary=read_taste_summary,
         pick_min=pick_min,
         pick_max=pick_max,
+        query_led=query_led,
+        retrieve_query_blob=retrieve_query_blob,
     )
     async for token in stream_ollama_tokens(
         get_recommend_stream_system(),

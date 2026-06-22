@@ -35,4 +35,4 @@ def vector_candidate_pool_size() -> int:
     raw = os.getenv("VECTOR_CANDIDATE_POOL", "").strip()
     if raw.isdigit():
         return max(1, int(raw))
-    return 500 if using_openlibrary_catalog() else 25000
+    return 800 if using_openlibrary_catalog() else 25000

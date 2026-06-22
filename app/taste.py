@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from app.read_list_catalog import resolve_catalog_books_for_read_list
 from app.store import Store, blob_to_embedding
 
 
@@ -105,7 +106,9 @@ async def build_read_taste_context(
     No extra LLM calls — uses catalog metadata when book_id is present.
     """
     catalog_ids = [int(b["id"]) for b in read_list if b.get("id")]
-    catalog_books = await store.get_books_by_ids(catalog_ids) if catalog_ids else []
+    catalog_books = await resolve_catalog_books_for_read_list(store, read_list)
+    if not catalog_books and catalog_ids:
+        catalog_books = await store.get_books_by_ids(catalog_ids)
     custom = [b for b in read_list if not b.get("id")]
 
     titles: list[str] = []

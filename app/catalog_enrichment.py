@@ -172,6 +172,8 @@ def build_search_text_blob(row: dict[str, Any], enrichment: BookEnrichment) -> s
         ", ".join(enrichment.tropes),
         ", ".join(enrichment.themes),
         row.get("subjects") or row.get("genres") or "",
+        row.get("work_origin") or "",
+        (row.get("franchise_key") or "").replace("_", " "),
     ]
     return " ".join(p for p in parts if p).strip()
 

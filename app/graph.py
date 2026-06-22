@@ -72,6 +72,13 @@ def format_timings(timings: dict[str, int]) -> str:
     return " ".join(parts)
 
 
+_last_reply_parse_mode: str | None = None
+
+
+def get_last_reply_parse_mode() -> str | None:
+    return _last_reply_parse_mode
+
+
 async def run_agent(
     phone: str,
     user_msg: str,
@@ -84,6 +91,8 @@ async def run_agent(
     db = Store()
     await db.init_schema()
     sink = stream if stream is not None else NullReplyStream()
+    global _last_reply_parse_mode
+    _last_reply_parse_mode = None
     total_start = time.perf_counter()
 
     feedback_label = detect_feedback(user_msg)
@@ -135,6 +144,8 @@ async def run_agent(
     node_timings["total"] = latency_ms
 
     bot_reply = result.get("bot_reply", "Something went wrong. Try again?")
+    _last_reply_parse_mode = result.get("reply_parse_mode")
+
     if sink.enabled and sink.reply_started and sink.full_reply:
         bot_reply = sink.full_reply
 

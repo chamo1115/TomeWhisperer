@@ -11,6 +11,7 @@ VALID_ACTIONS = frozenset(
         "remove_want",
         "remove_read",
         "discuss",
+        "find_book",
         "help",
     }
 )
@@ -26,12 +27,16 @@ ACTION_ALIASES: dict[str, str] = {
     "log": "log_read",
     "want": "add_want",
     "add": "add_want",
+    "find": "find_book",
+    "get_links": "find_book",
+    "acquire": "find_book",
 }
 
 # User-facing actions run first (reply content); backend persistence after.
 USER_FACING_ORDER = (
     "recommend",
     "discuss",
+    "find_book",
     "list",
     "add_want",
     "remove_want",
@@ -48,6 +53,7 @@ ACTION_TO_INTENT: dict[str, str] = {
     "remove_want": "remove_want",
     "remove_read": "remove_read",
     "discuss": "discuss",
+    "find_book": "find_book",
     "help": "help",
 }
 
@@ -78,6 +84,7 @@ def infer_actions_from_message(
 ) -> list[str]:
     """Heuristic fallback when the planner returns the wrong JSON shape or only help."""
     from app.discuss_utils import apply_discuss_override, looks_like_discuss_followup
+    from app.find_book_utils import looks_like_find_book_request
     from app.intent_utils import (
         looks_like_add_want_request,
         looks_like_discuss_request,
@@ -108,8 +115,13 @@ def infer_actions_from_message(
         actions.append("remove_read")
 
     if looks_like_discuss_followup(msg, conversation_context):
-        if "list" not in actions:
+        if "list" not in actions and not looks_like_find_book_request(msg):
             return ["discuss"]
+
+    from app.find_book_utils import looks_like_find_book_request
+
+    if looks_like_find_book_request(msg):
+        return ["find_book"]
 
     from app.action_guards import apply_action_guards
     from app.compound_actions import apply_compound_log_recommend
@@ -122,7 +134,9 @@ def infer_actions_from_message(
 
     if looks_like_add_want_request(msg):
         actions.append("add_want")
-    if looks_like_discuss_request(msg):
+    if looks_like_find_book_request(msg):
+        actions.append("find_book")
+    elif looks_like_discuss_request(msg):
         actions.append("discuss")
     if looks_like_rec_request(msg):
         actions.append("recommend")
@@ -141,12 +155,25 @@ def infer_actions_from_message(
                 entities["finished_book"] = {"title": title, "author": entities.get("author")}
 
     actions = prioritize_actions(actions)
+    actions = _prefer_find_book_over_recommend(msg, actions)
     actions = apply_discuss_override(msg, conversation_context, actions)
     actions = _prefer_recommend_over_list(msg, actions)
     actions = _prefer_add_want_over_list(msg, actions)
     from app.action_guards import apply_action_guards
 
     actions, entities = apply_action_guards(msg, actions, entities)
+    return actions
+
+
+def _prefer_find_book_over_recommend(user_msg: str, actions: list[str]) -> list[str]:
+    from app.purchase_links import is_purchase_link_primary_request
+
+    if "find_book" not in actions:
+        return actions
+    if is_purchase_link_primary_request(user_msg):
+        return ["find_book"]
+    if "recommend" in actions and is_purchase_link_primary_request(user_msg):
+        return ["find_book"]
     return actions
 
 

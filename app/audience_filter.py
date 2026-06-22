@@ -60,8 +60,17 @@ _JUVENILE_TITLE_SIGNALS = (
 )
 
 
+_JUVENILE_FRANCHISE_KEYS = frozenset(
+    {"my_weird_school", "magic_tree_house", "royal_diaries"}
+)
+
+
 def is_juvenile_catalog_row(book: dict[str, Any]) -> bool:
     """True for picture books, early readers, and obvious children's series."""
+    franchise = book.get("franchise_key")
+    if franchise in _JUVENILE_FRANCHISE_KEYS:
+        return True
+
     audience = str(book.get("target_audience") or "")
     if audience == "Middle Grade":
         return True

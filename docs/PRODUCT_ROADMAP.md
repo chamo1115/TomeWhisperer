@@ -2,7 +2,7 @@
 
 Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite only; Ollama `qwen2.5:14b` for planner and recommend/discuss.
 
-**Last updated:** 2026-06-18 — **M1.6 steps 1–4 shipped**; **M1.6 validation in progress** (audience gate v0 shipped). **Next:** finish **M1.6 validation + M1.75f + M1.6f** → **M1.65** catalog miss. Handoff block at § end.
+**Last updated:** 2026-06-18 — **M1.6 + M1.75f + M1.6f largely shipped**; rec UX why-blurbs enforced (TW-REG-068). **Next:** **M1.65** → **M1.68** → **M1.696** (Book Bomb, Telegram) → **M1.7** playtest. Cold-start retrieval polish → **M1.6 validation backlog** (post-playtest).
 
 ---
 
@@ -15,8 +15,8 @@ Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite 
 | D3 | **Catalog backfill** | **Auto-ingest when Goodreads row is complete**; if any required field missing → **manual approval queue** (human reviews before embed). |
 | D4 | **Models** | **`qwen2.5:14b`** for planner (intent) and recommend/discuss — no 7b split in beta. |
 | D5 | **Storage / queue** | **SQLite** for beta. **No Redis Streams** — use Python **async background tasks** until ~100 users forces external queue. |
-| D6 | **Acquisition links** | **v0 before M1.7 playtest:** $0 deep links (Libby, Kindle/Amazon, Audible, Spotify audiobooks) appended to recs and on explicit ask — wire `ENABLE_PURCHASE_LINKS=1` + `app/purchase_links.py`. **v2 after playtest (M4):** APIs (eBay, Google Books pricing, AbeBooks), format prefs, Tavily URL resolution. |
-| D15 | **Onboarding / first message** | **Dual value prop on first contact** (`/start` or empty profile): (1) find your next read, (2) find where to get a book. Offer optional list import so cold-start users aren't blank-slate. |
+| D6 | **Acquisition / find book** | **v0 (M1.69):** Independent **`find_book`** agent route — user invokes on demand (“help me find *X*”, “where can I get #2?”). **No links auto-appended on recommend replies** (latency). $0 deep-link templates (Libby, Amazon/Kindle, Audible, Spotify, public-domain) assembled at find time from catalog `title`/`author`/`isbn13`. Scaffold: `app/purchase_links.py`. **v2 (M4):** APIs (eBay, Google Books pricing, AbeBooks), format prefs, Tavily URL resolution, optional precomputed link rows in DB. |
+| D15 | **Onboarding / first message** | **Capability menu on first contact** (`/start` or empty profile): import read list · recommend from reads · cold-start rec by genre/tropes · discuss a book · **find where to get a book**. Offer optional list import so cold-start users aren't blank-slate. |
 | D16 | **List import (POC)** | **Paste / CSV only** — iPhone Notes, comma lists, Goodreads CSV export. Reuse `title_list_parse.py` → batch `log_read` / `add_want`. **No** Goodreads profile scrape or OAuth in POC. |
 | D17 | **Why-user-likes capture** | On `log_read`, persist optional **why they liked it** (free text or extracted aspects) per book → feeds retrieval (M2+) and explainability in rec blurbs. **Not** a survey — capture from natural chat (“I loved X because…”). |
 | D7 | **Tavily** | Tier 2 after local Goodreads lookup; discuss enrichment after routing stable. **No** immediate auto-add everything to catalog from web. |
@@ -29,20 +29,23 @@ Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite 
 | D14 | **Zero-result catalog miss** | Never show raw “book not found.” **Try local title match first** → on miss, **local Qwen** decomposes missing book into tropes/audience/pacing (canonical trope list) → **M1.6 hybrid search** on DNA, not title → transparent transition copy. **Log** misses for ingest priority. **No** runtime web ingest or Tavily on miss in POC. **Discuss** deep-dive on missing titles deferred. |
 | D18 | **Structured rec query (prototype “oh shit”)** | On every **recommend** turn, decompose the user message into **anchor book** (optional), **emphasized tropes/themes** (canonical M1.75c list), **constraints** (pacing, audience, setting/region as BM25 tokens), and **avoid**. Anchor **in catalog** → load enrichment → **intersect** with user-emphasized facets (e.g. “psychological depth *as seen in* C&P”). Anchor **missing** → same decomposer as catalog-miss (shared with M1.65). **No anchor** → read-list trope/theme profile blob. Feeds BM25 + dense + reranker — not a single free-text `rec_want` paragraph alone. |
 | D19 | **Reader modes (bidirectional affinity)** | Retrieval gates are **mode-aware**, not global blocklists. Infer **`reader_mode`** from read list + user message (+ optional profile). **Adult literary:** block juvenile; downrank licensed-IP tie-ins when profile is standalone literary. **Franchise entry:** uprank + lock to franchise canon / entry volumes when user asks “where do I start with LOTR/Star Wars” or read list clusters in that IP. **Genre cluster:** fantasy-heavy reads → fantasy uprank. **MG / parent shopping:** promote juvenile/MG; do **not** apply adult literary filters. **No** Lexile/grade fields (D11). |
+| D20 | **`find_book` route (closure loop)** | Separate planner action (like `discuss` / `recommend`), **not** bundled into recommend output. Resolves title from message, ordinal (#1–#3 from last rec), want-list entry, or named book. Returns multi-channel deep links only when user asks — zero extra latency on recommend path. Welcome/capabilities text advertises this mode (D15). |
 
 ### Prototype path (survey-informed, 2026-06)
 
 ```
 ✅ M1.75a ingest → ✅ M1.75b audit → ✅ M1.75c enrichment → ✅ init_db_ol --append (~15k enriched rows)
 → ✅ M1.6 steps 1–4  (enrichment in DB, query decompose, BM25+RRF, rerank + locked explain)
-→ ⏳ M1.6 validation  (golden queries, anchor parse, CLI playtest — TW-REG)
-→ ⏳ M1.75f catalog audience/IP tags + juvenile hygiene (data layer for D19)
-→ ⏳ M1.6f reader mode engine (bidirectional audience + franchise + genre affinity)
+→ ✅ M1.75f catalog audience/IP tags + text hygiene (data layer for D19) — validate + DB hygiene batch
+→ ✅ M1.6f reader mode engine (core) — franchise-entry + parent/MG golden cases open
+→ ⏳ M1.6 validation backlog  (golden queries, cold-start polish — defer non-blockers to post-playtest)
 → M1.65  catalog miss fallback     (missing titles — Ben, Omar; powers vibe on custom reads)
-→ M1.68  onboarding + list import  (turn-1 holy shit — Elisa, Omar, Alex)
-→ M1.69  acquisition links v0      (second beat after good pick — Brandon, Melissa, Elisa, Benny)
+→ M1.68  onboarding + list import  (capability menu + cold-start import — Elisa, Omar, Alex)
+→ M1.69  find_book route + acquisition links v0  (on-demand closure — Brandon, Melissa, Elisa, Benny) ✅
+→ M1.696 Book Bomb (Telegram gift share)  (Benny → Brandon — optional pre-playtest delight)
 → M1.7   friend playtest           (full prototype — 20–50 users)
 → M1.75d catalog growth → M2 taste pillars → M2b franchise series graph → M4 acquisition v2
+→ M1.695 share_book snippet (copy-paste SMS/iMessage links — deferred, low priority)
 ```
 
 ### Survey-informed value (`problem_discovery_questions.xlsx`, n≈11)
@@ -53,9 +56,9 @@ Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite 
 |----------|-----|---------------|-----------|
 | **1** | Recs that match **vibe**, not tag neighbors | Elisa: “can’t find anything actually similar vibe-wise”; DNF = wrong tone/weight | **M1.6 + M1.6f** |
 | **2** | Bot **remembers** what I read (even if not in catalog) | Scattered tracking (Notes, Libby, Goodreads); custom `Unknown` reads break taste | **M1.65** → **M1.68** |
-| **3** | **Where to get it** after I pick | Brandon, Gina, Omar, Elisa — friction is post-decision | **M1.69** |
+| **3** | **Where to get it** after I pick | Brandon, Gina, Omar, Elisa — friction is post-decision | **M1.69** (`find_book` route) |
 | **4** | **Where to start** in huge worlds | Fabio — research on fantasy/Russian canon entry points | **M1.6f-lite** → **M2b** |
-| **5** | Trusted network effect | Benny asks Brandon; bot must feel like friend who knows you | **M2** (`read_why`, pillars) |
+| **5** | Trusted network effect | Benny asks Brandon; bot must feel like friend who knows you | **M1.696** (Book Bomb) → **M2** (`read_why`, pillars) |
 
 **Not validated in this cohort (still roadmap):** parent/MG shopping, household sub-profiles — build in **D19** but do not prioritize ahead of Elisa/Brandon jobs until playtest expands.
 
@@ -88,10 +91,18 @@ Items **done in repo** with pytest/regression coverage. See `tests/REGRESSION_CA
 | ✅ | **Reranker + embedding warmup** | `warmup_models.py`, `chat_cli.py` / server load models at startup (not mid-turn) |
 | ✅ | **Locked-rec streaming (CLI)** | `rerank_locked` path uses `explain_recommendations_stream` — tokens during “Writing your picks…” (not blocking JSON) |
 
-| ✅ M1.6.5 | **Audience gate v0** | `audience_filter.py` — adult read list blocks juvenile rows in retrieve (refactor to D19 reader modes in M1.6f) |
+| ✅ M1.6.5 | **Audience gate v0** | `audience_filter.py` — adult read list blocks juvenile rows in retrieve |
 | ✅ M1.75e | **Catalog hygiene (partial)** | `catalog_hygiene_ol.py`, picture-book prune, dupes, canonical seeds |
+| ✅ M1.75f | **Catalog audience & IP tags** | `catalog_ip_tags.py`, `catalog_rules_enrich.py` (`m1.75f-rules-1`), `work_origin` / `franchise_key`; juvenile title signals; DB sync via `books_ol_enrichment.py` |
+| ✅ M1.75f | **Catalog text hygiene** | `catalog_text_hygiene.py` — strip `nyt:*`, NYT boilerplate; `description_coherent_with_title()`; corrupt-row block at retrieve |
+| ✅ M1.6f | **Reader mode engine (core)** | `reader_mode.py` — `infer_reader_mode()`, literary downrank (licensed IP, cozy romance, mass-market romance, xianxia, Dan Brown when *Inferno* on list); wired in `retrieve_pipeline.py` |
+| ✅ | **Similarity-first retrieve pool** | `store.fetch_similarity_pool()` / `fetch_retrieve_pool()` — full-catalog embedding scan; OL default pool 800 (`catalog_config.py`) |
+| ✅ | **Read-list catalog resolve** | `read_list_catalog.py` + `taste.py` title hints for famous missing-in-DB reads |
+| ✅ | **Author dedup in catalog** | `author_normalize.py` — ingest, hygiene, runtime display |
+| ✅ | **Prior-rec exclusion fix** | Only when `exclude_prior_recommendations` (e.g. “more options”) — `nodes/retrieve.py` |
+| ✅ M1.69 | **`find_book` route + acquisition links v0** | `acquisition_links.py`, `find_book_utils.py`, intake fast-path; 3×3 US deep links on demand; TW-REG-069 |
 
-**Test baseline:** **222** pytest tests passing (last run 2026-06-18). See `tests/REGRESSION_CASES.md` (TW-REG-062–067).
+**Test baseline:** **272** pytest tests passing (last run 2026-06-18). See `tests/REGRESSION_CASES.md` (TW-REG-062–069).
 
 ---
 
@@ -110,19 +121,21 @@ Items **done in repo** with pytest/regression coverage. See `tests/REGRESSION_CA
 | Structured query decompose / `retrieve_query_blob` | ✅ **Done** (M1.6 step 2) |
 | Recommend LLM picks from full pool (OL path) | ✅ **Fixed** — rerank locks top 3; LLM **explains only** |
 | `llm_pitch_snippet` / tropes in SQLite | ✅ **Done** — `catalog_pitches.py` DB-first |
-| Vibe/trope retrieval quality (golden queries) | **Partial** — pipeline shipped; **M1.6 validation + M1.6f** open |
-| Reader modes (bidirectional audience/franchise) | **Partial** — adult-literary juvenile block shipped; franchise uprank + parent/MG modes → **M1.6f** |
-| Catalog audience/IP mis-tags (juvenile as Adult) | **Partial** — retrieve gate mitigates; full re-tag → **M1.75f** |
+| Vibe/trope retrieval quality (golden queries) | **Partial** — pipeline shipped; golden playtest + cold-start polish → **M1.6 validation backlog** |
+| Reader modes (bidirectional audience/franchise) | **Partial** — `adult_literary` + downranks shipped; **franchise-entry** + **parent/MG** golden cases → M1.6f validation |
+| Catalog audience/IP mis-tags (juvenile as Adult) | **Partial** — rules + retrieve gate; ongoing hygiene batch → M1.75f validation |
 | Anchor parse (`like The Martian` → catalog hit) | **Partial** — greedy regex; **Da Vinci Code** works; **C&P not in 15k** |
 | Enrichment trope noise (`fish-out-of-water` ~38%) | **Known** — M1.75c POC; demote or re-enrich post-playtest |
 | Tier C rows (empty tropes, high `avg_rating`) | **Known** — skews dense top-k; dedupe prefers enriched on tie |
 | User profile as retrieval query (“next read”) | **Partial** — read-list profile blob (P1.7c); full pillars → M2 |
-| Zero-result / missing-title graceful fallback | **Open** → **M1.65** (next milestone) |
+| Zero-result / missing-title graceful fallback | **Open** → **M1.65** |
 | `missing_books` observability log | **Open** → M1.65 |
-| First-message welcome + dual value prop | **Open** → **M1.68** |
+| First-message welcome + capability menu | **Open** → **M1.68** |
 | List import (paste / Goodreads CSV) | **Open** → **M1.68** |
-| Acquisition / where-to-get links on recs | **Open** → **M1.69** |
+| **`find_book` route + acquisition links** | **✅ Shipped** (M1.69) — on-demand only; `ENABLE_FIND_BOOK=0` to disable |
 | **Why user liked a book** (per-read reasons → retrieval) | **Open** → **M2** (D17) + **M2.5** |
+| **Cold-start retrieval polish** (blank-slate ≤3 seeds) | **Open** → **M1.6 validation backlog** — see § M1.6 validation backlog |
+| **Canonical title gaps** (*Fahrenheit 451*, *Animal Farm* in `books_ol`) | **Open** → **M1.75d** / targeted seed ingest |
 
 **Fixed in playtest quick wins (2026-06):** Dune→Road to Dune wrong log; “scored well” blurbs; intro count mismatch; redundant title in blurb; list/rec no CLI streaming.
 
@@ -246,7 +259,11 @@ See **§ M1.65 — Zero-result catalog fallback**. Implement **after M1.6**; det
 **Includes:**
 
 - Welcome on `/start` or first message when profile has no reads and no prior turns.
-- Dual-mode copy: **discover next read** vs **find where to get a book** (links ship in M1.69).
+- **Capability menu (D15):** short list of what the bot can do:
+  - **Import** your read list (paste or CSV)
+  - **Recommend** from your reads or by genre/tropes (cold start)
+  - **Discuss** a specific book (including last rec picks)
+  - **Find** where to get a book (`find_book` — ships M1.69)
 - **Import v0:** paste plain text / comma-separated titles → batch `log_read` or `add_want` via `title_list_parse.py`.
 - **Import v0b:** Goodreads library export CSV (`Title`, `Author`, `Exclusive Shelf` → read vs want).
 - Single confirmation reply: “Added N books to your read list” (D2 batch style).
@@ -259,31 +276,26 @@ See **§ M1.65 — Zero-result catalog fallback**. Implement **after M1.6**; det
 
 ---
 
-### P1.10 Acquisition links v0 (M1.69)
+### P1.10 `find_book` route + acquisition links v0 (M1.69)
 
-**Problem:** Survey participants (Brandon, Melissa, Elisa, Ben, Martin, Benny) hit friction **after** choosing a title — Kindle vs Libby wait times, physical hunt, audiobook path. Recommendations without a “where to get it” step feel incomplete.
+**Problem:** Survey participants (Brandon, Melissa, Elisa, Ben, Martin, Benny) hit friction **after** choosing a title — Kindle vs Libby wait times, physical hunt, audiobook path. Bundling links on **every** recommend reply adds latency and clutters the wow moment.
 
-**Goal (D6 v0):** Close the loop on every recommendation; $0 deep links only (D13).
+**Goal (D6 v0, D20):** Close the loop via an **independent agent route** — same class as `discuss` / `recommend` — invoked only when the user asks.
 
 **Includes:**
 
-- Enable `ENABLE_PURCHASE_LINKS=1`; extend `app/purchase_links.py` + `app/utils.py`.
-- **Auto-append** link block under top 3 recs (not only on explicit ask).
-- Per-title deep links (URL-encoded title + ISBN when available):
-  - **Libby:** `https://libbyapp.com/search/library/all?query={title}`
-  - **Kindle / Amazon:** affiliate-tagged search or `/dp/{isbn13}` (`AMAZON_AFFILIATE_TAG`)
-  - **Audible** + **Spotify Audiobooks:** search URLs
-  - **Apple Books:** search URL (optional)
-  - **Public domain:** Gutenberg / Standard Ebooks search when `first_publish_year` heuristic matches
-- On `discuss` / ordinal pick: links for referenced title.
-- On `add_want` success: optional “want links for this one?”
-- Update `prompts.py` capabilities when links enabled (stop blocking buy-link mentions).
+- New planner action: **`find_book`** (alias heuristics: “help me find”, “where can I get”, “where to buy”, ordinal + link intent).
+- Title resolution: named book · ordinal from `book_ids_recommended` · want-list entry · last discussed pick.
+- **On-demand** multi-channel deep links ($0 templates — no live availability APIs).
+- **Not** auto-appended on recommend replies (zero retrieve/link latency on rec path).
+- Enable `ENABLE_PURCHASE_LINKS=1`; extend `app/purchase_links.py` + planner routing + `action_runner` node.
+- Update `prompts.py` capabilities + M1.68 welcome to advertise `find_book`.
 
-**Out of scope (v0 → M4 v2):** Live Libby availability, eBay Browse API, Google Books pricing, AbeBooks API, Tavily URL fetch, persisted format preference (“I only read audiobooks”).
+**Out of scope (v0 → M4 v2):** Live Libby availability, eBay Browse API, Google Books pricing, AbeBooks API, Tavily URL fetch, persisted format preference (“I only read audiobooks”), precomputed link cache in DB (optional v0.5 — see § M1.69 design notes).
 
-**Depends on:** Catalog rows with `title`, `author`, `isbn13` in `books_ol`. Ship after M1.65 so missing-title flows still get DNA-rec + links on alternatives.
+**Depends on:** `books_ol` rows with `title`, `author`, `isbn13`. Can ship in parallel with M1.65; demo script uses find route after rec.
 
-**Effort:** Small (1 focused session; scaffolding exists).
+**Effort:** Small–medium (1–2 sessions; scaffold exists).
 
 ---
 
@@ -352,7 +364,7 @@ Longer blurbs from catalog / JSONL. Tavily deferred.
 
 | ID | Item | When |
 |----|------|------|
-| P2.1a | Acquisition links **v0** (deep links: Libby, Amazon/Kindle, Audible, Spotify) | **M1.69** — before playtest |
+| P2.1a | **`find_book` route** + acquisition links **v0** (on-demand deep links: Libby, Amazon/Kindle, Audible, Spotify, public domain) | **M1.69** — before playtest |
 | P2.1b | Acquisition links **v2** (eBay used, Google Books pricing, AbeBooks, format prefs, Tavily URLs) | **M4** — after playtest feedback |
 | P2.2 | Tavily tier 2 (catalog miss) | M4+ |
 | P2.3 | Tavily discuss enrichment | M4+ |
@@ -380,18 +392,20 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | **M1 — Trust** | ✅ **Done** | P0.*, list sync, rec dedupe guards, routing fixes | Reliable log/list/want/remove; no help walls | REGRESSION_CASES P0; **198** tests green |
 | **M1.5 — Rec engine** | ✅ **Done** | **P1.4** (full pipeline) | Open-ended rec returns new diverse books; no edition spam; no read-list repeats | TW-REG-037–039c; `test_retrieve_pipeline.py` |
 | **M1.75 — Catalog freshness** | ✅ **Done** (re-embed) | **M1.75a** ✅, **M1.75b** ✅, **M1.75c-POC** ✅ (14,980/15,000), **`init_db_ol --append`** ✅, **M1.75d** 50k–100k (post-playtest) | Famous titles findable; POC-ready metadata for hybrid search | 15k enriched in JSONL + `books_ol`; ready for M1.6 |
-| **M1.6 — Hybrid retrieval** | **✅ Shipped** (validate) | **P1.7a–d** in repo; reranker `BAAI/bge-reranker-v2-m3` | CLI rec with `CATALOG_SOURCE=openlibrary` | Golden queries + friend-style playtest; p95 retrieve+rerank acceptable on M3 |
-| **M1.75f — Catalog audience & IP tags** | **⏳ In progress** | Rules re-enrich: `target_audience`, `structural_complexity`, `content_intensity`; `work_origin` / `franchise_key`; juvenile series blocklist; reload DB | Fewer mis-tagged juvenile rows; franchise rows discoverable | Hygiene script run; TW-REG adult-literary batch → no MG in top 3 |
-| **M1.6f — Reader mode engine (D19)** | **⏳ Next** | `infer_reader_mode()`; bidirectional audience; franchise up/down-rank; genre-cluster affinity; complexity floor from read list | Literary list → no *Star Wars* tie-in; “start LOTR” → entry volume; parent ask → MG promoted | TW-REG franchise-entry + parent/MG cases; refactor `audience_filter.py` |
-| **M1.65 — Catalog miss fallback** | Planned (**after M1.6f**) | **P1.8** zero-result pipeline: title match → Qwen destructure → trope hybrid search + transition UX | Custom/missing reads power vibe recs (Elisa job) | Named missing title → recs + `missing_books` log |
-| **M1.68 — Onboarding & import** | Planned (**prototype gate**) | **P1.9** welcome message (D15), paste/CSV list import (D16), cold-start batch log | New user knows two modes; can paste 5–20 books in one message | `/start` or first msg → welcome; paste list → N books on read/want list |
-| **M1.69 — Acquisition links v0** | Planned (**prototype gate**) | **P2.1a** Libby + Kindle/Amazon + Audible + Spotify deep links on every rec | Every pick shows where to get it; “where can I get #2?” works | Links on top-3 recs; `ENABLE_PURCHASE_LINKS=1`; no raw “can't buy yet” on playtest path |
-| **M1.7 — Friend playtest** | Planned (**after M1.69**) | Laptop-hosted CLI/Telegram, 20–50 users, live logs, `missing_books` → ingest backlog | **Full prototype loop:** import → recommend → acquire | Demo script (§ M1.7) passes; majority “would use again” |
+| **M1.6 — Hybrid retrieval** | **✅ Shipped** (validate) | **P1.7a–d** in repo; reranker `BAAI/bge-reranker-v2-m3`; why-blurbs (TW-REG-068) | CLI rec with `CATALOG_SOURCE=openlibrary` | Golden queries + friend-style playtest; p95 retrieve+rerank acceptable on M3 |
+| **M1.75f — Catalog audience & IP tags** | **✅ Shipped** (validate) | `catalog_ip_tags.py`, rules re-enrich, text hygiene, juvenile signals; DB ~14.5k+ rows | Fewer mis-tagged juvenile rows; no `nyt:` junk in pitches | Hygiene script run; spot-check JSONL + DB |
+| **M1.6f — Reader mode engine (D19)** | **✅ Shipped** (validate) | `reader_mode.py`; literary downranks; juvenile hard-filter fix | Literary list → no juvenile bleed; no pulp/xianxia on literary seeds | TW-REG-067 ✅; franchise-entry + parent/MG cases open |
+| **M1.65 — Catalog miss fallback** | Planned (**next feature**) | **P1.8** zero-result pipeline: title match → Qwen destructure → trope hybrid search + transition UX | Custom/missing reads power vibe recs (Elisa job) | Named missing title → recs + `missing_books` log |
+| **M1.68 — Onboarding & import** | Planned (**prototype gate**) | **P1.9** welcome capability menu (D15), paste/CSV list import (D16), cold-start batch log | New user sees what bot can do; can paste 5–20 books in one message | `/start` or first msg → welcome; paste list → N books on read/want list |
+| **M1.69 — `find_book` + acquisition v0** | **✅ Shipped** | **P2.1a** + **D20** — planner `find_book` action; multi-channel deep links **on demand only** | “Help me find *X*” / “where can I get #2?” → Libby + Amazon + Audible + … | No links on recommend path; find route works for ordinal + named title |
+| **M1.696 — Book Bomb (Telegram gift share)** | Planned (**optional pre-M1.7**) | Native Telegram share picker + deep link + gift card + one-tap TBR | User A wraps rec pick + note → User B opens link → adds to want list | End-to-end Telegram pass; pytest for gift create/lookup/TBR |
+| **M1.7 — Friend playtest** | Planned (**after M1.68**; **M1.696** optional) | Laptop-hosted CLI/Telegram, 20–50 users, live logs, `missing_books` → ingest backlog | **Full prototype loop:** import → recommend → find book → (optional) share gift | Demo script (§ M1.7) passes; majority “would use again” |
 | **M2 — Taste pillars** | Planned (after M1.7 or parallel late playtest) | **P1.1** + P3 taste job wiring + **structured user profile** for retrieve (preferred/avoid tropes & elements, pacing, profile query blob for open-ended rec) | “I hate horror” remembered; “next read” works without a crisp query | Pillar dislikes filter before top-k; profile blob drives M1.6 when user has history |
 | **M2.5 — Taste follow-up UX** | Planned (after M2) | **P1.6** taste-reply routing + discuss/justify last picks | “Why I enjoyed X” connects to last recs, not auto–new search | User answers taste follow-up → discuss on prior picks; optional “search again” |
 | **M2b — Experiential librarian** | Planned | **P1.5** (+ P1.5a proxy tags); **franchise series graph** (`series_id`, reading order) | Recs match *feel*; “start here in Middle-earth” with canon sequence | Fabio entry-point golden cases; Dostoevsky-style user gets introspective picks |
 | **M3 — Catalog loop** | Planned | P1.2 + D3 approval queue (extends M1.75 pipeline) | Missing titles auto-added when source row complete | Backfill script + pending queue |
 | **M4 — Complete beta** | Planned | **P2.1b** acquisition v2 + P1.3 discuss blurbs | Smarter buy/used links; format-aware channel picks | eBay/Google Books or playtest-driven channel priority |
+| **M1.695 — `share_book` snippet** | **Deferred (post-M4 / low priority)** | Copy-paste acquisition snippet for SMS/iMessage — **not** Telegram Book Bomb | “Share links for The Martian” → compact paste block | Only if cohort asks; superseded for social demo by **M1.696** |
 | **M5 — Latency hardening** | Planned (after M1.6 + M2) | Intake/planner fast paths, smaller prompts, caching, pool/scan tuning, streaming — **not** a substitute for M1.6 hybrid retrieve | Same quality, faster **whole turn** (intake + rec) | p95 targets met; no quality regression vs M1.6 baseline |
 | **M6 — Scale** | Post-beta | P4 | 20–100 users | ANN + external queue |
 
@@ -399,18 +413,18 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 
 ## Priority order (what to run next)
 
-**Value order (survey-backed):** vibe match → catalog miss → import → links → playtest → taste → series graph.
+**Value order (survey-backed):** vibe match ✅ (demo-ready) → catalog miss → import → **find book** ✅ → **Book Bomb (Telegram)** → playtest → taste → series graph.
 
 | Order | Deliverable | Milestone |
 |-------|-------------|-----------|
 | 1 | ~~M1.6 steps 1–4~~ ✅ Shipped | M1.6 |
-| 2 | **M1.6 validation** — golden queries, `verify_m16_step3.py`, CLI playtest (TW-REG) | M1.6 |
-| 3 | **M1.75f** — catalog audience/IP tags + juvenile hygiene + DB reload | M1.75f |
-| 4 | **M1.6f** — reader mode engine (D19): bidirectional audience, franchise, genre, complexity floor | M1.6f |
-| 5 | **M1.65** — catalog miss fallback (P1.8) | M1.65 |
-| 6 | **M1.68** — onboarding welcome + list import + optional “who is this for?” | M1.68 |
-| 7 | **M1.69** — acquisition links v0 (Libby, Kindle/Amazon, Audible, Spotify) | M1.69 |
-| 8 | **M1.7** — friend playtest (20–50) — **prototype release** | M1.7 |
+| 2 | ~~M1.75f + M1.6f core~~ ✅ Shipped | M1.75f / M1.6f |
+| 3 | **M1.65** — catalog miss fallback (P1.8) | M1.65 |
+| 4 | **M1.68** — onboarding capability menu + list import | M1.68 |
+| 5 | ~~M1.69~~ — `find_book` route + acquisition links v0 ✅ | M1.69 |
+| 6 | **M1.696** — Book Bomb (Telegram gift share) — optional before playtest | M1.696 |
+| 7 | **M1.7** — friend playtest (20–50) — **prototype release** | M1.7 |
+| 8 | **M1.6 validation backlog** — golden queries, cold-start polish, franchise/parent golden cases | M1.6 |
 | 9 | **M1.75d** — grow catalog 50k–100k from playtest miss list | M1.75d |
 | 10 | P1.1 ambient taste pillars + `read_why` (D17) | M2 |
 | 11 | P3 background taste extraction job | M2 |
@@ -419,8 +433,9 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | 14 | P1.5 full experiential retrieve + works schema | M2b |
 | 15 | P1.2 missed-search log + backfill hardening | M3 |
 | 16 | P2.1b acquisition v2 + Tavily | M4 |
-| 17 | M5 latency-only fixes (after quality baseline locked) | M5 |
-| 18 | P4 scale (ANN, external queue) | M6 |
+| 17 | **M1.695** — `share_book` copy-paste snippet (if still wanted) | M1.695 |
+| 18 | M5 latency-only fixes (after quality baseline locked) | M5 |
+| 19 | P4 scale (ANN, external queue) | M6 |
 
 <details>
 <summary>Completed / deferred items (reference)</summary>
@@ -430,6 +445,7 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | — | ~~M1.75a–c, init_db_ol~~ ✅ | M1.75 |
 | — | M1.6 hardening (anchor parse) — largely done; keep golden cases current | M1.6 |
 | — | Household sub-profiles (`profile_id`) — only if playtest shows shared accounts | M3+ |
+| — | **M1.695** `share_book` SMS/iMessage snippet — low priority; see § M1.695 | M1.695 |
 
 </details>
 
@@ -561,13 +577,15 @@ python scripts/init_db_ol.py --append
 - [x] M1.6 step 3 — BM25 + dense + RRF (`bm25_retrieve.py`, `retrieve_pipeline.py`)
 - [x] M1.6 step 4 — cross-encoder rerank + locked explain (`reranker.py`, `explain_recommendations`)
 - [x] Reranker local cache — `BAAI/bge-reranker-v2-m3` via ModelScope; `scripts/warmup_models.py`
-- [ ] M1.6 **validation** — golden queries on CLI; `python scripts/verify_m16_step3.py --known-anchors`
-- [ ] **M1.75f** — audience/IP re-tag + juvenile blocklist; `hygiene_catalog_ol.py` + `init_db_ol --append`
-- [ ] **M1.6f** — reader mode engine (`app/reader_mode.py` or extend `audience_filter.py`); TW-REG franchise + parent cases
-- [ ] M1.65 catalog miss fallback (P1.8) — **after M1.6f**
-- [ ] **M1.68** onboarding welcome + list import (paste / Goodreads CSV)
-- [ ] **M1.69** acquisition links v0 (`ENABLE_PURCHASE_LINKS=1`, Libby/Kindle/Audible/Spotify)
-- [ ] M1.7 friend playtest — **only after M1.68 + M1.69** (full prototype loop)
+- [x] **M1.75f** — `catalog_ip_tags.py`, text hygiene, rules enrich; hygiene batch on JSONL/DB
+- [x] **M1.6f** — `reader_mode.py` wired in retrieve; TW-REG-067 juvenile block
+- [x] **Why-blurb enforcement** — TW-REG-068; `recommend_notes.py`
+- [ ] M1.6 **validation backlog** — golden queries; cold-start polish (§ below); franchise/parent cases
+- [ ] M1.65 catalog miss fallback (P1.8)
+- [ ] **M1.68** onboarding capability menu + list import (paste / Goodreads CSV)
+- [x] **M1.69** `find_book` route + acquisition links v0 (`ENABLE_PURCHASE_LINKS=1`)
+- [ ] **M1.696** Book Bomb — Telegram gift share (optional pre-playtest)
+- [ ] M1.7 friend playtest — **after M1.68**; **M1.696** optional for Telegram cohort
 - [ ] M1.75d 100k ingest prioritized from playtest misses
 - [x] `python scripts/catalog_field_audit.py` → `data/m1_75b_field_audit.json`
 - [ ] Review and sign off [docs/M2B_INPUT_CONTRACT.md](./M2B_INPUT_CONTRACT.md) §11
@@ -677,73 +695,79 @@ User message
 - [x] Recommend prompt ≤3 books × short pitch; no LLM id selection from full pool when `rerank_locked`.
 - [ ] p95 retrieve+rerank stage acceptable on M3 at 15k rows (brute force OK until M6 ANN).
 
----
+### M1.6 validation backlog (defer non-blockers to post-playtest)
+
+**Principle:** Rec pipeline is **demo-ready** for M1.7; remaining items improve edge-case quality on cold-start / sparse read lists. **Do not block M1.65 → M1.68 → M1.69** on these.
+
+| Item | Problem | Target |
+|------|---------|--------|
+| **Cold-start default audience guard** | Blank-slate user (≤3 seeds) → juvenile bleed without read-history anchor | Default adult/YA fiction stream unless seeds are MG/juvenile |
+| **Title-token de-weighting** | Surface word in seed title (e.g. “Marriage” in *The Marriage Portrait*) bridges to pulp romance vector space | Penalize single-keyword matches across imprint/trope tiers |
+| **Seed-cluster anchoring** | Embeddings flatten literary depth into isolated tokens | Build `retrieve_query_blob` from **set** of seed tropes/themes, not per-title keywords |
+| **Imprint / mass-market penalty** | Literary seeds map to hyper-commercial pulp | Downrank mass-market romance / airport thriller when `adult_literary` mode (extend `reader_mode.py`) |
+| **Franchise-entry golden cases** | “Where do I start with LOTR / Star Wars?” | TW-REG + `verify_m16_step3.py`; entry volume in top 3 |
+| **Parent / MG golden cases** | “Books for my 8-year-old” | Promote MG; do not apply adult literary block |
+| **Golden query holdout** | Trope-explicit + anchor-facet beats dense-only | `scripts/eval_holdout_recs.py` + CLI playtest |
+| **Canonical title gaps** | *Fahrenheit 451*, *Animal Farm* missing from `books_ol` | Targeted seed ingest → M1.75d |
+| **p95 retrieve+rerank benchmark** | Latency feel on M3 | M5 ops tuning if needed |
+| **Decomposer region extraction hygiene** | `setting_regions` blob duplicates full query text (e.g. `Asia recommend a book…`) — noisy BM25 | Post–friend-test; prioritize only if playtest shows retrieve drift |
+| **Niche catalog coverage gaps** | Thin Asia rom-com / Latin America thriller rows in 15k OL slice — query-first can't fix missing titles | Post–friend-test catalog expansion (M1.75d+) driven by `missing_books` + valued use cases |
+
+**Source:** CLI playtest 2026-06-18; Gemini cold-start diagnosis (isolated blank-slate tests).
 
 ---
 
-## M1.75f — Catalog audience & IP tags (data layer for D19)
+---
+
+## M1.75f — Catalog audience & IP tags (data layer for D19) — ✅ Shipped (validate)
 
 **Problem:** Open Library rows often mis-tag juvenile / licensed-IP books as generic `Adult`. Retrieve-only heuristics (`audience_filter.py`) mitigate but cannot fix bad catalog DNA at scale.
 
 **Goal:** Enrich and hygiene the **catalog**, not just runtime filters.
 
-**Includes:**
+**Shipped in repo:**
 
 | Field | Values | Source |
 |-------|--------|--------|
-| `target_audience` | Middle Grade / Young Adult / Adult | Rules + `catalog_rules_enrich.py` (expand juvenile signals) |
+| `target_audience` | Middle Grade / Young Adult / Adult | Rules + `catalog_rules_enrich.py` (`m1.75f-rules-1`) |
 | `structural_complexity` | Light / Moderate / Dense | Rules from description/subjects |
 | `content_intensity` | Clean / Moderate / Gritty | Rules |
-| `work_origin` | `standalone` / `series` / `licensed_ip` | Title/subjects heuristics (`Star Wars`, `media tie-in`, etc.) |
-| `franchise_key` | optional slug (`middle_earth`, `star_wars`, …) | Rules + manual seed list |
+| `work_origin` | `standalone` / `series` / `licensed_ip` | `catalog_ip_tags.py` |
+| `franchise_key` | optional slug (`middle_earth`, `star_wars`, …) | `catalog_ip_tags.py` + seed list |
 
-**Hygiene:**
+**Also shipped:** `catalog_text_hygiene.py` (strip `nyt:*`, corrupt description block); `author_normalize.py`; hygiene via `catalog_hygiene_ol.py` / `scripts/hygiene_catalog_ol.py`.
 
-- Extend `is_picture_board_book` / juvenile series blocklist (*My Weird School*, *Royal Diaries*, *What Grandmas Do Best*, …).
-- Re-run `scripts/hygiene_catalog_ol.py` → `init_db_ol.py --append`.
+**Open validation:**
 
-**Exit criteria:**
+- Spot-check mis-tagged juvenile rows after batch hygiene.
+- Re-run hygiene when JSONL source updates.
 
-- Spot-check: mis-tagged juvenile rows reduced in JSONL + DB.
-- TW-REG adult-literary batch → no MG in top 3 after M1.6f modes wired.
-
-**Effort:** Small (1 session + batch runtime). **Does not** require paid APIs.
+**Effort:** ✅ Core done; validation ongoing.
 
 ---
 
-## M1.6f — Reader mode engine (D19)
+## M1.6f — Reader mode engine (D19) — ✅ Shipped (validate)
 
 **Problem:** One-size filters fail real users: literary adults need juvenile **blocked**; franchise newcomers need IP **promoted**; parents need MG **promoted**. Survey #1 job is vibe match (Elisa); Fabio’s franchise-entry pain is narrower but acute.
 
 **Goal:** **`infer_reader_mode(read_list, user_msg, profile?)`** drives bidirectional retrieve affinity — not global blocklists.
 
-### Reader modes
+**Shipped in repo (`app/reader_mode.py`):**
 
-| Mode | Triggers | Retrieve behavior |
-|------|----------|-------------------|
-| `adult_literary` | Dystopian/literary reads; dense/gritty profile; explicit “adult” | Block juvenile; downrank `licensed_ip` when not franchise-entry intent |
-| `adult_genre` | Sci-fi/fantasy cluster without franchise ask | Genre/trope uprank; moderate IP tolerance |
-| `franchise_entry` | “Where do I start with…”, named universe, one franchise book logged | Uprank `franchise_key`; prefer `series` position 1 / entry volumes; copy: “start here” |
-| `mg_reader` | “Middle grade”, child age in message, child profile | Promote MG; block adult literary grit |
-| `parent_shopping` | “For my kid”, books-for-child phrasing | Promote MG/juvenile; M2 adds `interaction_context` |
-| `neutral` | Empty list, vague ask | Light adult default; clarify in follow-up |
+- Modes: `adult_literary`, `adult_genre`, `franchise_entry`, `mg_reader`, `parent_shopping`, `neutral`
+- Literary downrank: licensed IP, cozy romance, gothic/vampire, mass-market romance, xianxia, Dan Brown when *Inferno* on list
+- Juvenile hard-filter fix for `adult_literary` (empty filter pool bug fixed)
+- Wired in `retrieve_pipeline.py` + `nodes/retrieve.py`; MMR lambda tuning per mode
 
-### Implementation (POC)
+**Open validation (→ M1.6 validation backlog):**
 
-- Refactor `app/audience_filter.py` → mode-aware gates in `retrieve_pipeline.py`.
-- Extend `decompose_rec_query` / rules for franchise-entry + explicit audience constraints.
-- Complexity/intensity **floor** from read-list enrichment (Gurnah-class literary weight).
-- Golden cases in `tests/REGRESSION_CASES.md` + `test_audience_filter.py`.
+- “Start Lord of the Rings” → entry volume in top 3
+- Parent/MG ask → juvenile promoted
+- Cold-start ≤3 seeds → default audience guard
 
 **Franchise reading order (full):** deferred to **M2b** (`series_id`, `series_position`, canonical order — optional Hardcover/Google per M2B contract §8).
 
-**Exit criteria:**
-
-- Literary 6-book CLI batch → Bradbury/Gurnah-class picks; no *Star Wars* unless franchise mode.
-- “Start Lord of the Rings” → entry volume in top 3 (best available catalog row).
-- Parent/MG ask → juvenile promoted (when tested).
-
-**Depends on:** M1.75f catalog tags (recommended); M1.6 validation baseline.
+**Depends on:** M1.75f catalog tags ✅.
 
 ---
 
@@ -816,7 +840,7 @@ Items surfaced in CLI playtest that **M1.6** (or adjacent work) should complete:
 | **`decompose_rec_query`** — anchor + emphasized facet + constraints | **M1.6 P1.7d** | Prototype “oh shit”; shared with M1.65 miss path |
 | Cross-encoder rerank with `retrieve_query_blob` | **M1.6** | Better candidate set before LLM blurbs |
 | Recommend node uses **only** `llm_pitch_snippet` in LLM context (D10) | **M1.6** | Shorter prompt; LLM explains don’t re-write from scratch |
-| Blurbs cite **read-list tropes overlap** (structured, not prompt-only) | **M1.6 + M2** | Use enrichment tags in reranker + prompt |
+| Blurbs cite **read-list tropes overlap** (structured, not prompt-only) | **✅ Shipped** | TW-REG-068; `recommend_notes.py` `ensure_why_blurb()` |
 
 ---
 
@@ -837,17 +861,18 @@ Items surfaced in CLI playtest that **M1.6** (or adjacent work) should complete:
 
 ### Welcome message (copy target)
 
-On `/start` or first message when the user has **no reads and no prior turns**, send:
+On `/start` or first message when the user has **no reads and no prior turns**, send a **capability menu** (D15):
 
-> Hi — I'm **TomeWhisperer**. I can help you two ways:
-> 1. **Find your next read** — based on what you've read and what you like
-> 2. **Find where to get a book** — Kindle, Libby, audiobook, and buy links
+> Hi — I'm **TomeWhisperer**, your book confidant. Here's what I can do:
+> - **Import** your read list — paste titles or a Goodreads CSV export
+> - **Recommend** your next read — from what you've read, or by genre/tropes if you're starting fresh
+> - **Discuss** any book — depth, themes, whether it fits you (including picks I just suggested)
+> - **Find** where to get a book — Libby, Kindle, audiobook, and other links when you're ready to read
 >
-> **Get started:** paste books you've read (one per line or comma-separated), or tell me *"I finished The Martian"* or *"recommend something like Dune"*.
+> To get started, paste a few books you've read, or just tell me what you're in the mood for.
 >
+> You can also paste a want-to-read list — I'll save them for later.
 > **Optional:** tell me if you're finding books for yourself or for a child (helps me match reading level).
-
-You can also paste a want-to-read list — I'll save them for later.
 
 ### Import v0
 
@@ -877,35 +902,65 @@ You can also paste a want-to-read list — I'll save them for later.
 
 ---
 
-## M1.69 — Acquisition links v0 (P2.1a) — prototype gate
+## M1.69 — `find_book` route + acquisition links v0 (P2.1a, D20) — prototype gate
 
-**Problem:** Survey participants name **acquisition** as a top friction point after choosing a title — Kindle vs Libby wait (Brandon, Melissa, Elisa), physical hunt (Ben, Omar), audiobook path (Benny, Mariaelena). Recommendations without “where to get it” fail the end-to-end job.
+**Problem:** Survey participants name **acquisition** as a top friction point after choosing a title — Kindle vs Libby wait (Brandon, Melissa, Elisa), physical hunt (Ben, Omar), audiobook path (Benny, Mariaelena). Auto-appending links on every recommend reply **hurts latency** and dilutes the rec moment.
 
-**Goal (D6 v0):** Bridge discovery → reading channel with **$0 deep links** (D13). Code scaffold: `app/purchase_links.py`, `app/utils.py` (`amazon_link`), `ENABLE_PURCHASE_LINKS`.
+**Goal (D6 v0, D20):** Bridge discovery → reading channel via an **on-demand `find_book` route** — independent of recommend, like `discuss`. Code scaffold: `app/purchase_links.py`, `app/utils.py` (`amazon_link`), `ENABLE_PURCHASE_LINKS`.
 
-### Link channels (v0)
+### Architecture (target)
+
+```
+User: "help me find The Martian" / "where can I get #2?"
+  → intake planner: action find_book (not recommend)
+  → resolve title: named · ordinal · want-list · last discuss pick
+  → catalog match (local) for isbn13 / metadata
+  → assemble deep-link block (sync, no Tavily in v0)
+  → reply with channels + honest "search page" copy
+```
+
+**Recommend path unchanged** — no link fetch, no extra LLM, no blocking I/O.
+
+### Link channels (v0 — $0 deep-link templates)
 
 | Channel | URL pattern | UX note |
 |---------|-------------|---------|
 | **Libby** | `https://libbyapp.com/search/library/all?query={title}` | Opens Libby search; user picks library |
-| **Kindle / Amazon** | `/dp/{isbn13}` or `amazon.com/s?k={title+author}` + `AMAZON_AFFILIATE_TAG` | No live price in POC |
+| **Kindle / Amazon** | `/dp/{isbn13}` or `amazon.com/s?k={title+author}` + `AMAZON_AFFILIATE_TAG` | No live price in POC; affiliate tag required for compliance |
 | **Audible** | Search URL with title | Audiobook cohort |
 | **Spotify Audiobooks** | Search URL with title | Audiobook cohort |
-| **Apple Books** | Search URL (optional) | — |
-| **Free / public domain** | Gutenberg or Standard Ebooks search | Heuristic on `first_publish_year` |
+| **Apple Books** | Search URL (optional) | iOS cohort |
+| **Barnes & Noble** | Search URL with title | Physical / Nook cohort |
+| **Public domain** | Project Gutenberg / Standard Ebooks / Internet Archive search | Heuristic on `first_publish_year` + subjects |
+| **Open Library** | `https://openlibrary.org/search?q={title}` | Free borrow/read metadata; legal catalog source we already use |
 
-### When to attach links
+### When `find_book` fires
 
-- **Every recommend reply** — block under each of top 3 picks (survey: friction is post-decision, not “ask me for links”).
-- **Discuss / ordinal** — “links for #2”, “where can I get the second one?”
-- **Want-list add** — optional follow-up links after `add_want`.
-- **Explicit title lookup** — “where can I get *The Martian*?” → title search + link block.
+| Trigger | Resolution |
+|---------|------------|
+| Explicit: “help me find *X*”, “where can I get *X*” | Title parse → catalog match |
+| Ordinal: “links for #2”, “where can I get the second one” | `book_ids_recommended[1]` |
+| After discuss: “where can I buy that one?” | Last discussed / referenced title |
+| Want list: “how do I get *Title* on my want list?” | Want-list row match |
+| **Not** on every `recommend` reply | — |
+
+### v0 vs v0.5 vs M4 (link sourcing)
+
+| Approach | Latency | Legal / POC fit | When |
+|----------|---------|-----------------|------|
+| **A. Runtime URL templates** (title + isbn13) | ~0ms | ✅ Search/deep links only; no scraping | **M1.69 v0** (recommended) |
+| **B. Precomputed `acquisition_links` JSON on `books_ol`** | ~0ms at find time | ✅ Same templates, batch-written at ingest | Optional v0.5 if we want offline audit |
+| **C. Tavily / web search per find** | +1–3s | ⚠️ Post-POC; rate limits | M4 P2.1b |
+| **D. Retail APIs** (Google Books, eBay, AbeBooks) | varies | ⚠️ Keys + ToS | M4 P2.1b |
+
+**Recommendation for demo:** **A** — pure string templates from catalog fields. No DB preload required; optional **B** later for canonical URLs on top 1k titles.
 
 ### Prompt / capability updates
 
 - Set `ENABLE_PURCHASE_LINKS=1` in playtest `.env`.
-- Flip `prompts.py` / `HELP_TEXT` — remove “can't provide buy links yet” when enabled.
-- Honest copy: deep links open **search** pages; we do not verify Libby availability or hold queues.
+- Planner + `prompts.py`: `find_book` as first-class action; remove “can't provide buy links yet” when enabled.
+- M1.68 welcome lists **find book** as a capability.
+- Honest copy: deep links open **search** pages; we do not verify Libby availability, hold queues, or live prices.
 
 ### Out of scope (v0 → M4 P2.1b)
 
@@ -915,16 +970,86 @@ You can also paste a want-to-read list — I'll save them for later.
 - AbeBooks affiliate API
 - Tavily URL resolution (P2.2)
 - Persisted format preference (“I only read audiobooks”) — collect in playtest; build in M4 or M2
+- Auto-append links on recommend replies (rejected — D20)
 
-**Depends on:** `books_ol` rows with `title`, `author`, `isbn13`. Ship after **M1.65** so catalog-miss DNA-recs also get links.
+**Depends on:** `books_ol` rows with `title`, `author`, `isbn13`.
 
 **Exit criteria:**
 
-- Recommend reply includes Libby + Amazon + Audible links for each pick.
-- “Where can I get #1?” returns links without a new catalog search.
-- No `links_unavailable_reply` on the playtest golden path.
+- “Help me find *The Martian*” → multi-channel link block without a new catalog search.
+- “Where can I get #2?” after rec → links for that pick only.
+- Recommend reply has **no** link block (latency unchanged).
+- No `links_unavailable_reply` on playtest golden path when `ENABLE_PURCHASE_LINKS=1`.
 
-**Effort:** Small (1 focused session).
+**Effort:** Small–medium (1–2 sessions).
+
+---
+
+## M1.696 — Book Bomb (Telegram gift share)
+
+**Problem:** Survey job #5 — trusted network effect (Benny → Brandon). Users want to send a **personalized** book pick to a friend, not a generic link dump. Copy-paste acquisition snippets (M1.695) do not capture the “why you’ll love this” social moment.
+
+**Goal:** Let User A wrap a rec pick + one-sentence personal note and send via **native Telegram share** (`t.me/share/url` contact picker). User B opens a deep link, sees a gift card, and one-taps **Add to TBR**.
+
+**Architecture (fits existing stack):**
+
+| Layer | Approach |
+|-------|----------|
+| **Storage** | `book_gifts` table via `Store.init_schema()` — `gift_token`, `sender_user_id` (`tg:{chat_id}`), `sender_display_name`, `book_id` (FK), `sender_note`, `created_at`, `expires_at`, optional `redeemed_at` |
+| **Book resolution** | Last rec session + ordinals (`get_last_recommendations`) — same as `add first` |
+| **Multi-turn note** | `profile_json.pending_gift` — same pattern as `pending_log_read` |
+| **Telegram** | Pre-router in `telegram_handlers` (not LangGraph) for `/start gift_{token}` + `callback_query`; extend `telegram_client` with inline keyboards, `answerCallbackQuery`, `editMessageText`; add `callback_query` to `allowed_updates` |
+| **Share URL** | `https://t.me/share/url?url={encoded_deep_link}&text={encoded_preview}` → deep link `https://t.me/{bot}?start=gift_{token}` |
+| **TBR save** | `store.add_to_want_list(recipient_user_id, book_id)` |
+
+**Scope (v0 — playtest-safe):**
+
+- Trigger: rule-based `send first/second/third to a friend` (no LLM routing required)
+- Pending note collection (≥3 words validation)
+- Gift create + inline **“Choose friend from chat list”** button
+- `/start gift_{token}` → formatted gift card
+- **Add to TBR** callback → want list
+- Token expiry (e.g. 30 days)
+- Basic gift logging (table + optional `interactions` metadata)
+- **Telegram-only** for v0 (CLI playtesters skip this feature)
+
+**Out of scope (v0 — track for later):**
+
+| Item | Target |
+|------|--------|
+| **“Say Thanks”** relay to sender | v0.2 (needs sender `chat_id` stored on gift row) |
+| LLM-routed “wrap this book for my friend” in intake | Post-playtest |
+| Gift analytics dashboard | Post-playtest |
+| CLI / SMS / iMessage share path | **M1.695** (deferred) or never |
+| Custom / non-catalog books in gifts | Post **M1.65** polish |
+| Auto-suggest gift after every recommend | Rejected — footer hint only |
+| Gifts for arbitrary titled books (not last rec) | v0.2 — resolve via `find_book` title machinery |
+| Affiliate / share tracking | **M4** |
+| python-telegram-bot SDK | Rejected — extend existing httpx client |
+| Storing recipient `@username` as primary key | Rejected — use `tg:{chat_id}`; username optional for display only |
+| Separate sync `sqlite3` gift script | Rejected — use async `Store` |
+
+**Depends on:** Rec + want list ✅; Telegram bot running. **Soft-depends on M1.68** (recipient onboarding UX) but not blocking.
+
+**Does not depend on:** M1.69 `find_book`, M1.65 catalog miss, M2 taste pillars.
+
+**Exit criteria:**
+
+- Sender: `send second to a friend` → note → share button → native picker opens.
+- Recipient: tap link → gift card → **Add to TBR** → book on want list.
+- Invalid/expired token → friendly error (not help wall).
+- pytest: gift create, lookup, TBR callback, expiry.
+- Manual Telegram end-to-end pass on two test accounts.
+
+**Playtest demo script (optional step 7 — § M1.7):**
+
+| Step | User action | Expected behavior |
+|------|-------------|-------------------|
+| 7 | “send second to a friend” → one-sentence note → share button | Friend opens link, sees gift card, adds to want list |
+
+**Effort:** 1–2 focused sessions.
+
+**Not blocking M1.7** if time-constrained — but high demo value for Telegram cohort (survey job #5).
 
 ---
 
@@ -932,12 +1057,14 @@ You can also paste a want-to-read list — I'll save them for later.
 
 **Goal:** 20–50 users, ~1 hour session, validate the **full loop** — import → discover → acquire — before spend on APIs or catalog scale.
 
-**Prerequisite milestones (all required):** M1.6 + M1.65 + **M1.68** + **M1.69**.
+**Prerequisite milestones (all required):** M1.6 + M1.65 + **M1.68** + **M1.69** ✅.
+
+**Recommended before playtest (Telegram cohort):** **M1.696** Book Bomb — optional; not a hard gate.
 
 **Setup:**
 
 - Run bot locally (`chat_cli` or Telegram); watch terminal logs live.
-- `CATALOG_SOURCE=openlibrary`; enriched 15k + hybrid retrieve + catalog miss + onboarding + links live.
+- `CATALOG_SOURCE=openlibrary`; enriched 15k + hybrid retrieve + catalog miss + onboarding + `find_book` live.
 - `ENABLE_PURCHASE_LINKS=1` for playtest cohort.
 - Collect: misfires, latency feel, missing titles from log, which link channels get clicked (manual ask in debrief).
 
@@ -945,12 +1072,13 @@ You can also paste a want-to-read list — I'll save them for later.
 
 | Step | User action | Expected bot behavior |
 |------|-------------|----------------------|
-| 1 | New user `/start` | **M1.68** welcome — dual value prop + import hint |
+| 1 | New user `/start` | **M1.68** welcome — **capability menu** (import · recommend · discuss · find book) |
 | 2 | Paste 5 read books | Batch log + confirmation count |
-| 3 | “Recommend something vibe-wise like my reads” | **M1.6** — 3 picks with pitches |
-| 4 | (passive) | **M1.69** — Libby + Kindle + Audible links under each pick |
-| 5 | “I loved [missing title], what's next?” | **M1.65** — honest miss + 3 DNA alternatives + links |
-| 6 | “add second to want list” | Saved; optional links on request |
+| 3 | “Recommend something vibe-wise like my reads” | **M1.6** — 3 picks with why + about blurbs |
+| 4 | “Help me find #2” / “where can I get the second one?” | **M1.69** — `find_book` route → Libby + Kindle + Audible + … |
+| 5 | “I loved [missing title], what's next?” | **M1.65** — honest miss + 3 DNA alternatives |
+| 6 | “add second to want list” | Saved; user can `find_book` that title on request |
+| 7 | “send second to a friend” → note → share button *(Telegram only)* | **M1.696** — friend opens gift link → **Add to TBR** |
 
 **Exit criteria:**
 
@@ -958,7 +1086,7 @@ You can also paste a want-to-read list — I'll save them for later.
 - `missing_books` log reviewed; top N titles scheduled for **M1.75d** ingest.
 - Acquisition links validated qualitatively (users report they could find the book); channel priority informs **M4 v2**.
 
-**Survey alignment (11 participants):** Vibe matching (Elisa) → **M1.6 + M1.6f**; catalog miss (Ben, Omar) → **M1.65**; cold start (Elisa, Omar, Alex) → **M1.68**; where-to-get (Brandon, Melissa, Elisa, Benny) → **M1.69**; franchise entry (Fabio) → **M1.6f** → **M2b** series graph.
+**Survey alignment (11 participants):** Vibe matching (Elisa) → **M1.6 + M1.6f** ✅; catalog miss (Ben, Omar) → **M1.65**; cold start (Elisa, Omar, Alex) → **M1.68**; where-to-get (Brandon, Melissa, Elisa, Benny) → **M1.69** `find_book` ✅; trusted network (Benny → Brandon) → **M1.696**; franchise entry (Fabio) → **M1.6 validation backlog** → **M2b** series graph.
 
 **Not a pure code milestone** — operational; gates wider beta, M1.75d scale, and paid enrichment (contract §8).
 
@@ -982,7 +1110,7 @@ You can also paste a want-to-read list — I'll save them for later.
 
 | Phase | Behavior |
 |-------|----------|
-| **Now (pre-M2)** | Prompt-only: blurbs reference read-list **titles**; sentiment on log (`loved`/`liked`) sets rating only |
+| **Now (pre-M2)** | Prompt + code: blurbs include mandatory **Why I think you'll like this** tied to read list (TW-REG-068); sentiment on log sets rating only |
 | **M2** | Persist `read_why` / aspect tags; blend into `profile_query_blob` + BM25 tokens for retrieve |
 | **M2.5** | User answers “why you enjoyed…” → discuss on last picks + merge into pillars (not a new catalog search) |
 | **M2b** | Experiential overlap uses why-aspects + book experiential tags |
@@ -993,7 +1121,7 @@ You can also paste a want-to-read list — I'll save them for later.
 
 ## M5 — Latency-only fixes (quality-first track)
 
-**Principle:** Quality stack first (**M1.75 → M1.6 → M1.65 → M1.68 → M1.69 → M1.7 playtest → M1.75d → M2 → M2.5 → M2b**), then whole-turn speed **without degrading match quality**.
+**Principle:** Quality stack first (**M1.75 → M1.6 → M1.65 → M1.68 → M1.69 → M1.696 (optional) → M1.7 playtest → M1.75d → M2 → M2.5 → M2b**), then whole-turn speed **without degrading match quality**.
 
 **Scope (latency only — do not duplicate M1.6):**
 
@@ -1036,11 +1164,11 @@ You can also paste a want-to-read list — I'll save them for later.
 | **Grade level vs audience** | OL has no grade; general fiction | **D11:** `target_audience` + complexity + content intensity, not grade labels |
 | **Custom read vs catalog miss** | `add_custom_read` on no match | **Keep** custom read; **add** M1.65 DNA-rec + logging when user wanted similarity |
 | **Missing book → Tavily** | Richer metadata | **Defer** to post-POC §8; M1.65 uses local Qwen only |
-| **Acquisition vs discovery priority** | Survey shows both matter; temptation to ship links before vibe matching | **M1.6 + M1.75f + M1.6f first** (Elisa vibe gap); **M1.65** custom reads; **M1.68 + M1.69** before M1.7 — links are second beat after wow rec |
+| **Acquisition vs discovery priority** | Survey shows both matter; temptation to ship links before vibe matching | **M1.6 + M1.75f + M1.6f** ✅ demo-ready; **M1.65 → M1.68 → M1.69** before M1.7; links via **`find_book` route only** (D20) — not on every rec |
 | **Global juvenile block vs parent use case** | Adult filter broke MG for parents | **D19:** bidirectional modes — block only in `adult_literary`; promote in `parent_shopping` / `mg_reader` |
 | **Franchise downrank only** | Star Wars wrong for literary list; Fabio wants entry guidance | **D19:** downrank in `adult_literary`; **uprank+lock** in `franchise_entry`; full order in M2b |
 | **Lexile / grade / age_min fields** | Gemini suggests school metrics | **Reject** — D11 `target_audience` + complexity/intensity; no Lexile in POC |
-| **Links on request vs auto-append** | Old D6 said non-blocking append | **M1.69:** auto-append on recs; explicit ask still works for discuss/want |
+| **Links on request vs auto-append** | Old D6 said non-blocking append | **Rejected for v0:** D20 `find_book` on demand; rec path stays link-free for latency |
 | **Goodreads import** | Users want history from Goodreads | **D16:** CSV export only in POC; no scrape/OAuth |
 
 ---
@@ -1069,34 +1197,68 @@ You can also paste a want-to-read list — I'll save them for later.
 - Runtime per-book LLM metadata (all enrichment is **offline** batch)
 - Runtime web ingest on catalog miss (log only in M1.65 POC)
 - Goodreads profile scrape or OAuth (CSV import only per D16)
-- Live Libby hold placement or availability checks (deep link only in M1.69)
+- Auto-append acquisition links on every recommend reply (D20 — use `find_book` instead)
 - Promising exact edition/format during recommendation (D9 — channel links are search pages, not edition picks)
+- **M1.696 Book Bomb** v0 items: “Say Thanks”, LLM gift routing, CLI share, gift analytics, arbitrary-title gifts (see § M1.696 out-of-scope table)
+- **M1.695** `share_book` SMS/iMessage copy-paste snippet — deferred until post-**M4** or explicit cohort ask
+
+---
+
+## M1.695 — `share_book` route (copy-and-text-a-friend) — **deferred**
+
+**Status:** **Deferred — post-M4 / low priority.** Not useful for the current prototype demo. Social sharing for the friend playtest is covered by **M1.696** (Telegram Book Bomb).
+
+**Problem (original):** A shareable link block could help the trusted-network job, but embedding it in every `find_book` reply makes acquisition output too bulky.
+
+**Goal (if ever built):** On-demand route — e.g. “share links for #2” — reusing `build_shareable_snippet()` from `app/acquisition_links.py` as a compact SMS/iMessage paste block (not the full 3×3 find block).
+
+**Scope (when built):**
+
+- Intake action `share_book` (explicit user ask only).
+- Resolve title same as `find_book` (named · ordinal · discuss focus · pronoun).
+- Plain-text snippet optimized for SMS/iMessage paste.
+
+**Out of scope:**
+
+- Telegram native share / Book Bomb (**M1.696**)
+- Auto-append on recommend replies (D20)
+- Affiliate tracking; deep analytics on shares
+- Replacing or duplicating M1.696 gift-card UX
+
+**Depends on:** **M1.69** ✅ (`find_book` link builders + title resolution).
+
+**Exit criteria:**
+
+- “Share links for The Martian” → compact copy-paste block only (no full find_book sections).
+
+**Effort:** Small (≤1 session). **Not blocking anything** — revisit only if playtest cohort explicitly asks for non-Telegram link sharing.
 
 ---
 
 ## Next step (start here)
 
-**Immediate:** Finish **M1.6 validation**, then **M1.75f** + **M1.6f**, then **M1.65**.
+**Immediate:** **M1.65** → **M1.68** → **M1.696** (optional) → **M1.7** playtest. Rec quality is demo-ready; cold-start polish lives in **M1.6 validation backlog** (non-blocking).
 
-1. **Regression:** `pytest -q` (222+ tests); review TW-REG-062–067 in `tests/REGRESSION_CASES.md`.
-2. **Anchor smoke:** `python scripts/verify_m16_step3.py --known-anchors`.
-3. **CLI holy-shit check:** fresh phone + compound log (literary batch) → recs should be adult-appropriate (Bradbury/Gurnah class, not juvenile).
-4. **M1.75f:** expand rules in `catalog_rules_enrich.py`; run `hygiene_catalog_ol.py` + `init_db_ol --append`.
-5. **M1.6f:** implement `infer_reader_mode()`; refactor `audience_filter` to modes; add franchise-entry + complexity floor; TW-REG cases.
-6. **Then M1.65** — `resolve_catalog_miss()` shared with decomposer; `missing_books` log.
+1. **Regression:** `pytest -q` (305 tests); review TW-REG-062–069 in `tests/REGRESSION_CASES.md`.
+2. **M1.65:** `resolve_catalog_miss()` shared with decomposer; `missing_books` log.
+3. **M1.68:** welcome capability menu (D15) + paste/CSV import (D16).
+4. **M1.696:** Book Bomb — Telegram gift share (optional pre-playtest delight).
+5. **Post-playtest:** M1.6 validation backlog (cold-start guards, franchise/parent golden cases).
 
 ---
 
 ## Handoff for new chat
 
-> **Where we are (2026-06-18):** M1 + M1.5 + M1.75 + **M1.6 steps 1–4** ✅. **Audience gate v0** ✅ (`audience_filter.py`). **222** pytest tests green. Playtest validated literary adult recs (Bradbury/Gurnah); juvenile bleed fixed.
+> **Where we are (2026-06-18):** M1 + M1.5 + M1.75 + **M1.6** + **M1.75f** + **M1.6f core** + **M1.69** ✅. Why-blurbs enforced (TW-REG-068). **305** pytest tests green.
 >
-> **You are here:** **M1.6 validation** → **M1.75f** (catalog tags) → **M1.6f** (D19 reader modes) → **M1.65** → **M1.68** → **M1.69** → **M1.7** playtest.
+> **You are here:** **M1.65** (catalog miss) → **M1.68** (onboarding + import) → **M1.696** (Book Bomb, optional) → **M1.7** playtest.
 >
-> **Key files:** `app/rec_query_decompose.py`, `app/retrieve_pipeline.py`, `app/audience_filter.py`, `app/reranker.py`, `app/catalog_rules_enrich.py`, `scripts/verify_m16_step3.py`, `scripts/hygiene_catalog_ol.py`.
+> **Key files:** `app/rec_query_decompose.py`, `app/retrieve_pipeline.py`, `app/reader_mode.py`, `app/recommend_notes.py`, `app/acquisition_links.py`, `app/telegram_handlers.py` (M1.696), `app/catalog_ip_tags.py`.
 >
-> **Survey priority (`problem_discovery_questions.xlsx`):** (1) vibe match Elisa, (2) catalog miss/custom reads, (3) acquisition links Brandon, (4) franchise entry Fabio → M2b for full order.
+> **Survey priority:** (1) vibe match ✅, (2) catalog miss → **M1.65**, (3) find book → **M1.69** ✅, (4) cold start → **M1.68**, (5) trusted network → **M1.696**.
 >
-> **Prototype gates (unchanged):** **M1.68** welcome + import; **M1.69** acquisition links. Do **not** invite friends until those ship.
+> **Prototype gates:** **M1.68** capability menu + import. **M1.696** recommended for Telegram playtest but not blocking.
+>
+> **Deferred:** M1.695 SMS snippet (post-M4); cold-start retrieval polish → § M1.6 validation backlog (post-playtest).
 
 Speak **English** in all user-facing docs and bot copy.

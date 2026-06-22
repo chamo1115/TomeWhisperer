@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from app.author_normalize import normalize_author_field
+from app.catalog_text_hygiene import sanitize_catalog_row
 from app.subject_clean import clean_subjects_field, strip_spam_description
 
 SEARCH_URL = "https://openlibrary.org/search.json"
@@ -170,7 +172,7 @@ def doc_to_seed_row(doc: dict[str, Any]) -> dict[str, Any] | None:
     authors = doc.get("author_name") or []
     if isinstance(authors, str):
         authors = [authors]
-    author = ", ".join(a.strip() for a in authors if a) or "Unknown"
+    author = normalize_author_field(authors)
 
     year = doc.get("first_publish_year")
     try:
@@ -305,4 +307,4 @@ def enrich_work(client: httpx.Client, seed: dict[str, Any], rate_limit_s: float)
         if m:
             seed["first_publish_year"] = int(m.group(1))
     seed["raw_source_json"] = {"search_doc": seed.pop("search_doc", {}), "work": work}
-    return seed
+    return sanitize_catalog_row(seed)

@@ -104,7 +104,7 @@ async def test_retrieve_node_sets_rerank_locked(monkeypatch):
         async def get_last_recommendations(self, phone):
             return []
 
-        async def fetch_rating_pool(self, exclude_ids=None):
+        async def fetch_retrieve_pool(self, query_embedding, exclude_ids=None, pool_size=None):
             return pool
 
     async def fake_query_ctx(*_args, **_kwargs):
@@ -151,7 +151,18 @@ async def test_recommend_node_rerank_locked_streams_explanation(monkeypatch):
     from app.nodes import recommend as recommend_mod
     from app.streaming import TerminalReplyStream
 
-    tokens = ["Here ", "are ", "three ", "picks."]
+    tokens = [
+        "Three survival picks.\n\n"
+        "1. *A* by X\n"
+        "   **Why I think you'll like this:** If you want tense survival, this fits.\n"
+        "   **About this book:** A stranded crew fights the elements.\n\n"
+        "2. *B* by Y\n"
+        "   **Why I think you'll like this:** Same survival lane as your ask.\n"
+        "   **About this book:** Isolation on an ice world.\n\n"
+        "3. *C* by Z\n"
+        "   **Why I think you'll like this:** Hard-scrabble endurance throughout.\n"
+        "   **About this book:** A marathon across a dead planet.\n"
+    ]
 
     async def fake_explain_stream(*_args, **_kwargs):
         for t in tokens:
@@ -190,7 +201,65 @@ async def test_recommend_node_rerank_locked_streams_explanation(monkeypatch):
 
     assert state.get("streamed_recommend") is True
     assert state.get("book_ids_recommended") == [1, 2, 3]
-    assert "".join(tokens) in stream.full_reply
-    from app.recommend_notes import default_recommendation_follow_up
+    assert state.get("stream_rerendered") is not True
+    assert "**Why I think you'll like this:**" in stream.full_reply
+    assert "Three survival picks." in stream.full_reply
+    assert stream.reply_started is True
 
-    assert default_recommendation_follow_up() in stream.full_reply
+
+@pytest.mark.asyncio
+async def test_recommend_node_rerender_emits_single_reply(monkeypatch):
+    """Failed validation clears the live draft before catalog rerender."""
+    from app.nodes import recommend as recommend_mod
+    from app.streaming import TerminalReplyStream
+
+    tokens = [
+        "Bad LLM draft.\n\n"
+        "1. *The Martian* by Andy Weir\n"
+        "   **Why I think you'll like this:** Already read.\n"
+        "   **About this book:** Survival.\n\n"
+        "2. *Dune* by Frank Herbert\n"
+        "   **Why I think you'll like this:** Epic.\n"
+        "   **About this book:** Desert planet.\n"
+    ]
+
+    async def fake_explain_stream(*_args, **_kwargs):
+        for t in tokens:
+            yield t
+
+    async def fake_context(*_args, **_kwargs):
+        return ""
+
+    monkeypatch.setattr(recommend_mod, "build_recommend_context", fake_context)
+    monkeypatch.setattr(recommend_mod, "explain_recommendations_stream", fake_explain_stream)
+
+    class FakeStore:
+        async def get_prior_recommended_books(self, _phone):
+            return []
+
+    recommend_mod.store = FakeStore()
+
+    stream = TerminalReplyStream(enabled=True)
+    read_list = [{"id": 10, "title": "The Martian", "author": "Andy Weir"}]
+    state = await recommend_mod.recommend_node(
+        {
+            "phone": "+1",
+            "user_msg": "survival sci-fi",
+            "action_plan": ["recommend"],
+            "read_list": read_list,
+            "prior_recommended_books": [],
+            "entities": {"rec_want": "survival", "rec_avoid": ""},
+            "rerank_locked": True,
+            "candidate_books": [
+                {"id": 10, "title": "The Martian", "author": "Andy Weir"},
+                {"id": 12, "title": "Dune", "author": "Frank Herbert"},
+                {"id": 13, "title": "Project Hail Mary", "author": "Andy Weir"},
+            ],
+            "stream": stream,
+        }
+    )
+
+    assert state.get("stream_rerendered") is True
+    assert "Bad LLM draft." not in stream.full_reply
+    assert "1. *The Martian* by Andy Weir" not in stream.full_reply
+    assert "I've picked" in stream.full_reply

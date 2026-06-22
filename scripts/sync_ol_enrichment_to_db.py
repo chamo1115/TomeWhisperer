@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 
 from app.books_ol_enrichment import ENRICHMENT_DB_COLUMNS, extract_enrichment_for_db
+from app.author_normalize import normalize_catalog_row_authors
+from app.catalog_text_hygiene import sanitize_catalog_row
 from app.embedder import catalog_embed_text, get_embedding_model
 from app.store import Store, embedding_to_blob, get_db_path
 
@@ -55,6 +57,7 @@ async def sync(jsonl: Path, db_path: Path, *, reembed_all: bool = False) -> None
         existing = {row["ol_work_key"] for row in await cur.fetchall()}
 
         for key, row in rows_by_key.items():
+            row = sanitize_catalog_row(normalize_catalog_row_authors(row))
             enrichment = extract_enrichment_for_db(row)
             values = [enrichment[col] for col in ENRICHMENT_DB_COLUMNS]
 
@@ -82,7 +85,7 @@ async def sync(jsonl: Path, db_path: Path, *, reembed_all: bool = False) -> None
                 )
                 updated += 1
                 version = enrichment.get("enrichment_version") or ""
-                needs_embed = reembed_all or version.startswith("m1.75e")
+                needs_embed = reembed_all or version.startswith("m1.75f")
                 if needs_embed:
                     vec = get_embedding_model().encode(
                         [catalog_embed_text(row)],
@@ -98,7 +101,9 @@ async def sync(jsonl: Path, db_path: Path, *, reembed_all: bool = False) -> None
             else:
                 from app.subject_clean import apply_clean_genres_subjects, strip_spam_description
 
-                row = apply_clean_genres_subjects(row)
+                row = sanitize_catalog_row(
+                    normalize_catalog_row_authors(apply_clean_genres_subjects(row))
+                )
                 row["description"] = strip_spam_description(row.get("description"))
                 vec = get_embedding_model().encode(
                     [catalog_embed_text(row)],

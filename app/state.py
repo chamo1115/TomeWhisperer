@@ -6,7 +6,7 @@ from typing import Any, Literal, TypedDict
 
 from app.llm import RecommendOut
 
-Intent = Literal["rec", "add_read", "add_want", "list", "help", "discuss"]
+Intent = Literal["rec", "add_read", "add_want", "list", "help", "discuss", "find_book"]
 
 
 class AgentState(TypedDict, total=False):
@@ -33,5 +33,7 @@ class AgentState(TypedDict, total=False):
     stream_rerendered: bool
     retrieve_query_blob: str
     rec_query_source: str
+    query_led: bool
     rerank_locked: bool
     recall_candidates: list[dict[str, Any]]
+    reply_parse_mode: str | None

@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT))
 
 load_dotenv(ROOT / ".env")
 
+from app.author_normalize import normalize_catalog_row_authors
+from app.catalog_text_hygiene import sanitize_catalog_row
 from app.books_ol_enrichment import ENRICHMENT_DB_COLUMNS, extract_enrichment_for_db
 from app.embedder import catalog_embed_text, get_embedding_model
 from app.store import Store, embedding_to_blob, get_db_path
@@ -71,7 +73,9 @@ async def init_books_ol(
             vectors = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
 
             for row, vec in zip(batch, vectors):
-                row = apply_clean_genres_subjects(row)
+                row = sanitize_catalog_row(
+                    normalize_catalog_row_authors(apply_clean_genres_subjects(row))
+                )
                 row["description"] = strip_spam_description(row.get("description"))
                 raw = row.get("raw_source_json")
                 if isinstance(raw, dict):

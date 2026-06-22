@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from app.embedder import embed_text
 from app.rec_constraints import build_retrieve_query, infer_avoid_from_message
-from app.rec_query_decompose import build_retrieve_query_context
+from app.rec_query_decompose import build_retrieve_query_context, has_explicit_search_criteria, looks_like_read_profile_rec_request
+from app.reader_mode import infer_reader_mode
 from app.reranker import recall_top_k, rerank_candidates, rerank_top_k, reranker_enabled
 from app.retrieve_pipeline import run_retrieve_pipeline
 from app.state import AgentState
@@ -35,13 +36,11 @@ async def retrieve_node(state: AgentState) -> AgentState:
     exclude = read_ids | want_list
 
     entities = state.get("entities", {})
-    prior_books = await store.get_prior_recommended_books(state["phone"])
-    prior_ids = {b["id"] for b in prior_books}
-    exclude |= prior_ids
-
-    if entities.get("exclude_prior_recommendations"):
-        last_rec_ids = await store.get_last_recommendations(state["phone"])
-        exclude |= set(last_rec_ids)
+    exclude_prior = bool(entities.get("exclude_prior_recommendations"))
+    prior_books: list[dict] = []
+    if exclude_prior:
+        prior_books = await store.get_prior_recommended_books(state["phone"])
+        exclude |= {b["id"] for b in prior_books if b.get("id")}
 
     taste = await build_read_taste_context(store, read_list)
     query_ctx = await build_retrieve_query_context(
@@ -68,7 +67,14 @@ async def retrieve_node(state: AgentState) -> AgentState:
         ]
     query_vec = blend_query_with_read_embeddings(query_vec, catalog_for_blend)
 
-    pool = await store.fetch_rating_pool(exclude_ids=exclude)
+    reader_mode_ctx = infer_reader_mode(
+        read_list,
+        state["user_msg"],
+        entities=entities,
+        catalog_read_books=taste["catalog_books"],
+    )
+
+    pool = await store.fetch_retrieve_pool(query_vec, exclude_ids=exclude)
     recall_k = recall_top_k() if reranker_enabled() else RETRIEVE_TOP_K
     recall_candidates = run_retrieve_pipeline(
         query_vec,
@@ -79,6 +85,7 @@ async def retrieve_node(state: AgentState) -> AgentState:
         user_msg=state["user_msg"],
         top_k=recall_k,
         retrieve_query_blob=query_ctx.blob,
+        reader_mode_ctx=reader_mode_ctx,
     )
 
     rerank_locked = False
@@ -102,6 +109,11 @@ async def retrieve_node(state: AgentState) -> AgentState:
                 file=sys.stderr,
             )
 
+    query_led = (
+        not looks_like_read_profile_rec_request(state["user_msg"], entities)
+        and has_explicit_search_criteria(state["user_msg"], entities, query_ctx.decomposed)
+    )
+
     return {
         **state,
         "candidate_books": candidates,
@@ -110,5 +122,7 @@ async def retrieve_node(state: AgentState) -> AgentState:
         "prior_recommended_books": prior_books,
         "retrieve_query_blob": query_ctx.blob,
         "rec_query_source": query_ctx.source,
+        "query_led": query_led,
         "rerank_locked": rerank_locked,
+        "reader_mode": reader_mode_ctx.mode,
     }

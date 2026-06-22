@@ -11,6 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from app.author_normalize import normalize_catalog_row_authors
+from app.catalog_text_hygiene import sanitize_catalog_row
 from app.subject_clean import apply_clean_genres_subjects, strip_spam_description
 
 DEFAULT_IN = ROOT / "data" / "books_catalog_ol.jsonl"
@@ -58,7 +60,9 @@ def main() -> None:
     cleaned_rows: list[dict] = []
     for row in rows:
         subject_source = _subjects_from_row(row)
-        row = apply_clean_genres_subjects({**row, "subject": subject_source})
+        row = sanitize_catalog_row(
+            normalize_catalog_row_authors(apply_clean_genres_subjects({**row, "subject": subject_source}))
+        )
         row["description"] = strip_spam_description(row.get("description"))
         cleaned_rows.append(row)
 

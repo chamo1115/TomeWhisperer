@@ -1,4 +1,4 @@
-"""M1.75e: rules-based catalog enrichment (no Ollama) for tier B/C rows."""
+"""M1.75f: rules-based catalog enrichment (no Ollama) for tier B/C rows."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import re
 from typing import Any, Literal
 
 from app.catalog_enrichment import (
-    CANONICAL_TROPES,
     BookEnrichment,
     _filter_tropes,
     apply_enrichment_to_row,
@@ -14,8 +13,14 @@ from app.catalog_enrichment import (
     build_search_text_blob,
     enrichment_tier,
 )
+from app.catalog_ip_tags import (
+    apply_ip_tags_to_row,
+    infer_franchise_key,
+    infer_work_origin,
+    is_juvenile_title_row,
+)
 
-ENRICHMENT_VERSION = "m1.75e-rules-1"
+ENRICHMENT_VERSION = "m1.75f-rules-1"
 ENRICHMENT_SOURCE = "agent_rules_v1"
 
 Audience = Literal["Middle Grade", "Young Adult", "Adult"]
@@ -176,13 +181,20 @@ def infer_intensity(text: str) -> Intensity:
 
 
 def build_pitch_from_row(row: dict[str, Any], tropes: list[str], themes: list[str]) -> str:
+    from app.catalog_text_hygiene import description_coherent_with_title, is_junk_catalog_text
+
     title = (row.get("title") or "Unknown").strip()
     author = (row.get("author") or "Unknown").strip()
     desc = (row.get("description") or "").strip()
     desc = re.sub(r"\[.*?\]\(.*?\)", "", desc)
     desc = re.sub(r"\*+", "", desc).strip()
 
-    if len(desc) >= 80:
+    use_desc = (
+        len(desc) >= 80
+        and not is_junk_catalog_text(desc, min_meaningful_len=40)
+        and description_coherent_with_title({**row, "description": desc})
+    )
+    if use_desc:
         sentences = re.split(r"(?<=[.!?])\s+", desc)
         pitch = " ".join(sentences[:2]).strip()
         if len(pitch) >= 40:
@@ -209,6 +221,8 @@ def rules_enrich_row(row: dict[str, Any]) -> dict[str, Any]:
         themes = [s.strip()[:50] for s in raw_subjects[:4] if s.strip() and len(s.strip()) > 2]
 
     audience = infer_audience(text)
+    if is_juvenile_title_row(row):
+        audience = "Middle Grade"
     pacing = infer_pacing(text, tropes)
     complexity = infer_complexity(text, audience)
     intensity = infer_intensity(text)
@@ -223,7 +237,11 @@ def rules_enrich_row(row: dict[str, Any]) -> dict[str, Any]:
         themes=themes[:8],
         llm_pitch_snippet=pitch,
     )
-    out = apply_enrichment_to_row(dict(row), enrichment)
+    base = dict(row)
+    franchise_key = infer_franchise_key(text, base.get("title") or "")
+    base["franchise_key"] = franchise_key
+    base["work_origin"] = infer_work_origin(text, base.get("title") or "", franchise_key)
+    out = apply_enrichment_to_row(base, enrichment)
     out["enrichment_source"] = ENRICHMENT_SOURCE
     out["enrichment_version"] = ENRICHMENT_VERSION
     out["enrichment_tier"] = enrichment_tier(out.get("description"))
@@ -236,17 +254,17 @@ def needs_rules_reenrich(row: dict[str, Any]) -> bool:
     """True when row should get a rules enrichment pass."""
     tier = (row.get("enrichment_tier") or "").upper()
     version = row.get("enrichment_version") or ""
-    if version == ENRICHMENT_VERSION:
-        tropes = row.get("tropes") or []
-        if isinstance(tropes, str):
-            tropes = [t.strip() for t in tropes.split(",") if t.strip()]
-        if tropes:
-            return False
-    if tier in ("B", "C") or not tier:
-        return True
     tropes = row.get("tropes") or []
     if isinstance(tropes, str):
         tropes = [t.strip() for t in tropes.split(",") if t.strip()]
+
+    if version == ENRICHMENT_VERSION and row.get("work_origin") and tropes:
+        return False
+
+    if version != ENRICHMENT_VERSION and tier in ("B", "C", ""):
+        return True
+    if tier in ("B", "C") or not tier:
+        return True
     if not tropes:
         return True
     if tier == "B" and len(tropes) < 2:

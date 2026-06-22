@@ -7,6 +7,10 @@ from typing import Any
 
 from app.books_ol_enrichment import parse_json_list_field
 from app.catalog_config import using_openlibrary_catalog
+from app.catalog_text_hygiene import (
+    is_corrupt_catalog_row,
+    is_junk_catalog_text,
+)
 from app.list_match_utils import normalize_title_key
 
 # Known-bad Goodreads rows (anthology mislabeled as a single work, etc.)
@@ -39,6 +43,9 @@ def is_title_author_mirror(title: str, author: str | None) -> bool:
 
 def is_weak_retrieve_row(book: dict[str, Any]) -> bool:
     """Tier C / empty enrichment — poor hybrid and dense matches."""
+    pitch = (book.get("llm_pitch_snippet") or "").strip()
+    if pitch and is_junk_catalog_text(pitch, min_meaningful_len=25):
+        return True
     if not (book.get("search_text_blob") or "").strip():
         return True
     tropes = parse_json_list_field(book.get("tropes"))
@@ -56,6 +63,8 @@ def is_bad_catalog_row(book: dict[str, Any]) -> bool:
     title = str(book.get("title") or "")
     author = book.get("author")
     if is_title_author_mirror(title, author):
+        return True
+    if using_openlibrary_catalog() and is_corrupt_catalog_row(book):
         return True
     return False
 

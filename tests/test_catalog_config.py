@@ -23,10 +23,11 @@ def test_default_goodreads(monkeypatch):
 @pytest.mark.parametrize("val", ["openlibrary", "ol", "open_library"])
 def test_openlibrary_aliases(monkeypatch, val):
     monkeypatch.setenv("CATALOG_SOURCE", val)
+    monkeypatch.delenv("VECTOR_CANDIDATE_POOL", raising=False)
     mod = _reload()
     assert mod.catalog_source() == "openlibrary"
     assert mod.books_table() == "books_ol"
-    assert mod.vector_candidate_pool_size() == 500
+    assert mod.vector_candidate_pool_size() == 800
 
 
 def test_goodreads_pool_default(monkeypatch):

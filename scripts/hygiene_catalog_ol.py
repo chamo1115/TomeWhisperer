@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""M1.75e: hygiene pass on books_catalog_ol.jsonl (titles, dedupe, rules enrich)."""
+"""M1.75f: hygiene pass on books_catalog_ol.jsonl (titles, dedupe, IP tags, rules enrich)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def write_jsonl(path: Path, rows: list[dict]) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="M1.75e catalog hygiene on OL JSONL")
+    parser = argparse.ArgumentParser(description="M1.75f catalog hygiene on OL JSONL")
     parser.add_argument("--jsonl", type=Path, default=DEFAULT_JSONL)
     parser.add_argument("--dry-run", action="store_true", help="Print stats only; do not write")
     parser.add_argument("--no-backup", action="store_true")
@@ -50,7 +50,7 @@ def main() -> None:
     result = hygiene_pass(rows)
     stats = result["stats"]
 
-    print("M1.75e catalog hygiene")
+    print("M1.75f catalog hygiene")
     for key, val in stats.items():
         print(f"  {key}: {val}")
 

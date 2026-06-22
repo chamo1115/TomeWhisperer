@@ -9,7 +9,14 @@ Living catalog of **real** inputs and expected outcomes from beta sessions, CLI 
 ```bash
 pytest tests/test_retrieve_pipeline.py tests/test_rec_dedupe.py tests/test_golden_transcripts.py tests/test_discuss_utils.py tests/test_taste.py \
   tests/test_observability.py tests/test_rec_constraints.py tests/test_list_remove.py \
-  tests/test_p0.py tests/test_e2e.py -q
+  tests/test_p0.py tests/test_e2e.py tests/test_find_book.py tests/test_find_book_context.py \
+  tests/test_rec_query_decompose.py tests/test_recommend_notes.py tests/test_reranker.py -q
+```
+
+**CLI routing smoke (Suite 1 heuristics, no Ollama):**
+
+```bash
+python scripts/verify_suite1_routing.py
 ```
 
 ---
@@ -718,9 +725,9 @@ pytest tests/test_retrieve_pipeline.py tests/test_rec_dedupe.py tests/test_golde
 | Status | Count | Action |
 |--------|-------|--------|
 | **open** | 5 | TW-REG-008/009, 015, 021, 043, 044 |
-| **partial** | 4 | TW-REG-003, 007, 042, 045 |
-| **fixed** | 22+ | Keep pytest green |
-| **guard** | 10+ | Heuristic/unit only — add e2e where marked |
+| **partial** | 5+ | TW-REG-003, 007, 042, 045, 075 (catalog) |
+| **fixed** | 30+ | Keep pytest green (TW-REG-070–078 Suite 1/2 fixes) |
+| **guard** | 12+ | Heuristic/unit only — add e2e where marked |
 
 ---
 
@@ -731,6 +738,8 @@ These are in `docs/PRODUCT_ROADMAP.md` but **not** yet real test rows:
 - Taste pillar auto-extract — after P1.1  
 - Full regression YAML runner — after cases stabilize  
 - Catalog backfill auto vs manual queue — after P1.2  
+- **Decomposer region extraction hygiene** — `setting_regions` blob duplicates full query text (noisy BM25); post–friend-test — see `docs/PRODUCT_ROADMAP.md` § M1.6 validation backlog  
+- **Niche catalog coverage gaps** — thin Asia rom-com / Latin America thriller in 15k OL; expand catalog after friend testing validates use cases (M1.75d+ / `missing_books`)  
 
 When implemented, add a new `TW-REG-###` with `source: post-implementation verification` and link the pytest.
 
@@ -745,6 +754,7 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 | 2026-05-26 | **M1.5 shipped:** TW-REG-037–039c retrieve pipeline (work dedupe, filter-before-top-k, diverse top 10, LLM locked to pool) |
 | 2026-05-26 | **Session rec layer:** TW-REG-046–049 refined rec routing, session prior exclusion, work_match anthology dedupe, min 2 picks |
 | 2026-06-18 | **CLI playtest fixes:** TW-REG-062–065 (title split, rec refinement routing, follow-up voice, why+named-title discuss) |
+| 2026-06-18 | **Suite 1/2 playtest:** TW-REG-070–078 — discuss ordinal focus → pronoun find_book; pick format Q→discuss; book N→discuss; query-led explain; my-reads anchor fix; rec streaming; manual suites in Category H |
 
 ---
 
@@ -872,3 +882,223 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 | **user_input** | Compound log + `What should I read next?` after dystopian/literary reads |
 | **bot_response** | No picture books / early chapter books (e.g. *What Grandmas Do Best*, *My Weird School*) |
 | **automated_test** | `tests/test_audience_filter.py` |
+
+---
+
+### TW-REG-068 — Every rec pick MUST include personalized why-section (P0)
+
+| Field | Value |
+|-------|-------|
+| **source** | CLI playtest 2026-06-18; user feedback |
+| **status** | `fixed` |
+| **user_input** | Any recommend turn with read history |
+| **bot_response** | Each numbered pick includes `**Why I think you'll like this:**` tied to read list/taste, plus `**About this book:**` from catalog |
+| **observed_failure** | Rerank-locked explain stream returned catalog-only descriptions |
+| **automated_test** | `tests/test_recommend_notes.py`; stream rerenders when why-section missing (`test_reranker.py`) |
+| **do_not_regress** | `app/recommend_notes.py` module docstring + `ensure_why_blurb()` |
+
+---
+
+### TW-REG-069 — `find_book` route returns grouped acquisition links (P0)
+
+| Field | Value |
+|-------|-------|
+| **source** | M1.69 implementation 2026-06-18 |
+| **status** | `fixed` |
+| **user_input** | `help me find The Martian` / `where can I get #2?` |
+| **bot_response** | Grouped links: Free/library · Buy/ebooks · Audiobooks; prototype disclaimer; **no** links auto-appended on recommend replies |
+| **automated_test** | `tests/test_find_book.py`, `tests/test_acquisition_links.py` |
+
+---
+
+## Category H — Discuss focus, find_book pronouns & query-first rec
+
+Manual playtest suites from CLI session `+15559999932` (2026-06-18). Each suite row maps to one or more `TW-REG-###` cases below.
+
+### Suite 1 — Ordinal discuss focus → pronoun `find_book`
+
+**Setup:** Log reads (e.g. *Dune*, *The Martian*, *Iron Flame*); get 3 recs (`Recommend something vibe-wise like my reads`).
+
+| Step | User says | Expected route | Pass criteria |
+|------|-----------|----------------|---------------|
+| 1A | `tell me more about pick #1 — what kind of book is it?` | `discuss` | Q&A about pick #1 |
+| 1A | `What about pick #2 makes you think I'll like it?` | `discuss` | Q&A about **pick #2** (not #1) |
+| 1A | `Where can I find it?` | `find_book` | Links for **pick #2** title; status `Pulling up links…`; header must NOT say pick #1 or literal "it" |
+| 1B | `Would the second pick work as an audiobook?` | `discuss` | Q&A about format — NOT `Pulling up links…` |
+| 1B | `help me find it` | `find_book` | Links for last discussed pick (#2) |
+| 1C | `more about #3` | `discuss` | Q&A about pick #3 |
+| 1C | `Where can I get it on Libby?` | `find_book` | Links for pick #3 |
+
+**Automated guards:** `scripts/verify_suite1_routing.py`, `tests/test_find_book_context.py`, `tests/test_discuss_utils.py`
+
+---
+
+### Suite 2 — Query-first recommendations (Part A)
+
+**Setup:** Same user with sci-fi/epic read list.
+
+| Step | User says | Expected retrieve mode | Pass criteria |
+|------|-----------|------------------------|---------------|
+| 2A | `recommend a book that is a comedy romance set in Asia` | `query_led=true`; `use_read_list_profile=false` | Why blurbs lead with **comedy/romance/Asia** — not every why citing *Dune*/*Martian*. Picks may be imperfect (catalog thin). |
+| 2B | `recommend something vibe-wise like my reads` | `query_led=false`; `use_read_list_profile=true` | Picks reflect read-list taste; **no** anchor title `"my reads"` |
+| 2C | `recommend a historical thriller set in Latin America` | `query_led=true` | Results skew historical/thriller/Latin America — not three *Dune* clones; why blurbs frame the ask |
+| 2D | `Survival and hard sci-fi like The Martian — something similarly grounded` | anchor *The Martian* | Grounded survival sci-fi; Martian tie-in in why for at least one pick |
+
+**Automated guards:** `tests/test_rec_query_decompose.py` (decomposer + query-led why fallback)
+
+---
+
+### Suite 3 — Quick smoke (2 flows)
+
+After restart:
+
+1. `Recommend something vibe-wise like my reads` → `What about pick #2 makes you think I'll like it?` → `Where can I find it?` → links for pick #2  
+2. `recommend a comedy romance set in Asia` → new rec; why blurbs query-led
+
+---
+
+### TW-REG-070 — Discuss focus on pick #N → pronoun `find_book` resolves to last discussed pick
+
+| Field | Value |
+|-------|-------|
+| **category** | Graph routing · session memory |
+| **source** | CLI playtest Suite 1 (`+15559999932`); post-implementation fix 2026-06-18 |
+| **status** | `fixed` |
+| **user_input** | Multi-turn: discuss pick #1 → discuss pick #2 → `Where can I find it?` |
+| **prerequisites** | 3 picks from prior `recommend`; `record_discuss_focus` after each discuss turn |
+| **routing_decision** | Final turn: `["find_book"]` |
+| **graph_path** | Turn 1–2: `intake → update` (discuss); Turn 3: `intake → update` (find_book) |
+| **agent_outputs** | `find_book_session.focus_book_id` = pick #2 catalog id after discuss #2 |
+| **bot_response** | Acquisition links header uses **pick #2 title** — not pick #1 |
+| **observed_failure** | Resolved pick #1 (*The Burning Page*) when user had just discussed pick #2 (*Stories*) |
+| **automated_test** | `tests/test_find_book_context.py::test_discuss_focus_chain_pick1_then_pick2_then_pronoun`, `scripts/verify_suite1_routing.py` |
+
+---
+
+### TW-REG-071 — Ordinal pick + format question → discuss, not `find_book`
+
+| Field | Value |
+|-------|-------|
+| **category** | Graph routing |
+| **source** | CLI playtest Suite 1B (`+15559999932`) |
+| **status** | `fixed` |
+| **user_input** | `Would the second pick work as an audiobook?` |
+| **prerequisites** | Last recommendations in context (≥2 picks) |
+| **routing_decision** | `["discuss"]` — planner must not override to `find_book` |
+| **graph_path** | `intake → update` (discuss) |
+| **bot_response** | Prose Q&A about audiobook suitability — NOT grouped acquisition links |
+| **observed_failure** | Routed to `find_book`; showed links for *Stories* with long author string |
+| **automated_test** | `tests/test_discuss_utils.py::test_audiobook_pick_question_is_discuss_not_find_book`, `scripts/verify_suite1_routing.py` |
+
+---
+
+### TW-REG-072 — `tell me more about book N` → discuss, not recommend
+
+| Field | Value |
+|-------|-------|
+| **category** | Graph routing |
+| **source** | CLI playtest Suite 1 (`+15559999932`) |
+| **status** | `fixed` |
+| **user_input** | `tell me more about book 3` |
+| **prerequisites** | Last recommendations in context |
+| **routing_decision** | `["discuss"]` — NOT `["recommend"]` via `redirect_discuss_to_recommend_topic` |
+| **graph_path** | `intake → update` (discuss) |
+| **bot_response** | Q&A about pick #3 — NOT `Searching the catalog…` |
+| **observed_failure** | `extract_named_book_for_search` treated `"book 3"` as off-list topic → new catalog rec |
+| **automated_test** | `tests/test_discuss_utils.py::test_tell_me_more_about_book_ordinal_is_discuss_not_recommend`, `scripts/verify_suite1_routing.py` |
+
+---
+
+### TW-REG-073 — Query-led rec: why blurbs lead with user criteria (not read-list default)
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend UX · explain layer |
+| **source** | CLI playtest Suite 2A (`+15559999932`); fix 2026-06-18 |
+| **status** | `fixed` (explain); `partial` (pick relevance — catalog) |
+| **user_input** | `recommend a book that is a comedy romance set in Asia` |
+| **prerequisites** | Read list with sci-fi titles (*Dune*, *The Martian*, …); `query_led=true` after retrieve |
+| **routing_decision** | `["recommend"]` |
+| **graph_path** | `intake → retrieve → recommend → update` |
+| **agent_outputs** | `query_led=true`; decomposer `use_read_list_profile=false` |
+| **bot_response** | Intro frames comedy/romance/Asia; each `**Why I think you'll like this:**` opens with **that ask** — not boilerplate *"If you enjoyed Dune…"* on every pick |
+| **observed_failure** | Retrieve/query-first worked but explain LLM anchored every why to read list |
+| **automated_test** | `tests/test_rec_query_decompose.py::test_query_led_why_blurb_leads_with_ask`, `tests/test_rec_query_decompose.py::test_explain_prompt_includes_query_led_mode` |
+
+---
+
+### TW-REG-074 — `vibe-wise like my reads` uses read profile (no `"my reads"` anchor)
+
+| Field | Value |
+|-------|-------|
+| **category** | Retrieve · decomposer |
+| **source** | CLI playtest Suite 2B (`+15559999932`); fix 2026-06-18 |
+| **status** | `fixed` |
+| **user_input** | `recommend something vibe-wise like my reads` |
+| **prerequisites** | Populated read list |
+| **routing_decision** | `["recommend"]` |
+| **graph_path** | `intake → retrieve → recommend → update` |
+| **agent_outputs** | `use_read_list_profile=true`; `query_led=false`; `anchor_title` null (not `"my reads"`) |
+| **bot_response** | Picks reflect read-list taste; why blurbs may cite read titles (expected for this ask) |
+| **observed_failure** | `"my reads"` parsed as anchor title → query-led miss; odd picks (*Go Set a Watchman*, *Sandman*) |
+| **automated_test** | `tests/test_rec_query_decompose.py::test_vague_read_history_still_uses_profile`, `test_my_reads_is_not_anchor_title`, `test_vibe_wise_like_my_reads_not_query_led` |
+
+---
+
+### TW-REG-075 — Query-first: historical thriller Latin America (retrieve intent)
+
+| Field | Value |
+|-------|-------|
+| **category** | Retrieve · decomposer |
+| **source** | CLI playtest Suite 2C (`+15559999932`) |
+| **status** | `partial` (catalog coverage) |
+| **user_input** | `recommend a historical thriller set in Latin America` |
+| **routing_decision** | `["recommend"]` |
+| **agent_outputs** | `query_led=true`; blob includes `Latin America`, `historical-fiction` |
+| **bot_response** | At least one pick region-adjacent; why blurbs reference historical-thriller / Latin America ask |
+| **observed_failure** | Only 1/3 picks Latin America (*Dark Ransom*); others WWII/London — catalog + metadata gap |
+| **automated_test** | `tests/test_rec_query_decompose.py::test_query_first_comedy_romance_asia_not_read_profile` (decomposer pattern); manual Suite 2C |
+
+---
+
+### TW-REG-076 — Query-first: Martian anchor survival sci-fi (regression)
+
+| Field | Value |
+|-------|-------|
+| **category** | Retrieve · anchor |
+| **source** | CLI playtest Suite 2D; `scripts/verify_m16_step3.py` |
+| **status** | `guard` |
+| **user_input** | `Survival and hard sci-fi like The Martian — something similarly grounded` |
+| **routing_decision** | `["recommend"]` |
+| **agent_outputs** | `anchor_title`: *The Martian*; `query_led=true` |
+| **bot_response** | Survival / hard sci-fi picks; at least one why cites Martian-style grounded survival |
+| **automated_test** | `tests/test_rec_query_decompose.py::test_golden_anchor_queries_in_catalog`, `test_extract_anchor_like_martian_em_dash` |
+
+---
+
+### TW-REG-077 — Recommend explain streams token-by-token (CLI UX)
+
+| Field | Value |
+|-------|-------|
+| **category** | Streaming UX |
+| **source** | User feedback 2026-06-18; `app/nodes/recommend.py` |
+| **status** | `fixed` |
+| **user_input** | Any recommend turn with `STREAM=1` (default in `chat_cli`) |
+| **prerequisites** | `rerank_locked=true` (M1.6 path) or legacy stream path |
+| **graph_path** | `intake → retrieve → recommend → update` |
+| **bot_response** | Text appears under `Bot:` **during** `Writing your picks…` — not one block after ~45s silence |
+| **observed_failure** | `explain_recommendations_stream` buffered all tokens then dumped at once |
+| **automated_test** | `tests/test_reranker.py::test_recommend_node_rerank_locked_streams_explanation` (stdout capture) |
+
+---
+
+### TW-REG-078 — Suite 3 smoke: discuss focus + query-led in one session
+
+| Field | Value |
+|-------|-------|
+| **category** | Manual smoke |
+| **source** | Post-fix verification checklist 2026-06-18 |
+| **status** | `guard` |
+| **user_input** | Flow A: rec → discuss pick #2 → `Where can I find it?`; Flow B: `recommend a comedy romance set in Asia` |
+| **bot_response** | Flow A: pick #2 links; Flow B: query-led why blurbs |
+| **automated_test** | `scripts/verify_suite1_routing.py` (Flow A routing); Suite 2A manual / TW-REG-073 guards |
