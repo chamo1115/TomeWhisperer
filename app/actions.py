@@ -13,6 +13,10 @@ VALID_ACTIONS = frozenset(
         "discuss",
         "find_book",
         "help",
+        "welcome",
+        "import_reads",
+        "import_wants",
+        "import_both",
     }
 )
 
@@ -42,6 +46,7 @@ USER_FACING_ORDER = (
     "remove_want",
     "remove_read",
     "help",
+    "welcome",
 )
 BACKEND_ORDER = ("log_read",)
 
@@ -55,6 +60,10 @@ ACTION_TO_INTENT: dict[str, str] = {
     "discuss": "discuss",
     "find_book": "find_book",
     "help": "help",
+    "welcome": "welcome",
+    "import_reads": "add_read",
+    "import_wants": "add_want",
+    "import_both": "add_read",
 }
 
 

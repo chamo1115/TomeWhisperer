@@ -9,6 +9,7 @@ from app.purchase_links import append_purchase_links_block, recommendation_foote
 from app.recommend_notes import (
     align_intro_with_pick_count,
     blurb_from_catalog,
+    default_recommendation_intro,
     sanitize_blurb,
 )
 from app.streaming import ReplyStream
@@ -33,6 +34,8 @@ def format_recommendations(
         (llm_out.intro or llm_out.reasoning or "").strip(),
         len(books),
     )
+    if not intro and books:
+        intro = default_recommendation_intro(len(books), read_titles=read_titles)
     notes_by_id = {n.book_id: n.blurb.strip() for n in llm_out.book_notes}
 
     lines = [intro, ""] if intro else []
@@ -77,6 +80,8 @@ def stream_recommendations(
         (llm_out.intro or llm_out.reasoning or "").strip(),
         len(books),
     )
+    if not intro and books:
+        intro = default_recommendation_intro(len(books), read_titles=read_titles)
     notes_by_id = {n.book_id: n.blurb.strip() for n in llm_out.book_notes}
 
     if intro:

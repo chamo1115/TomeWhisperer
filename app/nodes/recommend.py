@@ -19,6 +19,9 @@ from app.rec_constraints import (
 from app.recommend_notes import (
     build_catalog_recommend_out,
     ensure_recommendation_notes,
+    normalize_streamed_recommend_follow_up,
+    recommendation_has_intro_before_picks,
+    recommendation_has_numbered_picks,
     recommendation_has_why_sections,
 )
 from app.recommend_stream_parse import parse_streamed_pick_ids
@@ -32,11 +35,39 @@ from app.store import Store
 store = Store()
 
 
-def _clear_stream_before_rerender(stream) -> None:
-    if hasattr(stream, "clear_reply"):
-        stream.clear_reply()
-    elif hasattr(stream, "reset_reply"):
-        stream.reset_reply()
+def _stream_needs_catalog_rerender(
+    cleaned: str,
+    raw: str,
+    book_ids: list[int],
+    books: list[dict],
+    read_list: list[dict],
+    *,
+    pick_min: int,
+) -> bool:
+    min_picks = pick_min if book_ids else 0
+    if not cleaned.strip():
+        return True
+    if stream_recommend_needs_rerender(
+        raw,
+        book_ids,
+        read_list,
+        books,
+        min_count=pick_min,
+    ):
+        return True
+    if not recommendation_has_why_sections(cleaned, min_picks=min_picks):
+        return True
+    if not recommendation_has_numbered_picks(cleaned, min_picks=min_picks):
+        return True
+    if not recommendation_has_intro_before_picks(cleaned):
+        return True
+    return False
+
+
+def _emit_buffered_stream_reply(stream, cleaned: str) -> None:
+    stream.start_reply()
+    stream.write(normalize_streamed_recommend_follow_up(cleaned))
+    stream.end_reply()
 
 
 def _wants_recommend(state: AgentState) -> bool:
@@ -102,7 +133,6 @@ async def recommend_node(state: AgentState) -> AgentState:
 
         if stream and stream.enabled:
             parts: list[str] = []
-            stream.start_reply()
             async for token in explain_recommendations_stream(
                 rec_prompt,
                 read_titles,
@@ -111,22 +141,18 @@ async def recommend_node(state: AgentState) -> AgentState:
                 **explain_kw,
             ):
                 parts.append(token)
-                stream.write(token)
 
             raw = "".join(parts)
             cleaned = sanitize_recommend_stream_leakage(raw)
-            needs_rerender = stream_recommend_needs_rerender(
+            min_picks = min(pick_min, len(locked_ids))
+            if _stream_needs_catalog_rerender(
+                cleaned,
                 raw,
                 locked_ids,
-                read_list,
                 locked_books,
-                min_count=min(pick_min, len(locked_ids)),
-            )
-            missing_why = not recommendation_has_why_sections(
-                cleaned, min_picks=min(pick_min, len(locked_ids))
-            )
-            if needs_rerender or not cleaned.strip() or missing_why:
-                _clear_stream_before_rerender(stream)
+                read_list,
+                pick_min=min_picks,
+            ):
                 llm_out = build_catalog_recommend_out(
                     locked_ids,
                     locked_books,
@@ -149,6 +175,7 @@ async def recommend_node(state: AgentState) -> AgentState:
                     "stream_rerendered": True,
                 }
 
+            _emit_buffered_stream_reply(stream, cleaned)
             return {
                 **state,
                 "candidate_books": locked_books,
@@ -207,7 +234,6 @@ async def recommend_node(state: AgentState) -> AgentState:
 
     if stream and stream.enabled:
         parts: list[str] = []
-        stream.start_reply()
         async for token in recommend_books_stream(
             rec_prompt,
             read_titles,
@@ -218,7 +244,6 @@ async def recommend_node(state: AgentState) -> AgentState:
             **explain_kw,
         ):
             parts.append(token)
-            stream.write(token)
 
         raw = "".join(parts)
         cleaned = sanitize_recommend_stream_leakage(raw)
@@ -245,17 +270,14 @@ async def recommend_node(state: AgentState) -> AgentState:
                 max_count=pick_max,
             )
 
-        needs_rerender = stream_recommend_needs_rerender(
+        if _stream_needs_catalog_rerender(
+            cleaned,
             raw,
             book_ids,
-            read_list,
             candidates,
-            min_count=pick_min,
-        )
-        if needs_rerender or not recommendation_has_why_sections(
-            cleaned, min_picks=pick_min if book_ids else 0
+            read_list,
+            pick_min=pick_min if book_ids else 0,
         ):
-            _clear_stream_before_rerender(stream)
             llm_out = build_catalog_recommend_out(
                 book_ids,
                 candidates,
@@ -281,6 +303,7 @@ async def recommend_node(state: AgentState) -> AgentState:
                 "stream_rerendered": True,
             }
 
+        _emit_buffered_stream_reply(stream, cleaned)
         return {
             **state,
             "candidate_books": candidates,

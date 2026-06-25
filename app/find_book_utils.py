@@ -134,6 +134,16 @@ def parse_find_book_ordinal(user_msg: str, entities: dict[str, Any] | None = Non
     m = re.search(r"#\s*(\d)", msg)
     if m:
         return int(m.group(1))
+    m = re.search(r"\bnumber\s+(\d)\b", msg)
+    if m and _has_link_intent(msg):
+        return int(m.group(1))
+    m = re.search(r"\bno\.?\s*(\d)\b", msg)
+    if m and _has_link_intent(msg):
+        return int(m.group(1))
+    word_to_num = {"one": 1, "two": 2, "three": 3}
+    m = re.search(r"\bnumber\s+(one|two|three)\b", msg)
+    if m and _has_link_intent(msg):
+        return word_to_num[m.group(1)]
     for word, num in (("first", 1), ("second", 2), ("third", 3)):
         if re.search(rf"\b{word}\b", msg) and _has_link_intent(msg):
             return num

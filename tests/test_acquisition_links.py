@@ -27,6 +27,14 @@ def test_amazon_search_fallback():
     assert "Martian" in unquote_plus(url.split("k=")[-1])
 
 
+def test_amazon_search_with_tag_uses_ampersand(monkeypatch):
+    monkeypatch.setenv("AMAZON_AFFILIATE_TAG", "yourtag-20")
+    url = amazon_link(None, "Dune")
+    assert "amazon.com/s?k=" in url
+    assert "&tag=yourtag-20" in url
+    assert "?k=" in url and "?tag=" not in url.split("k=")[-1]
+
+
 def test_open_library_work_key():
     url = open_library_url("Dune", "Frank Herbert", "/works/OL893415W")
     assert url == "https://openlibrary.org/works/OL893415W"

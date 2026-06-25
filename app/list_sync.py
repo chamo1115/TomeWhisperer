@@ -39,7 +39,8 @@ def format_single_read_reply(
     if only_log:
         return (
             f"I've logged *{title}* by {author} for you. "
-            "What should I find next — e.g. 'similar sci-fi' or 'something lighter'?"
+            "When you're ready, ask *what should I read next?* "
+            "or tell me a mood or genre."
         )
     return f"I've added *{title}* by {author} to your read list."
 

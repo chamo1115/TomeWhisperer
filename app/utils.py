@@ -16,5 +16,6 @@ def amazon_link(isbn13: str | None, title: str | None = None) -> str:
     else:
         return "https://www.amazon.com"
     if tag:
-        return f"{base}?tag={tag}"
+        sep = "&" if "?" in base else "?"
+        return f"{base}{sep}tag={tag}"
     return base

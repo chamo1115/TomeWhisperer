@@ -47,6 +47,17 @@ def test_strip_llm_follow_up():
     assert default_recommendation_follow_up() in normalized
 
 
+def test_strip_llm_follow_up_variant_want_me_phrasing():
+    text = (
+        "1. *Dune* by Frank Herbert\n   Great.\n\n"
+        "Want me to tell you more about a specific pick or suggest more options in this vein?"
+    )
+    stripped = strip_llm_follow_up(text)
+    assert "Want me to tell you more" not in stripped
+    normalized = normalize_streamed_recommend_follow_up(text)
+    assert normalized.count("ask for more options in the same vein") == 1
+
+
 def test_formatted_rec_has_no_inline_links():
     out = RecommendOut(
         intro="Here are three picks.",

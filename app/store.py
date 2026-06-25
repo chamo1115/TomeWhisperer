@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS read_list (
     book_id INTEGER,
     finished_at DATETIME,
     rating INTEGER,
+    read_note TEXT,
     PRIMARY KEY (user_phone, book_id),
     FOREIGN KEY (book_id) REFERENCES books(id)
 );
@@ -69,6 +70,7 @@ CREATE TABLE IF NOT EXISTS want_list (
     user_phone TEXT,
     book_id INTEGER,
     added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    want_note TEXT,
     PRIMARY KEY (user_phone, book_id),
     FOREIGN KEY (book_id) REFERENCES books(id)
 );
@@ -78,6 +80,17 @@ CREATE TABLE IF NOT EXISTS read_list_custom (
     title TEXT NOT NULL,
     author TEXT,
     finished_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    rating INTEGER,
+    read_note TEXT,
+    PRIMARY KEY (user_phone, title)
+);
+
+CREATE TABLE IF NOT EXISTS want_list_custom (
+    user_phone TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT,
+    added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    want_note TEXT,
     PRIMARY KEY (user_phone, title)
 );
 
@@ -186,7 +199,9 @@ class Store:
             await conn.executescript(SCHEMA)
             await conn.executescript(BOOKS_OL_SCHEMA)
             await self._migrate_interactions(conn)
+            await self._migrate_read_note(conn)
             await self._migrate_list_tables_drop_book_fk(conn)
+            await self._migrate_want_note(conn)
             await self._migrate_books_ol_enrichment(conn)
             await conn.commit()
 
@@ -223,6 +238,7 @@ class Store:
                         book_id INTEGER,
                         finished_at DATETIME,
                         rating INTEGER,
+                        read_note TEXT,
                         PRIMARY KEY (user_phone, book_id)
                     )
                     """
@@ -239,13 +255,29 @@ class Store:
                         user_phone TEXT,
                         book_id INTEGER,
                         added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        want_note TEXT,
                         PRIMARY KEY (user_phone, book_id)
                     )
                     """
                 )
-                await conn.execute(
-                    "INSERT OR IGNORE INTO want_list_new SELECT * FROM want_list"
-                )
+                cur = await conn.execute("PRAGMA table_info(want_list)")
+                want_cols = {row[1] for row in await cur.fetchall()}
+                if "want_note" in want_cols:
+                    await conn.execute(
+                        """
+                        INSERT OR IGNORE INTO want_list_new
+                            (user_phone, book_id, added_at, want_note)
+                        SELECT user_phone, book_id, added_at, want_note FROM want_list
+                        """
+                    )
+                else:
+                    await conn.execute(
+                        """
+                        INSERT OR IGNORE INTO want_list_new
+                            (user_phone, book_id, added_at, want_note)
+                        SELECT user_phone, book_id, added_at, NULL FROM want_list
+                        """
+                    )
                 await conn.execute("DROP TABLE want_list")
                 await conn.execute("ALTER TABLE want_list_new RENAME TO want_list")
             await conn.execute("PRAGMA foreign_keys=ON")
@@ -276,10 +308,57 @@ class Store:
                     title TEXT NOT NULL,
                     author TEXT,
                     finished_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    rating INTEGER,
+                    read_note TEXT,
                     PRIMARY KEY (user_phone, title)
                 )
                 """
             )
+        if "want_list_custom" not in {
+            row[0] for row in await (await conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )).fetchall()
+        }:
+            await conn.execute(
+                """
+                CREATE TABLE want_list_custom (
+                    user_phone TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    author TEXT,
+                    added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    want_note TEXT,
+                    PRIMARY KEY (user_phone, title)
+                )
+                """
+            )
+
+    async def _migrate_read_note(self, conn: aiosqlite.Connection) -> None:
+        """Per-read optional note text and rating on custom rows (M1.68 / D17)."""
+        cur = await conn.execute("PRAGMA table_info(read_list)")
+        read_list_cols = {row[1] for row in await cur.fetchall()}
+        if read_list_cols and "read_note" not in read_list_cols:
+            await conn.execute("ALTER TABLE read_list ADD COLUMN read_note TEXT")
+
+        cur = await conn.execute("PRAGMA table_info(read_list_custom)")
+        custom_cols = {row[1] for row in await cur.fetchall()}
+        if not custom_cols:
+            return
+        if "read_note" not in custom_cols:
+            await conn.execute("ALTER TABLE read_list_custom ADD COLUMN read_note TEXT")
+        if "rating" not in custom_cols:
+            await conn.execute("ALTER TABLE read_list_custom ADD COLUMN rating INTEGER")
+
+    async def _migrate_want_note(self, conn: aiosqlite.Connection) -> None:
+        """Optional per-want note text (M1.68)."""
+        cur = await conn.execute("PRAGMA table_info(want_list)")
+        want_cols = {row[1] for row in await cur.fetchall()}
+        if want_cols and "want_note" not in want_cols:
+            await conn.execute("ALTER TABLE want_list ADD COLUMN want_note TEXT")
+
+        cur = await conn.execute("PRAGMA table_info(want_list_custom)")
+        custom_cols = {row[1] for row in await cur.fetchall()}
+        if custom_cols and "want_note" not in custom_cols:
+            await conn.execute("ALTER TABLE want_list_custom ADD COLUMN want_note TEXT")
 
     async def book_exists(self, book_id: int) -> bool:
         async with self.connection() as conn:
@@ -336,7 +415,7 @@ class Store:
         async with self.connection() as conn:
             cur = await conn.execute(
                 f"""
-                SELECT b.id, b.title, b.author, b.isbn13, r.finished_at, r.rating
+                SELECT b.id, b.title, b.author, b.isbn13, r.finished_at, r.rating, r.read_note
                 FROM read_list r
                 JOIN {tbl} b ON b.id = r.book_id
                 WHERE r.user_phone = ?
@@ -349,7 +428,7 @@ class Store:
             cur = await conn.execute(
                 """
                 SELECT NULL AS id, title, COALESCE(author, 'Unknown') AS author,
-                       NULL AS isbn13, finished_at, NULL AS rating
+                       NULL AS isbn13, finished_at, rating, read_note
                 FROM read_list_custom
                 WHERE user_phone = ?
                 ORDER BY finished_at DESC
@@ -368,7 +447,7 @@ class Store:
         async with self.connection() as conn:
             cur = await conn.execute(
                 f"""
-                SELECT b.id, b.title, b.author, b.isbn13, w.added_at
+                SELECT b.id, b.title, b.author, b.isbn13, w.added_at, w.want_note
                 FROM want_list w
                 JOIN {tbl} b ON b.id = w.book_id
                 WHERE w.user_phone = ?
@@ -376,8 +455,23 @@ class Store:
                 """,
                 (phone,),
             )
-            rows = await cur.fetchall()
-            return [dict(row) for row in rows]
+            catalog_rows = [dict(row) for row in await cur.fetchall()]
+
+            cur = await conn.execute(
+                """
+                SELECT NULL AS id, title, COALESCE(author, 'Unknown') AS author,
+                       NULL AS isbn13, added_at, want_note
+                FROM want_list_custom
+                WHERE user_phone = ?
+                ORDER BY added_at DESC
+                """,
+                (phone,),
+            )
+            custom_rows = [dict(row) for row in await cur.fetchall()]
+
+        combined = catalog_rows + custom_rows
+        combined.sort(key=lambda r: r.get("added_at") or "", reverse=True)
+        return combined
 
     async def get_want_list_ids(self, phone: str) -> list[int]:
         async with self.connection() as conn:
@@ -469,6 +563,25 @@ class Store:
                             removed += cur.rowcount
                             break
 
+            cur = await conn.execute(
+                "SELECT title FROM want_list_custom WHERE user_phone = ?",
+                (phone,),
+            )
+            custom_want_titles = [row["title"] for row in await cur.fetchall()]
+            if read_titles and custom_want_titles:
+                for want_title in custom_want_titles:
+                    for read_title in read_titles:
+                        if title_matches_query(read_title, want_title):
+                            cur = await conn.execute(
+                                """
+                                DELETE FROM want_list_custom
+                                WHERE user_phone = ? AND title = ?
+                                """,
+                                (phone, want_title),
+                            )
+                            removed += cur.rowcount
+                            break
+
             await conn.commit()
         return removed
 
@@ -515,17 +628,19 @@ class Store:
         phone: str,
         book_id: int,
         rating: int | None = None,
+        read_note: str | None = None,
     ) -> tuple[bool, bool]:
         """Returns (newly_added, removed_from_want)."""
+        note = read_note.strip() if read_note and read_note.strip() else None
         async with self.connection() as conn:
             if await self.is_on_read_list(phone, book_id):
                 return False, False
             await conn.execute(
                 """
-                INSERT INTO read_list (user_phone, book_id, finished_at, rating)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO read_list (user_phone, book_id, finished_at, rating, read_note)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (phone, book_id, datetime.utcnow().isoformat(), rating),
+                (phone, book_id, datetime.utcnow().isoformat(), rating, note),
             )
             await conn.commit()
         removed = await self.remove_want_for_read_book(phone, book_id)
@@ -536,17 +651,20 @@ class Store:
         phone: str,
         title: str,
         author: str | None = None,
+        read_note: str | None = None,
+        rating: int | None = None,
     ) -> bool:
         """Returns True if newly added, False if that custom title already exists."""
+        note = read_note.strip() if read_note and read_note.strip() else None
         async with self.connection() as conn:
             if await self.has_custom_read_title(phone, title):
                 return False
             await conn.execute(
                 """
-                INSERT INTO read_list_custom (user_phone, title, author, finished_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO read_list_custom (user_phone, title, author, finished_at, rating, read_note)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (phone, title, author, datetime.utcnow().isoformat()),
+                (phone, title, author, datetime.utcnow().isoformat(), rating, note),
             )
             await conn.commit()
         await self.remove_want_matching_title(phone, title)
@@ -579,7 +697,45 @@ class Store:
             await conn.commit()
         return removed
 
-    async def add_to_want_list(self, phone: str, book_id: int) -> str:
+    async def has_custom_want_title(self, phone: str, title: str) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT 1 FROM want_list_custom
+                WHERE user_phone = ? AND LOWER(title) = LOWER(?)
+                """,
+                (phone, title),
+            )
+            return await cur.fetchone() is not None
+
+    async def add_custom_want(
+        self,
+        phone: str,
+        title: str,
+        author: str | None = None,
+        want_note: str | None = None,
+    ) -> bool:
+        """Returns True if newly added, False if that custom title already exists."""
+        note = want_note.strip() if want_note and want_note.strip() else None
+        async with self.connection() as conn:
+            if await self.has_custom_want_title(phone, title):
+                return False
+            await conn.execute(
+                """
+                INSERT INTO want_list_custom (user_phone, title, author, added_at, want_note)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (phone, title, author, datetime.utcnow().isoformat(), note),
+            )
+            await conn.commit()
+        return True
+
+    async def add_to_want_list(
+        self,
+        phone: str,
+        book_id: int,
+        want_note: str | None = None,
+    ) -> str:
         """
         Returns:
             'added' — newly saved to want list
@@ -590,13 +746,14 @@ class Store:
             return "on_read_list"
         if await self.is_on_want_list(phone, book_id):
             return "already_want"
+        note = want_note.strip() if want_note and want_note.strip() else None
         async with self.connection() as conn:
             await conn.execute(
                 """
-                INSERT INTO want_list (user_phone, book_id)
-                VALUES (?, ?)
+                INSERT INTO want_list (user_phone, book_id, want_note)
+                VALUES (?, ?, ?)
                 """,
-                (phone, book_id),
+                (phone, book_id, note),
             )
             await conn.commit()
         return "added"

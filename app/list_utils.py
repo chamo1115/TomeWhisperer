@@ -30,6 +30,10 @@ def looks_like_list_request(user_msg: str) -> bool:
 
     if re.search(r"\b(list|show|display)\s+(my\s+)?(read|want|saved)", msg):
         return True
+    if re.search(r"\b(?:next|more|continue)\s+(?:read|want|page)\b", msg):
+        return True
+    if re.search(r"\b(?:read|want)\s+list\s+page\s+\d+\b", msg):
+        return True
     if re.search(r"\bcan you list\b", msg):
         return True
 

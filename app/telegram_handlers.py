@@ -6,7 +6,7 @@ import logging
 from typing import Any
 
 from app.graph import get_last_reply_parse_mode, run_agent
-from app.telegram_client import send_chat_action, send_message, user_id_from_chat
+from app.onboarding import normalize_telegram_start
 from app.telegram_format import plain_find_book_to_html
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,7 @@ async def process_telegram_update(update: dict[str, Any]) -> None:
 
     chat_id, text = parsed
     user_id = user_id_from_chat(chat_id)
+    text = normalize_telegram_start(text)
 
     try:
         await send_chat_action(chat_id, "typing")

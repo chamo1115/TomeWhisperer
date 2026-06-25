@@ -410,6 +410,10 @@ def looks_like_discuss_pick_question(user_msg: str) -> bool:
 def looks_like_discuss_content(user_msg: str) -> bool:
     """Message reads like Q&A about an existing pick — without requiring conversation context."""
     from app.find_book_context import parse_discuss_pick_ordinal
+    from app.intent_utils import looks_like_rec_request
+
+    if looks_like_rec_request(user_msg):
+        return False
 
     lower = user_msg.strip().lower()
     if not lower:
@@ -472,10 +476,14 @@ async def should_route_to_discuss(
     Stay on discuss across multi-turn Q&A until the user explicitly asks for another route.
     """
     from app.find_book_context import load_find_book_session, parse_discuss_pick_ordinal
+    from app.intent_utils import looks_like_rec_request
     from app.list_utils import looks_like_list_request
     from app.want_list_log import looks_like_batch_add_want
     from app.read_list_utils import looks_like_remove_read_request
     from app.want_list_utils import looks_like_remove_want_request
+
+    if looks_like_rec_request(user_msg):
+        return False
 
     if looks_like_list_request(user_msg):
         return False

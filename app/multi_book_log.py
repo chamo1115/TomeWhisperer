@@ -136,6 +136,15 @@ def resolve_book_titles(user_msg: str, entities: dict[str, Any]) -> list[str]:
 
 
 @dataclass
+class BatchReadEntry:
+    """One title to log, with optional per-book note and rating (M1.68 import)."""
+
+    fragment: str
+    read_note: str | None = None
+    rating: int | None = None
+
+
+@dataclass
 class BatchLogResult:
     logged_catalog: list[str] = field(default_factory=list)
     logged_custom: list[str] = field(default_factory=list)
@@ -143,6 +152,7 @@ class BatchLogResult:
     removed_from_want: list[str] = field(default_factory=list)
     unmatched: list[str] = field(default_factory=list)
     ambiguous: list[str] = field(default_factory=list)
+    notes_saved: int = 0
 
     def to_sync_outcome(self) -> BatchReadOutcome:
         return BatchReadOutcome(
@@ -155,13 +165,30 @@ class BatchLogResult:
 async def batch_log_reads(
     store: Store,
     phone: str,
-    titles: list[str],
+    titles: list[str] | None = None,
     *,
+    entries: list[BatchReadEntry] | None = None,
     sentiment: str | None = None,
+    max_entries: int | None = None,
 ) -> BatchLogResult:
-    rating = rating_from_sentiment(sentiment)
+    """Log multiple reads. Pass ``entries`` for per-book note/rating, or ``titles`` for legacy batch."""
+    cap = max_entries if max_entries is not None else MAX_BATCH_LOG
+    default_rating = rating_from_sentiment(sentiment)
+    if entries is not None:
+        work: list[BatchReadEntry] = entries[:cap]
+    elif titles is not None:
+        work = [
+            BatchReadEntry(fragment=t, rating=default_rating)
+            for t in titles[:cap]
+        ]
+    else:
+        work = []
+
     result = BatchLogResult()
-    for fragment in titles[:MAX_BATCH_LOG]:
+    for item in work:
+        fragment = item.fragment
+        read_note = item.read_note
+        rating = item.rating if item.rating is not None else default_rating
         title, author = parse_title_author(fragment)
         search_title = title or fragment
         matches = await store.search_books_by_title_author(
@@ -173,8 +200,10 @@ async def batch_log_reads(
             if await store.has_custom_read_title(phone, search_title):
                 result.already_on_list.append(search_title)
                 continue
-            await store.add_custom_read(phone, search_title, author)
+            await store.add_custom_read(phone, search_title, author, read_note=read_note, rating=rating)
             result.logged_custom.append(search_title)
+            if read_note and read_note.strip():
+                result.notes_saved += 1
             continue
 
         book = pick_best_match(search_title, matches, author)
@@ -183,21 +212,29 @@ async def batch_log_reads(
                 if await store.has_custom_read_title(phone, search_title):
                     result.already_on_list.append(search_title)
                     continue
-                await store.add_custom_read(phone, search_title, author)
+                await store.add_custom_read(phone, search_title, author, read_note=read_note, rating=rating)
                 result.logged_custom.append(search_title)
+                if read_note and read_note.strip():
+                    result.notes_saved += 1
                 continue
             result.ambiguous.append(search_title)
-            await store.add_custom_read(phone, search_title, author)
+            await store.add_custom_read(phone, search_title, author, read_note=read_note, rating=rating)
             result.logged_custom.append(f"{search_title} (custom — tell me author to link catalog)")
+            if read_note and read_note.strip():
+                result.notes_saved += 1
             continue
 
         if await store.is_on_read_list(phone, book["id"]):
             result.already_on_list.append(book["title"])
             continue
-        _added, removed_want = await store.add_to_read_list(phone, book["id"], rating=rating)
+        _added, removed_want = await store.add_to_read_list(
+            phone, book["id"], rating=rating, read_note=read_note
+        )
         if removed_want:
             result.removed_from_want.append(book["title"])
         result.logged_catalog.append(book["title"])
+        if read_note and read_note.strip():
+            result.notes_saved += 1
     return result
 
 

@@ -96,20 +96,46 @@ def looks_like_batch_add_want(user_msg: str, entities: dict | None = None) -> bo
 
 
 @dataclass
+class BatchWantEntry:
+    fragment: str
+    want_note: str | None = None
+
+
+@dataclass
 class BatchWantResult:
     added: list[str] = field(default_factory=list)
+    logged_custom: list[str] = field(default_factory=list)
     already_on_list: list[str] = field(default_factory=list)
     already_read: list[str] = field(default_factory=list)
     not_found: list[str] = field(default_factory=list)
+    notes_saved: int = 0
 
 
 async def batch_add_wants(
     store: Store,
     phone: str,
-    titles: list[str],
+    titles: list[str] | None = None,
+    *,
+    entries: list[BatchWantEntry] | None = None,
+    max_entries: int | None = None,
 ) -> BatchWantResult:
+    from app.list_match_utils import title_matches_query
+
+    cap = max_entries if max_entries is not None else MAX_BATCH_WANT
+    if entries is not None:
+        work = entries[:cap]
+    elif titles is not None:
+        work = [BatchWantEntry(fragment=t) for t in titles[:cap]]
+    else:
+        work = []
+
     result = BatchWantResult()
-    for fragment in titles[:MAX_BATCH_WANT]:
+    read_books = await store.get_read_list(phone)
+    read_titles = [b["title"] for b in read_books]
+
+    for item in work:
+        fragment = item.fragment
+        want_note = item.want_note
         title, author = parse_title_author(fragment)
         search_title = title or fragment
         matches = await store.search_books_by_title_author(
@@ -118,13 +144,33 @@ async def batch_add_wants(
             limit=8,
         )
         if not matches:
-            result.not_found.append(search_title)
+            if await store.has_custom_want_title(phone, search_title):
+                result.already_on_list.append(search_title)
+                continue
+            if any(title_matches_query(search_title, rt) for rt in read_titles):
+                result.already_read.append(search_title)
+                continue
+            await store.add_custom_want(phone, search_title, author, want_note=want_note)
+            result.logged_custom.append(search_title)
+            result.added.append(search_title)
+            if want_note and want_note.strip():
+                result.notes_saved += 1
             continue
         book = pick_best_match(search_title, matches, author)
         if book is None:
-            result.not_found.append(search_title)
+            if await store.has_custom_want_title(phone, search_title):
+                result.already_on_list.append(search_title)
+                continue
+            if any(title_matches_query(search_title, rt) for rt in read_titles):
+                result.already_read.append(search_title)
+                continue
+            await store.add_custom_want(phone, search_title, author, want_note=want_note)
+            result.logged_custom.append(search_title)
+            result.added.append(search_title)
+            if want_note and want_note.strip():
+                result.notes_saved += 1
             continue
-        status = await store.add_to_want_list(phone, book["id"])
+        status = await store.add_to_want_list(phone, book["id"], want_note=want_note)
         if status == "on_read_list":
             result.already_read.append(book["title"])
             continue
@@ -132,6 +178,8 @@ async def batch_add_wants(
             result.already_on_list.append(book["title"])
             continue
         result.added.append(book["title"])
+        if want_note and want_note.strip():
+            result.notes_saved += 1
     return result
 
 
@@ -161,7 +209,7 @@ async def batch_add_wants_by_ordinals(
         if not book:
             result.not_found.append(f"#{ord_num}")
             continue
-        status = await store.add_to_want_list(phone, book["id"])
+        status = await store.add_to_want_list(phone, book_id)
         if status == "on_read_list":
             result.already_read.append(book["title"])
             continue
@@ -202,5 +250,8 @@ def format_batch_want_reply(result: BatchWantResult, *, input_count: int) -> str
             if all(item.startswith("#") for item in result.not_found)
             else f"Not in catalog: {missing}."
         )
+    if result.notes_saved > 0:
+        noun = "book" if result.notes_saved == 1 else "books"
+        lines.append(f"Saved personal notes on {result.notes_saved} {noun}.")
     lines.append("Say *list my want list* to see everything saved.")
     return "\n".join(lines)

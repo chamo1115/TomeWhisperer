@@ -9,6 +9,7 @@ from app.recommend_notes import (
     build_catalog_recommend_out,
     ensure_recommendation_notes,
     ensure_why_blurb,
+    recommendation_has_numbered_picks,
     recommendation_has_why_sections,
     sanitize_blurb,
 )
@@ -96,3 +97,27 @@ def test_recommendation_has_why_sections_detects_stream():
         "   **About this book:** A man in a vast house.\n"
     )
     assert recommendation_has_why_sections(text, min_picks=1)
+
+
+def test_recommendation_has_numbered_picks():
+    numbered = (
+        "Intro line.\n\n"
+        "1. *Dune* by Frank Herbert\n"
+        "2. *Hyperion* by Dan Simmons\n"
+    )
+    assert recommendation_has_numbered_picks(numbered, min_picks=2)
+    unnumbered = (
+        "**Why I think you'll like this:** Great pick.\n"
+        "*Dune* by Frank Herbert\n"
+    )
+    assert not recommendation_has_numbered_picks(unnumbered, min_picks=1)
+
+
+def test_build_catalog_recommend_out_has_default_intro():
+    out = build_catalog_recommend_out(
+        [1],
+        [{"id": 1, "title": "Dune", "author": "Frank Herbert", "genres": "sci-fi"}],
+        read_titles=["The Martian"],
+    )
+    assert "think you'll like" in out.intro.lower()
+    assert "Martian" in out.intro

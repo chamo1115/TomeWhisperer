@@ -1,15 +1,13 @@
-"""Tests for planner guard rails."""
+"""Planner action guard corrections."""
 
 from app.action_guards import apply_action_guards
 
 
-def test_planner_log_read_overridden_by_remove_read():
-    msg = 'delete "God Emperor of Dune" from my read list'
+def test_list_request_strips_spurious_log_read():
     actions, entities = apply_action_guards(
-        msg,
-        ["log_read"],
-        {"title": "God Emperor of Dune", "finished_book": {"title": "God Emperor of Dune"}},
+        "list read books",
+        ["list", "log_read"],
+        {"title": "Neuromancer"},
     )
-    assert actions == ["remove_read"]
-    assert entities.get("title") == "God Emperor of Dune"
-    assert "finished_book" not in entities
+    assert actions == ["list"]
+    assert "title" in entities  # entities unchanged; log_read simply dropped

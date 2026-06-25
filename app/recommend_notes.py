@@ -196,6 +196,26 @@ def blurb_from_catalog(
     return f"{why}\n{ABOUT_HEADER} {about}"
 
 
+def recommendation_has_numbered_picks(text: str, *, min_picks: int = 1) -> bool:
+    """True when picks use the canonical ``1. *Title* by Author`` list format."""
+    if min_picks <= 0:
+        return True
+    pick_blocks = re.findall(
+        r"^\d+\.\s+\*[^*]+\*",
+        text,
+        flags=re.MULTILINE,
+    )
+    return len(pick_blocks) >= min_picks
+
+
+def recommendation_has_intro_before_picks(text: str) -> bool:
+    """True when prose appears before the first numbered pick."""
+    m = re.search(r"^\d+\.\s+\*", text, flags=re.MULTILINE)
+    if not m:
+        return bool(text.strip())
+    return bool(text[: m.start()].strip())
+
+
 def recommendation_has_why_sections(text: str, *, min_picks: int = 1) -> bool:
     """True when streamed/formatted prose includes a why-section per expected pick."""
     if min_picks <= 0:
@@ -245,7 +265,18 @@ def strip_llm_follow_up(text: str) -> str:
             break
         if _FOLLOW_UP_LINE_RE.match(last) or (
             last.endswith("?")
-            and re.search(r"tell me more|want more|should i add|#\d", last, re.I)
+            and re.search(
+                r"tell me more|want more|should i add|#\d|which number|same vein",
+                last,
+                re.I,
+            )
+        ):
+            lines.pop()
+            continue
+        if re.search(
+            r"want me to tell you more|more options in (?:the )?same vein",
+            last,
+            re.I,
         ):
             lines.pop()
             continue
@@ -259,6 +290,30 @@ def normalize_streamed_recommend_follow_up(text: str) -> str:
     if follow.lower() not in text.lower():
         text = text.rstrip() + "\n\n" + follow
     return text
+
+
+def default_recommendation_intro(
+    pick_count: int,
+    *,
+    read_titles: list[str] | None = None,
+    query_led: bool = False,
+    rec_want: str = "",
+) -> str:
+    """Short intro when the LLM stream omits one."""
+    if pick_count <= 0:
+        return ""
+    word = {1: "one", 2: "two", 3: "three"}.get(pick_count, str(pick_count))
+    ask = rec_want.strip()
+    if query_led and ask:
+        if len(ask) > 120:
+            ask = ask[:117].rstrip() + "…"
+        return f"Based on your request — {ask} — here are {word} picks I think you'll like:"
+    if read_titles:
+        return (
+            f"Based on what you've read (including *{read_titles[0]}*) and what you asked for, "
+            f"here are {word} picks I think you'll like:"
+        )
+    return f"Based on what you asked for, here are {word} picks I think you'll like:"
 
 
 def align_intro_with_pick_count(intro: str, pick_count: int) -> str:
@@ -345,14 +400,11 @@ def build_catalog_recommend_out(
     """Validated picks with personalized blurbs when streamed prose must be replaced."""
     by_id = {c["id"]: c for c in candidates}
     count = len(book_ids)
-    word = {1: "one", 2: "two", 3: "three"}.get(count, str(count))
-    read_hint = ""
-    if read_titles and not query_led:
-        read_hint = f" — shaped by books like *{read_titles[0]}*"
-    default_intro = (
-        f"I've picked {word} books that fit what you asked for{read_hint}."
-        if count
-        else ""
+    default_intro = default_recommendation_intro(
+        count,
+        read_titles=read_titles,
+        query_led=query_led,
+        rec_want=rec_want,
     )
     out = RecommendOut(
         intro=intro.strip() or default_intro,

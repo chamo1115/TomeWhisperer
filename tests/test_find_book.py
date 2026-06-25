@@ -85,6 +85,9 @@ def test_pronoun_not_extracted_as_title():
 def test_parse_ordinal():
     assert parse_find_book_ordinal("links for #2") == 2
     assert parse_find_book_ordinal("where can I get the second one") == 2
+    assert parse_find_book_ordinal("help me find number 2") == 2
+    assert parse_find_book_ordinal("help me find number two") == 2
+    assert parse_find_book_ordinal("where can I get no. 3") == 3
 
 
 def test_looks_like_find_book():
@@ -142,6 +145,37 @@ async def test_resolve_find_book_ordinal():
     assert target is not None
     assert target.title == "Dune"
     assert target.in_catalog is True
+
+
+@pytest.mark.asyncio
+async def test_resolve_find_book_number_ordinal():
+    from app.find_book_utils import resolve_find_book_target
+
+    class FakeStore:
+        async def get_last_recommendations(self, phone):
+            return [10, 20, 30]
+
+        async def get_books_by_ids(self, ids):
+            books = {
+                10: {"id": 10, "title": "Book One", "author": "A"},
+                20: {"id": 20, "title": "The Poisonwood Bible", "author": "Barbara Kingsolver"},
+                30: {"id": 30, "title": "Book Three", "author": "C"},
+            }
+            return [books[i] for i in ids if i in books]
+
+        async def search_books_by_title_author(self, *args, **kwargs):
+            return []
+
+        async def get_want_list(self, phone):
+            return []
+
+        async def get_read_list(self, phone):
+            return []
+
+    target = await resolve_find_book_target(FakeStore(), "+1", "help me find number 2")
+    assert target is not None
+    assert target.title == "The Poisonwood Bible"
+    assert target.author == "Barbara Kingsolver"
 
 
 @pytest.mark.asyncio

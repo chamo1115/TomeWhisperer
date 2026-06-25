@@ -6,6 +6,7 @@ from typing import Any
 
 from app.actions import prioritize_actions
 from app.intent_utils import looks_like_add_want_request
+from app.list_utils import looks_like_list_request
 from app.read_list_utils import infer_remove_read_entities, looks_like_remove_read_request
 from app.title_list_parse import parse_title_list_from_add_message
 from app.want_list_utils import infer_remove_want_entities, looks_like_remove_want_request
@@ -22,6 +23,11 @@ def apply_action_guards(
     """
     entities = dict(entities or {})
     actions = list(actions)
+
+    if looks_like_list_request(user_msg):
+        actions = [a for a in actions if a not in ("log_read", "add_want", "remove_read", "remove_want")]
+        if "list" not in actions:
+            actions.insert(0, "list")
 
     if looks_like_remove_read_request(user_msg):
         actions = [a for a in actions if a != "log_read"]

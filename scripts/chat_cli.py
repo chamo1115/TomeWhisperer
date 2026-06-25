@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import select
 import sys
 from pathlib import Path
 
@@ -20,9 +21,44 @@ from app.graph import run_agent
 from app.reranker import reranker_enabled, warmup_reranker
 from app.streaming import TerminalReplyStream
 
+_PROMPT_SESSION = None
+
 
 def _streaming_enabled() -> bool:
     return os.getenv("STREAM", "1").lower() not in ("0", "false", "no", "off")
+
+
+def _flush_pending_stdin() -> None:
+    """Discard keystrokes pasted while models were loading (before first prompt)."""
+    if not sys.stdin.isatty():
+        return
+    fd = sys.stdin.fileno()
+    while True:
+        ready, _, _ = select.select([fd], [], [], 0)
+        if not ready:
+            break
+        if not os.read(fd, 65536):
+            break
+
+
+async def _read_user_message() -> str:
+    """
+    Read one user turn.
+
+    Uses prompt_toolkit async API so multiline paste stays intact and we do not
+    nest asyncio.run() inside chat_cli's existing event loop.
+    """
+    global _PROMPT_SESSION
+
+    if not sys.stdin.isatty():
+        return sys.stdin.readline().strip()
+
+    if _PROMPT_SESSION is None:
+        from prompt_toolkit import PromptSession
+
+        _PROMPT_SESSION = PromptSession()
+
+    return (await _PROMPT_SESSION.prompt_async("You: ")).strip()
 
 
 async def main() -> None:
@@ -43,12 +79,14 @@ async def main() -> None:
     warmup_embedding_model()
     if reranker_enabled():
         warmup_reranker()
+    _flush_pending_stdin()
     print("Ready.")
-    print("Commands: quit | exit | Ctrl+C\n")
+    print("Commands: quit | exit | Ctrl+C")
+    print("Tip: paste multiple titles (one per line), then press Enter once to send.\n")
 
     while True:
         try:
-            user_msg = input("You: ").strip()
+            user_msg = await _read_user_message()
         except (EOFError, KeyboardInterrupt):
             print("\nBye!")
             break

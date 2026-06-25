@@ -58,6 +58,17 @@ def test_read_log_message_when_removed_from_want():
     assert "removed it from your want list" in msg
 
 
+def test_read_log_only_log_nudges_recommend_not_find():
+    msg = format_single_read_reply(
+        "The Martian",
+        "Andy Weir",
+        outcome=ReadLogOutcome(newly_added=True),
+        only_log=True,
+    )
+    assert "what should i read next" in msg.lower()
+    assert "find next" not in msg.lower()
+
+
 @pytest.mark.asyncio
 async def test_read_removes_want_by_title_not_only_id(test_store):
     """Different catalog editions of the same title should not stay on want list."""

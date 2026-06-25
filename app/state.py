@@ -6,7 +6,7 @@ from typing import Any, Literal, TypedDict
 
 from app.llm import RecommendOut
 
-Intent = Literal["rec", "add_read", "add_want", "list", "help", "discuss", "find_book"]
+Intent = Literal["rec", "add_read", "add_want", "list", "help", "discuss", "find_book", "welcome"]
 
 
 class AgentState(TypedDict, total=False):

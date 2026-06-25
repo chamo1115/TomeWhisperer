@@ -209,7 +209,7 @@ async def test_recommend_node_rerank_locked_streams_explanation(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_recommend_node_rerender_emits_single_reply(monkeypatch):
-    """Failed validation clears the live draft before catalog rerender."""
+    """Failed validation buffers the draft, then emits one catalog-formatted reply."""
     from app.nodes import recommend as recommend_mod
     from app.streaming import TerminalReplyStream
 
@@ -262,4 +262,55 @@ async def test_recommend_node_rerender_emits_single_reply(monkeypatch):
     assert state.get("stream_rerendered") is True
     assert "Bad LLM draft." not in stream.full_reply
     assert "1. *The Martian* by Andy Weir" not in stream.full_reply
-    assert "I've picked" in stream.full_reply
+    assert "think you'll like" in stream.full_reply
+
+
+@pytest.mark.asyncio
+async def test_rerank_locked_prose_draft_not_flashed_before_catalog_format(monkeypatch):
+    """Compound-style explain stream (no numbered list) emits one formatted reply only."""
+    from app.nodes import recommend as recommend_mod
+    from app.streaming import TerminalReplyStream
+
+    draft = (
+        "Unsheltered by Barbara Kingsolver\n\n"
+        "**Why I think you'll like this:** If you enjoyed Demon Copperhead…\n"
+    )
+
+    async def fake_explain_stream(*_args, **_kwargs):
+        yield draft
+
+    async def fake_context(*_args, **_kwargs):
+        return ""
+
+    monkeypatch.setattr(recommend_mod, "build_recommend_context", fake_context)
+    monkeypatch.setattr(recommend_mod, "explain_recommendations_stream", fake_explain_stream)
+
+    class FakeStore:
+        async def get_prior_recommended_books(self, _phone):
+            return []
+
+    recommend_mod.store = FakeStore()
+
+    stream = TerminalReplyStream(enabled=True)
+    state = await recommend_mod.recommend_node(
+        {
+            "phone": "+1",
+            "user_msg": "I just finished Demon Copperhead. What should I read next?",
+            "action_plan": ["recommend", "log_read"],
+            "read_list": [],
+            "prior_recommended_books": [],
+            "entities": {"rec_want": "", "rec_avoid": ""},
+            "rerank_locked": True,
+            "candidate_books": [
+                {"id": 1, "title": "Unsheltered", "author": "Barbara Kingsolver"},
+                {"id": 2, "title": "The Poisonwood Bible", "author": "Barbara Kingsolver"},
+                {"id": 3, "title": "The monsters of Templeton", "author": "Lauren Groff"},
+            ],
+            "stream": stream,
+        }
+    )
+
+    assert state.get("stream_rerendered") is True
+    assert "1. *Unsheltered* by Barbara Kingsolver" in stream.full_reply
+    assert "here are three picks" in stream.full_reply
+    assert "Unsheltered by Barbara Kingsolver\n\n**Why" not in stream.full_reply

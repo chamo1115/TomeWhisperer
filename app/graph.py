@@ -86,6 +86,7 @@ async def run_agent(
 ) -> str:
     from app.context import build_conversation_context
     from app.observability import detect_feedback, feedback_acknowledgment
+    from app.onboarding import normalize_telegram_start
     from app.store import Store
 
     db = Store()
@@ -95,6 +96,7 @@ async def run_agent(
     _last_reply_parse_mode = None
     total_start = time.perf_counter()
 
+    user_msg = normalize_telegram_start(user_msg.strip())
     feedback_label = detect_feedback(user_msg)
     if feedback_label:
         flagged_id = await db.flag_last_interaction_feedback(phone, feedback_label)

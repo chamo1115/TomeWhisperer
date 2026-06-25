@@ -11,6 +11,7 @@ from app.formatting import (
     format_recommendations,
     stream_recommendations,
 )
+from app.list_display import format_paginated_list, list_page_profile_update, resolve_list_page
 from app.list_utils import resolve_list_target
 from app.llm import discuss_recommendations, discuss_recommendations_stream
 from app.purchase_links import (
@@ -21,6 +22,7 @@ from app.purchase_links import (
 from app.book_match import pick_best_match
 from app.list_sync import ReadLogOutcome, format_batch_read_reply, format_single_read_reply
 from app.multi_book_log import batch_log_reads, resolve_book_titles
+from app.onboarding import MAX_IMPORT_TITLES, mark_welcome_sent, render_welcome
 from app.pending import clear_pending_log_read, set_pending_log_read
 from app.read_log import infer_finished_title
 from app.list_match_utils import title_matches_query
@@ -52,7 +54,7 @@ You can tell me:
 • Log several reads at once — e.g. "I read Dune, The Martian, and Siddhartha"
 • "remove Dune from read list" — delete a logged book
 
-If I miss the mark, reply *wrong* or *bad rec* and I'll flag that turn for review."""
+Ask *what should I read next?* when you want picks, or tell me a mood or genre."""
 
 
 def _stream(state: AgentState) -> ReplyStream:
@@ -77,6 +79,220 @@ def _emit(stream: ReplyStream, text: str) -> str:
         stream.emit_message(text)
         return stream.full_reply
     return text
+
+
+async def _run_welcome(state: AgentState, store: Store) -> str | None:
+    variant = (state.get("entities") or {}).get("welcome_variant", "default")
+    if variant not in ("default", "returning"):
+        variant = "default"
+    if variant == "default":
+        await mark_welcome_sent(store, state["phone"])
+    text = render_welcome(variant)
+    return _emit(_stream(state), text)
+
+
+async def _run_import_reads(state: AgentState, store: Store) -> str | None:
+    entities = state.get("entities") or {}
+    titles = entities.get("import_titles") or []
+    truncated = bool(entities.get("import_truncated"))
+    raw_entries = entities.get("import_entries")
+    if not titles:
+        return _emit(
+            _stream(state),
+            "I couldn't parse any titles to import — try one title per line.",
+        )
+
+    from app.multi_book_log import BatchReadEntry
+
+    entries: list[BatchReadEntry] | None = None
+    if raw_entries:
+        entries = [
+            BatchReadEntry(
+                fragment=str(row.get("fragment") or ""),
+                read_note=row.get("read_note"),
+            )
+            for row in raw_entries
+            if row.get("fragment")
+        ]
+
+    result = await batch_log_reads(
+        store,
+        state["phone"],
+        titles=titles if entries is None else None,
+        entries=entries,
+        max_entries=MAX_IMPORT_TITLES,
+    )
+    added = len(result.logged_catalog) + len(result.logged_custom)
+    parsed_count = len(entries) if entries else len(titles)
+    skipped_count = len(result.already_on_list)
+    if added == 0 and result.already_on_list:
+        return _emit(
+            _stream(state),
+            "Those books are already on your read list.",
+        )
+
+    text = render_welcome(
+        "after_import",
+        count=added,
+        list_type="read",
+        parsed_count=parsed_count if parsed_count != added else None,
+        skipped_count=skipped_count,
+        notes_count=result.notes_saved,
+        custom_count=len(result.logged_custom),
+        custom_titles=result.logged_custom,
+        truncated=truncated and added > 0,
+    )
+    if result.already_on_list:
+        skipped = ", ".join(f"*{t}*" for t in result.already_on_list)
+        text += f" Already on your read list (skipped): {skipped}."
+    return _emit(_stream(state), text)
+
+
+async def _run_import_wants(state: AgentState, store: Store) -> str | None:
+    entities = state.get("entities") or {}
+    titles = entities.get("import_titles") or []
+    truncated = bool(entities.get("import_truncated"))
+    raw_entries = entities.get("import_entries")
+    if not titles:
+        return _emit(
+            _stream(state),
+            "I couldn't parse any titles to import — try one title per line.",
+        )
+
+    from app.want_list_log import BatchWantEntry
+
+    entries: list[BatchWantEntry] | None = None
+    if raw_entries:
+        entries = [
+            BatchWantEntry(
+                fragment=str(row.get("fragment") or ""),
+                want_note=row.get("read_note"),
+            )
+            for row in raw_entries
+            if row.get("fragment")
+        ]
+
+    result = await batch_add_wants(
+        store,
+        state["phone"],
+        titles if entries is None else None,
+        entries=entries,
+        max_entries=MAX_IMPORT_TITLES,
+    )
+    added = len(result.added)
+    parsed_count = len(entries) if entries else len(titles)
+    text = render_welcome(
+        "after_import",
+        count=added,
+        list_type="want",
+        parsed_count=parsed_count if parsed_count != added else None,
+        skipped_count=len(result.already_on_list) + len(result.already_read),
+        notes_count=result.notes_saved,
+        custom_count=len(result.logged_custom),
+        custom_titles=result.logged_custom,
+        truncated=truncated and added > 0,
+    )
+    if result.already_read:
+        skipped = ", ".join(f"*{t}*" for t in result.already_read)
+        text += f" Already on your read list (skipped): {skipped}."
+    if result.already_on_list:
+        skipped = ", ".join(f"*{t}*" for t in result.already_on_list)
+        text += f" Already on your want list (skipped): {skipped}."
+    return _emit(_stream(state), text)
+
+
+async def _run_import_both(state: AgentState, store: Store) -> str | None:
+    """Import read and want sections from a single combined Notes paste."""
+    entities = state.get("entities") or {}
+    read_raw = entities.get("import_read_entries") or []
+    want_raw = entities.get("import_want_entries") or []
+    truncated = bool(entities.get("import_truncated"))
+
+    if not read_raw and not want_raw:
+        return _emit(
+            _stream(state),
+            "I couldn't parse any titles to import — try one title per line.",
+        )
+
+    from app.multi_book_log import BatchReadEntry
+    from app.want_list_log import BatchWantEntry
+
+    read_entries = [
+        BatchReadEntry(
+            fragment=str(row.get("fragment") or ""),
+            read_note=row.get("read_note"),
+        )
+        for row in read_raw
+        if row.get("fragment")
+    ]
+    want_entries = [
+        BatchWantEntry(
+            fragment=str(row.get("fragment") or ""),
+            want_note=row.get("read_note"),
+        )
+        for row in want_raw
+        if row.get("fragment")
+    ]
+
+    parts: list[str] = []
+
+    if read_entries:
+        read_result = await batch_log_reads(
+            store,
+            state["phone"],
+            entries=read_entries,
+            max_entries=MAX_IMPORT_TITLES,
+        )
+        read_added = len(read_result.logged_catalog) + len(read_result.logged_custom)
+        if read_added > 0 or read_result.already_on_list:
+            read_text = render_welcome(
+                "after_import",
+                count=read_added,
+                list_type="read",
+                parsed_count=len(read_entries) if len(read_entries) != read_added else None,
+                skipped_count=len(read_result.already_on_list),
+                notes_count=read_result.notes_saved,
+                custom_count=len(read_result.logged_custom),
+                custom_titles=read_result.logged_custom,
+                truncated=truncated and read_added > 0,
+            )
+            if read_result.already_on_list:
+                skipped = ", ".join(f"*{t}*" for t in read_result.already_on_list)
+                read_text += f" Already on your read list (skipped): {skipped}."
+            parts.append(read_text)
+
+    if want_entries:
+        want_result = await batch_add_wants(
+            store,
+            state["phone"],
+            entries=want_entries,
+            max_entries=MAX_IMPORT_TITLES,
+        )
+        want_added = len(want_result.added)
+        if want_added > 0 or want_result.already_on_list or want_result.already_read:
+            want_text = render_welcome(
+                "after_import",
+                count=want_added,
+                list_type="want",
+                parsed_count=len(want_entries) if len(want_entries) != want_added else None,
+                skipped_count=len(want_result.already_on_list) + len(want_result.already_read),
+                notes_count=want_result.notes_saved,
+                custom_count=len(want_result.logged_custom),
+                custom_titles=want_result.logged_custom,
+                truncated=truncated and want_added > 0,
+            )
+            if want_result.already_read:
+                skipped = ", ".join(f"*{t}*" for t in want_result.already_read)
+                want_text += f" Already on your read list (skipped): {skipped}."
+            if want_result.already_on_list:
+                skipped = ", ".join(f"*{t}*" for t in want_result.already_on_list)
+                want_text += f" Already on your want list (skipped): {skipped}."
+            parts.append(want_text)
+
+    if not parts:
+        return _emit(_stream(state), "Those books are already on your lists.")
+
+    return _emit(_stream(state), " ".join(parts))
 
 
 async def _run_recommend(state: AgentState, store: Store) -> str | None:
@@ -279,31 +495,38 @@ async def _run_list(state: AgentState, store: Store) -> str | None:
     phone = state["phone"]
     entities = state.get("entities", {})
     list_target = resolve_list_target(state["user_msg"], entities)
-    lines: list[str] = []
+    page = int(entities.get("list_page") or 1)
+
+    user = await store.get_or_create_user(phone)
+    profile: dict = dict(user.get("profile_json") or {})
+    profile.update(list_page_profile_update(list_target, page))
+    await store.update_profile(phone, profile)
+
+    sections: list[str] = []
 
     if list_target in ("want", "both"):
         want = await store.get_want_list(phone)
-        lines.append("*Your Want List*")
-        if want:
-            for b in want:
-                lines.append(f"- {b['title']} by {b['author']}")
-        else:
-            lines.append("- (empty — say 'add first' after a recommendation)")
+        want_text, page = format_paginated_list(
+            want,
+            heading="*Your Want List*",
+            page=page,
+            list_kind="want",
+            empty_line="- (empty — say 'add first' after a recommendation)",
+        )
+        sections.append(want_text)
 
     if list_target in ("read", "both"):
-        if lines:
-            lines.append("")
         read = await store.get_read_list(phone)
-        lines.append("*Books You've Read*")
-        if read:
-            for b in read[:30]:
-                lines.append(f"- {b['title']} by {b['author']}")
-        else:
-            lines.append(
-                '- (empty — log books with e.g. "I finished The Martian, loved it")'
-            )
+        read_text, page = format_paginated_list(
+            read,
+            heading="*Books You've Read*",
+            page=page,
+            list_kind="read",
+            empty_line='- (empty — log books with e.g. "I finished The Martian, loved it")',
+        )
+        sections.append(read_text)
 
-    text = "\n".join(lines)
+    text = "\n\n".join(sections)
     if _stream(state).enabled:
         return _stream_lines(_stream(state), text)
     return _emit(_stream(state), text)
@@ -764,6 +987,10 @@ async def run_action_plan(state: AgentState, store: Store) -> tuple[str, dict[st
             "remove_want": _run_remove_want,
             "remove_read": _run_remove_read,
             "log_read": _run_log_read,
+            "welcome": _run_welcome,
+            "import_reads": _run_import_reads,
+            "import_wants": _run_import_wants,
+            "import_both": _run_import_both,
         }.get(action)
         if not handler:
             continue

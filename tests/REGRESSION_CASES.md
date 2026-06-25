@@ -10,7 +10,8 @@ Living catalog of **real** inputs and expected outcomes from beta sessions, CLI 
 pytest tests/test_retrieve_pipeline.py tests/test_rec_dedupe.py tests/test_golden_transcripts.py tests/test_discuss_utils.py tests/test_taste.py \
   tests/test_observability.py tests/test_rec_constraints.py tests/test_list_remove.py \
   tests/test_p0.py tests/test_e2e.py tests/test_find_book.py tests/test_find_book_context.py \
-  tests/test_rec_query_decompose.py tests/test_recommend_notes.py tests/test_reranker.py -q
+  tests/test_rec_query_decompose.py tests/test_recommend_notes.py tests/test_reranker.py \
+  tests/test_onboarding_import.py tests/test_onboarding.py tests/test_list_display.py tests/test_chat_cli_input.py tests/test_read_note_store.py tests/test_welcome_routing.py -q
 ```
 
 **CLI routing smoke (Suite 1 heuristics, no Ollama):**
@@ -18,6 +19,32 @@ pytest tests/test_retrieve_pipeline.py tests/test_rec_dedupe.py tests/test_golde
 ```bash
 python scripts/verify_suite1_routing.py
 ```
+
+**Full suite (all automated guards + M1.68):**
+
+```bash
+pytest -q
+```
+
+---
+
+## Milestone index (master map)
+
+Use this table for end-to-end replays. Each row links to `TW-REG-###` cases below and/or a **Suite** playbook.
+
+| Milestone | Scope | TW-REG IDs | Manual suite |
+|-----------|--------|------------|--------------|
+| **M1** — Core graph (log, rec, list, want) | P0 routing, compound actions, list CRUD | 001–006, 020–031, 032–036 | README acceptance |
+| **M1.5** — Rec engine | Work dedupe, read-list filter, top-10 pool | 037–039c, 046–049 | — |
+| **M1.6** — Hybrid retrieval + query-led rec | Decomposer, why-blurbs, session recs | 062–065, 067–068, 070–078 | **Suite 1–3** |
+| **M1.69** — `find_book` + acquisition links | On-demand Libby/Kindle/Audible links | 069 | Suite 1 (pronoun find) |
+| **M1.68 P1** — Welcome module | Copy variants (`default`, `returning`, `after_import`) | 094, 101 | — |
+| **M1.68 P2** — `read_note` / `want_note` schema | DB columns, batch import persistence | 084, 090, 100 | — |
+| **M1.68 P3** — Welcome routing | `hi` / `/start` vs log/find/rec/list | 094–099, 102–103 | **Suite 5** |
+| **M1.68 P4–5** — Paste import | Notes checklists, annotated lines, combined sections | 079–093, 104–108 | **Suite 4** |
+| **M1.68 gate** — Cross-milestone regression | Must not break after import work | R1–R7 (below) | Suite 4 step 4H–4I |
+
+**Open / deferred (documented, not yet implemented):** TW-REG-008/009 (multi-book log), Phase 6 Goodreads CSV, Phase 7 chat `log_read` notes, Phase 8 Whisper variant, Q8 sentiment→rating matrix.
 
 ---
 
@@ -295,8 +322,8 @@ python scripts/verify_suite1_routing.py
 | **user_input** | `List my read books` |
 | **routing_decision** | `["list"]`; `list_target`: read |
 | **graph_path** | `intake → update` |
-| **bot_response** | `*Books You've Read*` (or equivalent); titles from DB — **not** LLM memory essay |
-| **automated_test** | `test_golden_routing`, `test_plain_list_still_works` |
+| **bot_response** | `*Books You've Read*`; `title by author` lines only — **no** `read_note` text; footer `N books total` (or `Showing 1–100 of N` when >100); say `next read books` for page 2 |
+| **automated_test** | `test_golden_routing`, `test_plain_list_still_works`, `tests/test_list_display.py` |
 
 ---
 
@@ -317,12 +344,13 @@ python scripts/verify_suite1_routing.py
 
 | Field | Value |
 |-------|-------|
-| **source** | README acceptance; `test_us4_list_want` |
+| **source** | README acceptance; CLI `+15559999022`–`+15559999025`; `test_us4_list_want` |
 | **status** | `fixed` |
-| **user_input** | `list` (with want items in DB) |
-| **routing_decision** | `["list"]` |
-| **bot_response** | `Want List`; shows saved titles |
-| **automated_test** | `test_us4_list_want` |
+| **user_input** | `list my want list` / `list my want to read books` |
+| **routing_decision** | `["list"]`; `list_target`: want or both |
+| **bot_response** | `*Your Want List*`; `title by author` only — **no** `want_note` text; pagination same as TW-REG-020 |
+| **observed_failure** | `name 'resolve_list_page' is not defined` when listing wants (missing import in `intake.py`) — fixed 2026-06-18 |
+| **automated_test** | `test_us4_list_want`, `tests/test_list_display.py` |
 
 ---
 
@@ -726,8 +754,8 @@ python scripts/verify_suite1_routing.py
 |--------|-------|--------|
 | **open** | 5 | TW-REG-008/009, 015, 021, 043, 044 |
 | **partial** | 5+ | TW-REG-003, 007, 042, 045, 075 (catalog) |
-| **fixed** | 30+ | Keep pytest green (TW-REG-070–078 Suite 1/2 fixes) |
-| **guard** | 12+ | Heuristic/unit only — add e2e where marked |
+| **fixed** | 50+ | Includes TW-REG-070–078 (Suite 1/2), TW-REG-079–108 (M1.68 Phases 1–5) |
+| **guard** | 15+ | Heuristic/unit only — add e2e where marked |
 
 ---
 
@@ -740,6 +768,8 @@ These are in `docs/PRODUCT_ROADMAP.md` but **not** yet real test rows:
 - Catalog backfill auto vs manual queue — after P1.2  
 - **Decomposer region extraction hygiene** — `setting_regions` blob duplicates full query text (noisy BM25); post–friend-test — see `docs/PRODUCT_ROADMAP.md` § M1.6 validation backlog  
 - **Niche catalog coverage gaps** — thin Asia rom-com / Latin America thriller in 15k OL; expand catalog after friend testing validates use cases (M1.75d+ / `missing_books`)  
+
+- **Q8 sentiment→rating matrix** — `docs/M1_68_ONBOARDING.md` Phase 5 (not implemented): loved→5, pretty good→4, DNF→2, ambiguous→NULL  
 
 When implemented, add a new `TW-REG-###` with `source: post-implementation verification` and link the pytest.
 
@@ -755,6 +785,8 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 | 2026-05-26 | **Session rec layer:** TW-REG-046–049 refined rec routing, session prior exclusion, work_match anthology dedupe, min 2 picks |
 | 2026-06-18 | **CLI playtest fixes:** TW-REG-062–065 (title split, rec refinement routing, follow-up voice, why+named-title discuss) |
 | 2026-06-18 | **Suite 1/2 playtest:** TW-REG-070–078 — discuss ordinal focus → pronoun find_book; pick format Q→discuss; book N→discuss; query-led explain; my-reads anchor fix; rec streaming; manual suites in Category H |
+| 2026-06-18 | **M1.68 Phase 4 playtest:** TW-REG-079–093 + Suite 4 — iPhone Notes import (read/want/combined), checklist parsing, custom want rows, notes capture, list pagination, intake routing fixes; CLI `+15559999020`–`+15559999025` |
+| 2026-06-18 | **M1.68 Phases 1–3 + 5 completion:** TW-REG-094–108 + Suite 5 — welcome routing, cold-start rec, empty list, Elisa-style parsers, full-scale `import_both` golden (`+15559999025`), post-import rec, duplicate skip |
 
 ---
 
@@ -908,6 +940,503 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 | **user_input** | `help me find The Martian` / `where can I get #2?` |
 | **bot_response** | Grouped links: Free/library · Buy/ebooks · Audiobooks; prototype disclaimer; **no** links auto-appended on recommend replies |
 | **automated_test** | `tests/test_find_book.py`, `tests/test_acquisition_links.py` |
+
+---
+
+## Category I — M1.68 onboarding & import (Phases 1–5)
+
+Covers welcome (P1/P3), `read_note`/`want_note` store (P2), paste import (P4), and annotated Notes parsing (P5). **TW-REG-094–108** + **TW-REG-079–093**; cross-refs **TW-REG-004**, **020**, **022**. CLI playtest phones: `+15559999020`–`+15559999025` (2026-06-18).
+
+### Suite 5 — Welcome & first contact (M1.68 Phase 3)
+
+**Setup:** Fresh phone (no prior interactions, no reads).
+
+| Step | User says | Expected route | Pass criteria |
+|------|-----------|----------------|---------------|
+| 5A | `hi` | `welcome` | Full capability menu (Import, Recommend, Discuss, Find, Whisper) |
+| 5B | `/start` or `/start@TomeWhispererBot` | `welcome` | Same as 5A; `onboarding_welcome_sent_at` set in profile |
+| 5C | `I finished The Martian` (same session, fresh phone) | `log_read` | **Not** welcome — book logged |
+| 5D | `help me find Dune` (fresh phone) | `find_book` | Acquisition links — **not** welcome |
+| 5E | `what should I read next?` (cold start, empty reads) | `recommend` | Rec picks — **not** welcome or discuss |
+| 5F | `books I've read` (empty DB) | `list` | Empty read list; titles only — no notes |
+| 5G | `/start` (returning user, welcome already sent) | `welcome` (`returning`) | Short ack: `Welcome back — paste a list…` |
+| 5H | `hi` (returning user) | planner path | **Not** welcome again — normal planner |
+
+**Automated guards:** `tests/test_welcome_routing.py`, `tests/test_onboarding.py`
+
+---
+
+### M1.68 cross-milestone regression gate (run after any import change)
+
+From `docs/M1_68_ONBOARDING.md` § Regression suite — maps to existing TW-REG cases:
+
+| # | Scenario | User input | Expected | TW-REG |
+|---|----------|------------|----------|--------|
+| R1 | Compound log + rec | `I finished Dune. What should I read next?` | `log_read` + `recommend` | 002, 091 |
+| R2 | Discuss after rec | `Why the first one?` | `discuss` | 031, 010 |
+| R3 | find_book | `help me find The Martian` | Grouped acquisition links | 069, 098 |
+| R4 | add_want ordinal | After rec → `add first` | Want list +1 | 023 |
+| R5 | List commands | `want list`, `books I've read` | Titles only — **no notes** | 020, 022, 084 |
+| R6 | Pending log_read | Ambiguous title → author reply | Completes `log_read` | 034 |
+| R7 | remove read/want | `remove Dune from read list` | Row removed | 024, 027 |
+
+---
+
+### TW-REG-094 — Fresh user `hi` → welcome capability menu (M1.68 P3)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · welcome |
+| **source** | M1.68 Phase 3 matrix; CLI `+15559999025`; `tests/test_welcome_routing.py` |
+| **status** | `fixed` |
+| **user_input** | `hi` |
+| **prerequisites** | Fresh phone; no prior interactions |
+| **routing_decision** | `["welcome"]`; `welcome_variant`: `default` |
+| **graph_path** | `intake → update` |
+| **bot_response** | Menu lists **Import**, **Recommend**, **Discuss**, **Find**, **Whisper** |
+| **agent_outputs** | `onboarding_welcome_sent_at` set after reply |
+| **automated_test** | `test_intake_routes_hi_to_welcome`, `test_run_welcome_default_marks_sent` |
+
+---
+
+### TW-REG-095 — `/start` on Telegram normalizes to welcome (M1.68 P3)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · welcome |
+| **source** | M1.68 Phase 3; `tests/test_welcome_routing.py` |
+| **status** | `fixed` |
+| **user_input** | `/start` or `/start@TomeWhispererBot` |
+| **routing_decision** | `["welcome"]` on fresh user |
+| **bot_response** | Full capability menu (same as TW-REG-094) |
+| **automated_test** | `test_is_start_command`, `test_normalize_telegram_start` |
+
+---
+
+### TW-REG-096 — Returning user `/start` → short welcome ack (M1.68 P3)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · welcome |
+| **source** | M1.68 Phase 3; `tests/test_welcome_routing.py` |
+| **status** | `fixed` |
+| **user_input** | `/start` |
+| **prerequisites** | `onboarding_welcome_sent_at` already in profile |
+| **routing_decision** | `["welcome"]`; `welcome_variant`: `returning` |
+| **bot_response** | `Welcome back — paste a list, ask for a recommendation, or say *help* for more.` |
+| **automated_test** | `test_intake_returning_start_short_ack`, `test_run_welcome_returning_is_short` |
+
+---
+
+### TW-REG-097 — Returning user `hi` does not re-show welcome (M1.68 P3)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · welcome |
+| **source** | M1.68 Phase 3 exit criteria |
+| **status** | `fixed` |
+| **user_input** | `hi` |
+| **prerequisites** | Returning user (`welcome_sent` flag set) |
+| **routing_decision** | Planner path — **not** `welcome` |
+| **automated_test** | `test_resolve_welcome_returning_hi_falls_through`, `test_intake_returning_hi_uses_planner` |
+
+---
+
+### TW-REG-098 — `help me find Dune` beats welcome on fresh phone (M1.68 P3)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · routing priority |
+| **source** | M1.68 Phase 3; `tests/test_welcome_routing.py` |
+| **status** | `fixed` |
+| **user_input** | `help me find Dune` |
+| **prerequisites** | Fresh phone |
+| **routing_decision** | `["find_book"]` — **not** `welcome` |
+| **automated_test** | `test_intake_find_book_not_welcome` |
+
+---
+
+### TW-REG-099 — `I finished The Martian` beats welcome on fresh phone (M1.68 P3)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · routing priority |
+| **source** | M1.68 Phase 3; `tests/test_welcome_routing.py` |
+| **status** | `fixed` |
+| **user_input** | `I finished The Martian` |
+| **prerequisites** | Fresh phone |
+| **routing_decision** | `["log_read"]` — **not** `welcome` |
+| **automated_test** | `test_intake_finished_book_not_welcome` |
+
+---
+
+### TW-REG-100 — `read_note` / `want_note` persisted on catalog + custom rows (M1.68 P2)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · store |
+| **source** | M1.68 Phase 2; annotated import playtest |
+| **status** | `fixed` |
+| **user_input** | Import paste with per-line notes |
+| **agent_outputs** | `read_note` / `want_note` columns populated on catalog + custom rows |
+| **bot_response** | List commands show **titles only** |
+| **automated_test** | `tests/test_read_note_store.py` |
+
+---
+
+### TW-REG-101 — `after_import` confirmation template (M1.68 P1)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · copy |
+| **source** | M1.68 Phase 1; live import sessions `+15559999022`–`+15559999025` |
+| **status** | `fixed` |
+| **bot_response** | `Added N book(s)…`; optional custom-catalog line; `Saved personal notes on N books.`; optional parsed/skipped counts |
+| **automated_test** | `tests/test_onboarding.py::test_after_import_delegates_to_confirmation` |
+
+---
+
+### Suite 4 — Import & list (M1.68 Phases 4–5)
+
+**Setup:** Fresh phone per session or clear lists between major paste tests.
+
+| Step | User says / pastes | Expected route | Pass criteria |
+|------|-------------------|----------------|---------------|
+| 4A | `Dune`<br>`The Martian`<br>`Project Hail Mary` | `import_reads` | 3 on read list; count confirmation |
+| 4B | `To read: Dune, Hyperion, Foundation` | `import_wants` | 3 on want list (catalog or custom) |
+| 4C | `WANT TO READ` + 5× `- [ ] Title by Author` | `import_wants` | 5 want rows; **no** spurious `TO READ` title |
+| 4D | `HAVE READ` + 5× `- [x] Title by Author` (some with `- note`) | `import_reads` | Titles clean; notes saved; not shown on list |
+| 4E | `HAVE READ` + `[x]` lines + `WANT TO READ` + `[ ]` lines in **one message** | `import_both` | Both lists updated; dual confirmation in one reply |
+| 4F | `list my read books` after 40+ reads | `list` | Pagination footer; `N books total` |
+| 4G | `list my want list` / `list my want to read books` | `list` | Want titles only; no `resolve_list_page` error |
+| 4H | `I finished Dune. What should I read next?` | `log_read` + `recommend` | **Not** paste import |
+| 4I | `Use my list of read books to recommend new ones` | `recommend` | Recs grounded in imported reads (TW-REG-004) |
+| 4J | `What should I read next?` after 40+ reads imported | `recommend` | History-based picks (CLI `+15559999025` after import) |
+| 4K | `import_both` then list read + want | `list` | Counts match import; titles only |
+
+**Automated guards:** `tests/test_onboarding_import.py`, `tests/test_list_display.py`, `tests/test_chat_cli_input.py`, `tests/test_read_note_store.py`, `tests/test_welcome_routing.py`
+
+---
+
+### TW-REG-079 — Plain multiline read paste (titles only)
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · onboarding |
+| **source** | M1.68 Phase 4 spec; `tests/test_onboarding_import.py` |
+| **status** | `fixed` |
+| **user_input** | `Dune`<br>`The Martian`<br>`Project Hail Mary` |
+| **routing_decision** | `["import_reads"]` |
+| **graph_path** | `intake → update` |
+| **bot_response** | `Added 3 book(s) to your read list.` |
+| **automated_test** | `test_intake_routes_multiline_paste_to_import_reads`, `test_run_import_reads_logs_catalog_books` |
+
+---
+
+### TW-REG-080 — Want-keyword comma paste
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · onboarding |
+| **source** | M1.68 Phase 4; `tests/test_onboarding_import.py` |
+| **status** | `fixed` |
+| **user_input** | `To read: Dune, Hyperion, Foundation` |
+| **routing_decision** | `["import_wants"]`; `import_target`: want |
+| **bot_response** | Books on want list; count confirmation |
+| **automated_test** | `test_intake_routes_want_paste_to_import_wants` |
+
+---
+
+### TW-REG-081 — iPhone checklist `[x]` strips prefix from title
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · parsing |
+| **source** | CLI `+15559999020`–`+15559999022`: `- [x] Fahrenheit 451 by Ray Bradbury` saved as `*[x] Fahrenheit 451*` |
+| **status** | `fixed` |
+| **user_input** | `- [x] Fahrenheit 451 by Ray Bradbury`<br>`- [x] Dune by Frank Herbert` |
+| **routing_decision** | `["import_reads"]` |
+| **bot_response** | Titles stored **without** `- [x]` / checkbox cruft |
+| **observed_failure** | Checkbox text included in `read_list_custom.title` |
+| **automated_test** | `test_parse_plain_import_strips_iphone_checklist` |
+
+---
+
+### TW-REG-082 — Want list accepts non-catalog titles (`want_list_custom`)
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · want list |
+| **source** | CLI `+15559999020`: want paste returned `I couldn't match those titles in my catalog` |
+| **status** | `fixed` |
+| **user_input** | `Want to read:` + multiline custom titles (e.g. `Obscure Indie Novel XYZ`) |
+| **routing_decision** | `["import_wants"]` |
+| **bot_response** | `weren't in my catalog but I saved them anyway` |
+| **observed_failure** | `batch_add_wants` only added catalog matches |
+| **automated_test** | `test_run_import_wants_adds_custom_titles` |
+
+---
+
+### TW-REG-083 — Section headers not imported as book titles
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · parsing |
+| **source** | CLI `+15559999021`–`+15559999022`: `WANT TO READ` header became book `TO READ` |
+| **status** | `fixed` |
+| **user_input** | `WANT TO READ` + checklist lines |
+| **routing_decision** | `["import_wants"]` |
+| **bot_response** | No row titled `TO READ` or `Want to read` on want list |
+| **observed_failure** | `_WANT_IMPORT_PREFIX_RE` stripped only `WANT ` leaving `TO READ` as a title |
+| **automated_test** | `test_parse_plain_import_skips_want_to_read_section_header`, `test_parse_plain_import_skips_to_read_checklist_subheader` |
+
+---
+
+### TW-REG-084 — Annotated read paste saves `read_note` (not shown in list)
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · notes |
+| **source** | CLI `+15559999022`–`+15559999025`: `HAVE READ` + `- [x] Title by Author - long note` |
+| **status** | `fixed` |
+| **user_input** | Multiline checklist with per-line notes after em-dash or `Title by Author - note` |
+| **routing_decision** | `["import_reads"]` or `["import_both"]` |
+| **bot_response** | `Saved personal notes on N books.`; `list my read books` shows **title by author only** |
+| **observed_failure** | Annotated paste blocked or routed to `find_book`; notes echoed in list view |
+| **automated_test** | `test_intake_annotated_paste_routes_to_import_reads`, `test_read_note_store.py`, `tests/test_list_display.py` |
+
+---
+
+### TW-REG-085 — Import confirmation reports parsed / skipped / notes counts
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · UX |
+| **source** | CLI `+15559999022`: 34 pasted → `Added 33` with no skip or notes explanation |
+| **status** | `fixed` |
+| **user_input** | Large annotated read paste (30+ lines) |
+| **bot_response** | When counts differ: `Parsed N titles — added M…`; `K already on your read list (skipped)`; `Saved personal notes on J books` |
+| **observed_failure** | Silent off-by-one; notes count omitted |
+| **automated_test** | `test_format_import_confirmation_*` in `tests/test_onboarding.py`; `BatchLogResult.notes_saved` in `tests/test_read_note_store.py` |
+
+---
+
+### TW-REG-086 — Annotated multiline paste must not route to `find_book`
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · routing |
+| **source** | CLI `+15559999020`: long Notes paste returned `find_book` links for one title |
+| **status** | `fixed` |
+| **user_input** | 20+ line read checklist with notes (no explicit rec/find verbs) |
+| **routing_decision** | `import_reads` / `import_both` — **before** `find_book` in intake |
+| **observed_failure** | `find_book` ran before paste import; `\bi read\b` in note text blocked paste detector |
+| **automated_test** | `test_intake_compound_not_paste_import`; intake order in `app/nodes/intake.py` |
+
+---
+
+### TW-REG-087 — Mixed `[x]` + `[ ]` paste splits read vs want (not all-read)
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · routing |
+| **source** | CLI `+15559999022`: second read batch (all `[x]`) imported to **want** list |
+| **status** | `fixed` |
+| **user_input** | Paste with only `[x]` lines but no section header (or combined with `[ ]` lines) |
+| **routing_decision** | Per-line: `[x]` → read, `[ ]` → want; not majority-vote to one list |
+| **observed_failure** | `_checklist_import_target` picked read when `checked > unchecked` for entire message |
+| **automated_test** | `test_infer_import_target_checked_checklist_is_read`, `test_infer_import_target_unchecked_checklist_is_want` |
+
+---
+
+### TW-REG-088 — Combined `HAVE READ` + `WANT TO READ` in one paste
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · routing |
+| **source** | CLI `+15559999025`: single Notes export with both sections |
+| **status** | `fixed` |
+| **user_input** | `HAVE READ` + `[x]` lines + `WANT TO READ` + `[ ]` lines in one message |
+| **routing_decision** | `["import_both"]` |
+| **bot_response** | Separate read + want confirmations in one reply |
+| **automated_test** | `test_parse_combined_import_splits_read_and_want_sections`, `test_intake_routes_combined_paste_to_import_both` |
+
+---
+
+### TW-REG-089 — Read list pagination (100 per page)
+
+| Field | Value |
+|-------|-------|
+| **category** | List display |
+| **source** | CLI `+15559999022`: `list my read books` showed only first 13 after 47+ imported |
+| **status** | `fixed` |
+| **user_input** | `list my read books` (40+ books in DB) |
+| **routing_decision** | `["list"]`; `list_page`: 1 |
+| **bot_response** | Up to 100 titles; `_N books total._`; `Say *next read books* to see the next …` when >100 |
+| **observed_failure** | Hard cap at 30 titles; missing books when misrouted import landed on wrong list |
+| **automated_test** | `tests/test_list_display.py` |
+
+---
+
+### TW-REG-090 — Want list notes stored (`want_note` column)
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · notes |
+| **source** | M1.68 scope expansion; user request for annotated want pastes |
+| **status** | `fixed` |
+| **user_input** | `WANT TO READ` + `- [ ] Title by Author - why I want this` |
+| **routing_decision** | `["import_wants"]` or `["import_both"]` |
+| **agent_outputs** | `want_note` persisted on `want_list` / `want_list_custom` |
+| **bot_response** | Optional `Saved personal notes on N books.`; list output **titles only** |
+| **automated_test** | `want_list_log.BatchWantEntry`; store migration `_migrate_want_note` |
+
+---
+
+### TW-REG-091 — Paste import must not hijack compound log + rec
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · routing |
+| **source** | M1.68 Phase 4 exit criteria |
+| **status** | `fixed` |
+| **user_input** | `I finished Dune. What should I read next?` |
+| **routing_decision** | `["log_read", "recommend"]` — **not** `import_reads` |
+| **automated_test** | `test_intake_compound_not_paste_import`, `test_looks_like_paste_import_rejects_compound_log_rec` |
+
+---
+
+### TW-REG-092 — CLI multiline paste arrives intact
+
+| Field | Value |
+|-------|-------|
+| **category** | CLI harness |
+| **source** | CLI debugging: `DuneThe Martian`, missing lines, asyncio errors |
+| **status** | `fixed` |
+| **prerequisites** | `prompt_toolkit` in `scripts/chat_cli.py` |
+| **user_input** | Paste 5+ lines then single Enter |
+| **agent_outputs** | Full multiline string reaches `intake_node` |
+| **automated_test** | `tests/test_chat_cli_input.py` |
+
+---
+
+### TW-REG-093 — Truncation at 50 titles per import batch
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · limits |
+| **source** | M1.68 `MAX_IMPORT_TITLES=50` |
+| **status** | `fixed` |
+| **user_input** | Paste >50 title lines |
+| **bot_response** | `Imported first 50 books — paste again to add more.` |
+| **automated_test** | `test_parse_plain_import_truncates_at_max`, `test_run_import_reads_truncation_message` |
+
+---
+
+### TW-REG-102 — Cold-start `what should I read next?` → recommend (M1.68 P3)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · routing priority |
+| **source** | M1.68 Phase 3 matrix (Suite 5E); `tests/test_welcome_routing.py` |
+| **status** | `fixed` |
+| **user_input** | `what should I read next?` |
+| **prerequisites** | Fresh phone; empty read list |
+| **routing_decision** | `["recommend"]` — **not** `welcome` or `discuss` |
+| **graph_path** | `intake → retrieve → recommend → update` |
+| **bot_response** | Catalog picks with why-sections (cold-start / thin history OK) |
+| **automated_test** | `test_intake_what_should_i_read_next_is_recommend_not_discuss` |
+
+---
+
+### TW-REG-103 — Empty read list command (M1.68 P3)
+
+| Field | Value |
+|-------|-------|
+| **category** | List display · onboarding |
+| **source** | M1.68 Phase 3 matrix (Suite 5F) |
+| **status** | `guard` |
+| **user_input** | `books I've read` |
+| **prerequisites** | Fresh phone; no reads logged |
+| **routing_decision** | `["list"]`; `list_target`: read |
+| **bot_response** | Empty read list message — titles only format; **no** notes |
+| **automated_test** | Manual Suite 5F; heuristics overlap TW-REG-020 |
+
+---
+
+### TW-REG-104 — Full-scale combined Notes paste (`import_both`, 47+13)
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · onboarding |
+| **source** | CLI `+15559999025` (2026-06-18): real iPhone Notes export with `HAVE READ` + `WANT TO READ` |
+| **status** | `fixed` |
+| **user_input** | Single paste: `HAVE READ` + 47× `- [x] Title by Author` (many with `- note`) + `WANT TO READ` + 13× `- [ ]` lines |
+| **routing_decision** | `["import_both"]` |
+| **bot_response** | `Added 47 book(s) to your read list.` + custom-catalog line; `Saved personal notes on 29 books.`; `Added 13 book(s) to your want list.` + custom line — **one reply** |
+| **agent_outputs** | `list my read books` → `_47 books total._`; `list my want to read books` → `_13 books total._` |
+| **automated_test** | `test_parse_combined_import_splits_read_and_want_sections`, `test_intake_routes_combined_paste_to_import_both`; manual golden in Suite 4E |
+
+---
+
+### TW-REG-105 — Elisa-style annotated line formats (em-dash, colon, paren)
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · parsing (Phase 5) |
+| **source** | `docs/M1_68_ONBOARDING.md` Phase 5 manual matrix |
+| **status** | `fixed` |
+| **user_input** | `Dune — loved the worldbuilding`<br>`The Martian: gripping survival story`<br>`Siddhartha (beautiful but slow)` |
+| **routing_decision** | `["import_reads"]` |
+| **agent_outputs** | 3 titles on read list; 3 `read_note` values in DB |
+| **bot_response** | Count confirmation + optional `Saved personal notes on 3 books.`; `list my read books` shows **titles only** |
+| **automated_test** | `test_looks_like_annotated_paste_em_dash`, `test_looks_like_annotated_paste_paren_note`, `test_parse_plain_import_splits_title_author_note` |
+
+---
+
+### TW-REG-106 — `What should I read next?` after bulk import
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend · post-import |
+| **source** | CLI `+15559999020` (5 sci-fi reads) and `+15559999025` (47 reads) |
+| **status** | `fixed` |
+| **user_input** | `What should I read next?` |
+| **prerequisites** | Prior turn: multiline or `import_both` paste (5–47 books on read list) |
+| **routing_decision** | `["recommend"]` — **not** `import_reads` |
+| **graph_path** | `intake → retrieve → recommend → update` |
+| **bot_response** | Picks cite imported reads (e.g. *Dune*, *The Martian*) in why-sections |
+| **automated_test** | Suite 4J manual; routing guard `test_intake_compound_not_paste_import` |
+
+---
+
+### TW-REG-107 — Post-import `"recommend from my reads"` gate (Phase 6 manual gate)
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend · post-import |
+| **source** | M1.68 Phase 4 exit criteria; Suite 4I; extends TW-REG-004 |
+| **status** | `guard` |
+| **user_input** | `Use my list of read books to recommend new ones` |
+| **prerequisites** | Turn 1: large paste import (40+ reads); turn 2: explicit read-history rec ask |
+| **routing_decision** | `["recommend"]`; `wants_rec_from_reading_history`: true |
+| **graph_path** | `intake → retrieve → recommend → update` |
+| **bot_response** | Recs grounded in imported read list — not cold-start generic picks |
+| **automated_test** | `test_use_read_list_to_recommend_*` (routing); **manual gate** before Phase 6 Goodreads CSV |
+
+---
+
+### TW-REG-108 — Re-paste import skips duplicates
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · UX |
+| **source** | M1.68 import confirmation spec; re-paste during playtest |
+| **status** | `fixed` |
+| **user_input** | Paste same titles again after successful import |
+| **routing_decision** | `["import_reads"]` or `["import_wants"]` |
+| **bot_response** | `K already on your read list (skipped)` (or want equivalent); no duplicate rows |
+| **automated_test** | `test_run_import_reads_skips_duplicates` |
 
 ---
 

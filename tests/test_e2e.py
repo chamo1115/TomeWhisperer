@@ -29,7 +29,7 @@ async def test_us1_add_read_martian(test_store):
         reply = await run_agent(PHONE, "I finished The Martian, loved it")
 
     assert "Martian" in reply
-    assert "rec" in reply.lower() or "sci-fi" in reply.lower() or "kind" in reply.lower()
+    assert "what should i read next" in reply.lower() or "mood" in reply.lower()
 
     read = await test_store.get_read_list(PHONE)
     assert len(read) == 1
