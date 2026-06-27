@@ -34,6 +34,8 @@ async def test_us1_add_read_martian(test_store):
     read = await test_store.get_read_list(PHONE)
     assert len(read) == 1
     assert read[0]["title"] == "The Martian"
+    assert read[0]["read_note"] == "loved it"
+    assert read[0]["rating"] == 5
 
 
 @pytest.mark.asyncio

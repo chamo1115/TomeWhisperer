@@ -9,7 +9,13 @@ from app.actions import primary_legacy_intent, prioritize_actions
 from app.llm import plan_turn
 from app.list_display import resolve_list_page
 from app.list_utils import looks_like_list_request, resolve_list_target
-from app.pending import clear_pending_log_read, get_pending_log_read, resolve_pending_author_reply
+from app.pending import (
+    clear_pending_log_read,
+    get_pending_log_read,
+    get_pending_uncertain_wants,
+    resolve_pending_author_reply,
+    resolve_pending_uncertain_want_reply,
+)
 from app.rec_constraints import finalize_rec_entities
 from app.discuss_utils import (
     has_recent_recommendations_in_context,
@@ -44,6 +50,92 @@ async def intake_node(state: AgentState) -> AgentState:
         stream.status("Understanding your message…")
 
     await store.get_or_create_user(phone)
+
+    from app.read_log import (
+        apply_chat_log_read_routing,
+        infer_finished_title,
+        looks_like_chat_single_log_read,
+    )
+
+    if looks_like_chat_single_log_read(user_msg):
+        title = infer_finished_title(user_msg)
+        action_plan, entities, _ = apply_chat_log_read_routing(
+            user_msg, ["log_read"], {"title": title}
+        )
+        read_list = await store.get_read_list(phone)
+        want_list = await store.get_want_list_ids(phone)
+        return {
+            **state,
+            "action_plan": action_plan,
+            "intent": "add_read",
+            "entities": entities,
+            "read_list": read_list,
+            "want_list": want_list,
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+
+    from app.onboarding import (
+        import_entries_to_dicts,
+        looks_like_paste_import,
+        parse_combined_import,
+    )
+
+    if looks_like_paste_import(user_msg):
+        combined = parse_combined_import(user_msg)
+        read_list = await store.get_read_list(phone)
+        want_list = await store.get_want_list_ids(phone)
+        if combined.is_combined:
+            return {
+                **state,
+                "action_plan": ["import_both"],
+                "intent": "add_read",
+                "entities": {
+                    "import_read_entries": import_entries_to_dicts(
+                        combined.read_entries, for_want=False
+                    ),
+                    "import_want_entries": import_entries_to_dicts(
+                        combined.want_entries, for_want=True
+                    ),
+                    "import_uncertain_entries": import_entries_to_dicts(
+                        combined.uncertain_entries, for_want=True
+                    ),
+                    "import_truncated": combined.truncated,
+                },
+                "read_list": read_list,
+                "want_list": want_list,
+                "candidate_books": [],
+                "llm_out": None,
+                "parse_fail": False,
+                "book_ids_recommended": [],
+            }
+        entries = combined.read_entries or combined.want_entries
+        target = "read" if combined.read_entries else "want"
+        action = "import_wants" if target == "want" else "import_reads"
+        return {
+            **state,
+            "action_plan": [action],
+            "intent": "add_want" if target == "want" else "add_read",
+            "entities": {
+                "import_titles": [e.fragment for e in entries],
+                "import_entries": import_entries_to_dicts(
+                    entries, for_want=target == "want"
+                ),
+                "import_uncertain_entries": import_entries_to_dicts(
+                    combined.uncertain_entries, for_want=True
+                ),
+                "import_truncated": combined.truncated,
+                "import_target": target,
+            },
+            "read_list": read_list,
+            "want_list": want_list,
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
 
     if looks_like_list_request(user_msg):
         await clear_pending_log_read(store, phone)
@@ -98,27 +190,17 @@ async def intake_node(state: AgentState) -> AgentState:
                 "book_ids_recommended": [],
             }
 
-    from app.onboarding import (
-        import_entries_to_dicts,
-        infer_import_target,
-        looks_like_paste_import,
-        parse_combined_import,
-    )
-
-    if looks_like_paste_import(user_msg):
-        combined = parse_combined_import(user_msg)
-        read_list = await store.get_read_list(phone)
-        want_list = await store.get_want_list_ids(phone)
-        if combined.is_combined:
+    pending_wants = await get_pending_uncertain_wants(store, phone)
+    if pending_wants:
+        resolved_wants = resolve_pending_uncertain_want_reply(user_msg, pending_wants)
+        if resolved_wants:
+            read_list = await store.get_read_list(phone)
+            want_list = await store.get_want_list_ids(phone)
             return {
                 **state,
-                "action_plan": ["import_both"],
-                "intent": "add_read",
-                "entities": {
-                    "import_read_entries": import_entries_to_dicts(combined.read_entries),
-                    "import_want_entries": import_entries_to_dicts(combined.want_entries),
-                    "import_truncated": combined.truncated,
-                },
+                "action_plan": ["add_want"],
+                "intent": "add_want",
+                "entities": {"pending_want_entries": resolved_wants},
                 "read_list": read_list,
                 "want_list": want_list,
                 "candidate_books": [],
@@ -126,26 +208,6 @@ async def intake_node(state: AgentState) -> AgentState:
                 "parse_fail": False,
                 "book_ids_recommended": [],
             }
-        entries = combined.read_entries or combined.want_entries
-        target = "read" if combined.read_entries else "want"
-        action = "import_wants" if target == "want" else "import_reads"
-        return {
-            **state,
-            "action_plan": [action],
-            "intent": "add_want" if target == "want" else "add_read",
-            "entities": {
-                "import_titles": [e.fragment for e in entries],
-                "import_entries": import_entries_to_dicts(entries),
-                "import_truncated": combined.truncated,
-                "import_target": target,
-            },
-            "read_list": read_list,
-            "want_list": want_list,
-            "candidate_books": [],
-            "llm_out": None,
-            "parse_fail": False,
-            "book_ids_recommended": [],
-        }
 
     from app.find_book_utils import looks_like_find_book_request, normalize_find_book_message
 
@@ -223,6 +285,13 @@ async def intake_node(state: AgentState) -> AgentState:
         entities = {}
         parse_fail = True
 
+    from app.read_log import apply_chat_log_read_routing
+
+    action_plan, entities, log_read_routed = apply_chat_log_read_routing(
+        user_msg, action_plan, entities
+    )
+    log_read_intent_override = log_read_routed
+
     if looks_like_batch_add_want(user_msg, entities):
         ordinals = parse_add_want_ordinals(user_msg)
         if len(ordinals) >= 2:
@@ -289,6 +358,8 @@ async def intake_node(state: AgentState) -> AgentState:
             }
 
     intent = primary_legacy_intent(action_plan)
+    if log_read_intent_override:
+        intent = "add_read"
 
     if looks_like_refined_rec_request(user_msg) or looks_like_rec_refinement_request(user_msg):
         action_plan = ["recommend"]

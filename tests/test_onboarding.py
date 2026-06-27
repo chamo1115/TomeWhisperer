@@ -18,11 +18,20 @@ pytestmark = pytest.mark.usefixtures("bind_stores")
 
 def test_default_welcome_lists_all_capabilities():
     text = render_welcome("default")
-    for keyword in ("Import", "Recommend", "Discuss", "Find", "Whisper"):
+    for keyword in ("Import", "Decide", "Discuss", "Find", "Whisper"):
         assert keyword in text
     assert "TomeWhisperer" in text
+    assert "reading memory" in text
     assert "whisper second to a friend" in text
+    assert "Recommend" not in text
     assert "child" not in text.lower()
+
+
+def test_default_welcome_memory_first_framing():
+    text = render_welcome("default")
+    assert "anything messy" in text
+    assert "backlog" in text
+    assert "I loved Project Hail Mary because the humor" in text
 
 
 def test_returning_welcome_is_short_ack():
@@ -36,6 +45,37 @@ def test_whisper_variant_mentions_sender_and_title():
     assert "Benny" in text
     assert "Dune" in text
     assert "whispered" in text.lower()
+    assert "reading memory" in text
+
+
+def test_whisper_variant_includes_author_and_sender_note():
+    text = render_welcome(
+        "whisper",
+        sender_name="Benny",
+        book_title="Dune",
+        book_author="Frank Herbert",
+        sender_note="the worldbuilding is incredible",
+    )
+    assert "*Benny* whispered *Dune* by *Frank Herbert* to you." in text
+    assert "*Benny* thinks you'll like it because the worldbuilding is incredible." in text
+    assert text.count("\n\n") >= 2
+
+
+def test_whisper_variant_omits_author_and_note_when_empty():
+    text = render_welcome("whisper", sender_name="Benny", book_title="Dune")
+    assert " by *" not in text
+    assert "thinks you'll like it because" not in text
+
+
+def test_whisper_variant_snapshot():
+    """M1.68 Phase 8 — stable whisper welcome for M1.696 recipient flow."""
+    text = render_welcome("whisper", sender_name="Alex", book_title="Hyperion")
+    assert text == (
+        "Hi — I'm **TomeWhisperer**. *Alex* whispered *Hyperion* to you.\n\n"
+        "Discuss it, find where to get it, or ask for something similar. "
+        "Paste books you've read anytime — I'll build your reading memory "
+        "and help you decide what to read next."
+    )
 
 
 def test_whisper_variant_defaults_when_empty():
@@ -55,6 +95,73 @@ def test_after_import_delegates_to_confirmation():
     assert "Added 5 book(s) to your read list." in text
     assert "2 weren't in my catalog" in text
     assert "Saved personal notes on 3 books." in text
+    assert "What would you like to do next?" in text
+
+
+def test_format_import_confirmation_single_newlines_within_list_block():
+    text = format_import_confirmation(count=3, list_type="read", notes_count=2)
+    assert (
+        "Added 3 book(s) to your read list.\n"
+        "Saved personal notes on 2 books.\n\n"
+        "**What would you like to do next?**"
+    ) in text
+    assert "read list.\n\nSaved" not in text
+
+
+def test_format_import_confirmation_inline_skipped_titles():
+    text = format_import_confirmation(
+        count=9,
+        list_type="read",
+        parsed_count=10,
+        skipped_count=1,
+        skipped_titles=["Deep Learning"],
+        custom_count=7,
+        custom_titles=["Animal Farm", "Fahrenheit 451"],
+        notes_count=4,
+        include_follow_up=False,
+    )
+    assert "Parsed 10 titles — added 9 to your read list." in text
+    assert "1 title already on your read list (skipped: *Deep Learning*)." in text
+    assert "7 weren't in my catalog but I saved them anyway:" in text
+    assert "Saved personal notes on 4 books." in text
+    assert "Skipped:" not in text
+
+
+def test_format_import_confirmation_combined_read_and_want_blocks():
+    read_block = format_import_confirmation(
+        count=3,
+        list_type="read",
+        notes_count=2,
+        include_follow_up=False,
+    )
+    want_block = format_import_confirmation(
+        count=2,
+        list_type="want",
+        custom_count=2,
+        custom_titles=["Hyperion", "Foundation"],
+        include_follow_up=False,
+    )
+    combined = f"{read_block}\n\n{want_block}\n\n**What would you like to do next?**"
+    assert read_block == (
+        "Added 3 book(s) to your read list.\n"
+        "Saved personal notes on 2 books."
+    )
+    assert want_block == (
+        "Added 2 book(s) to your want list.\n"
+        "2 weren't in my catalog but I saved them anyway: *Hyperion*, *Foundation*."
+    )
+    assert combined.count("\n\n") == 2
+    assert combined.index("read list") < combined.index("want list")
+
+
+def test_format_import_confirmation_nudge_after_success():
+    text = format_import_confirmation(count=2, list_type="read")
+    assert "What would you like to do next?" in text
+
+
+def test_format_import_confirmation_no_nudge_when_zero_added():
+    text = format_import_confirmation(count=0, skipped_count=2, parsed_count=2)
+    assert "What would you like to do next?" not in text
 
 
 def test_format_import_confirmation_want_list():

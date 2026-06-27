@@ -1,49 +1,80 @@
-# M1.67 — Oracle Cloud deploy
+# M1.67 — Oracle Cloud deploy (quick reference)
 
-**Status:** Planned — implement after M1.68 phases 5–6 (or in parallel if blocked on Telegram locally).
+**Status:** **In progress** — implementation plan: **[M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md)**
 
-**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.67; blocks **M1.696 Whisper** and **M1.7 playtest**.
+**Prerequisite:** **M1.68 ✅** complete.
+
+**Blocks:** **M1.7a** Telegram validation · **M1.696** Whisper · **M1.7** playtest.
 
 ---
 
 ## Why
 
-Corporate / managed Macs may block outbound TCP to `api.telegram.org:443`. The bot must run somewhere that **can** reach Telegram. Oracle **Always Free** ARM (24 GB RAM) can host Ollama + the full TomeWhisperer stack at $0/month for beta scale.
+Corporate / managed Macs may block outbound TCP to `api.telegram.org:443`. The bot must run somewhere that **can** reach Telegram. Oracle **Always Free** ARM (~24 GB RAM) hosts Ollama + the full stack at **$0/month** for beta scale.
+
+---
 
 ## What to copy to the VM
 
 | Asset | Notes |
 |-------|--------|
-| Git repo | `git clone` |
+| Git repo | `git clone` or `rsync` from Mac |
 | `.env` | **Never commit** — `TELEGRAM_BOT_TOKEN`, `DATABASE_PATH`, catalog flags |
-| `data/tomewhisperer.db` | ~1.2 GB — `scp` / `rsync` (not in git) |
+| `data/tomewhisperer.db` | ~1.2 GB — `rsync` / `scp` (not in git) |
 
-## First-time setup (outline)
+---
 
-1. Create Oracle Always Free Ampere A1 instance (Ubuntu 22.04).
-2. Install Ollama → `ollama pull qwen2.5:14b`
-3. Python 3.11+ venv → `pip install -r requirements.txt`
-4. `python scripts/check_telegram.py` → must print OK
-5. `systemd` service for `python scripts/run_telegram_polling.py`
-6. Open port 22 only; bot uses **outbound** polling (no inbound webhook required).
+## First-time setup (summary)
+
+Full phased checklist: **[M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md)**
+
+1. Oracle Always Free Ampere A1 (Ubuntu 22.04, ~4 OCPU / 24 GB RAM)
+2. `bash scripts/oracle_setup.sh` on VM
+3. Copy `.env` + `data/tomewhisperer.db`
+4. `ollama pull qwen2.5:14b` + `python scripts/warmup_models.py`
+5. `python scripts/check_telegram.py` → OK on VM
+6. `systemd` for Ollama + `run_telegram_polling.py`
+7. SSH ingress only; bot uses **outbound** polling (no webhook)
+
+---
 
 ## Updating after local dev
 
 ```bash
-cd TomeWhisperer
+cd ~/TomeWhisperer
 git pull
+source tomewhisperer/bin/activate
 pip install -r requirements.txt   # if deps changed
 sudo systemctl restart tomewhisperer-bot
 ```
 
 Re-sync `tomewhisperer.db` only when catalog changes.
 
-## Repo work remaining
+---
 
-- [ ] `deploy/tomewhisperer.service` — systemd unit
-- [ ] `scripts/oracle_setup.sh` — apt + ollama + venv bootstrap
-- [ ] Expand this doc with copy-paste commands
+## Verification
+
+```bash
+# Local regression (M1.68 must stay green)
+python scripts/verify_m168_phase89.py
+pytest -q
+
+# On VM
+python scripts/check_telegram.py
+python scripts/verify_m167_deploy.py   # after Phase 1 ships
+```
 
 ---
 
-*Detailed step-by-step commands will be added when M1.67 implementation starts.*
+## Repo work
+
+| Item | Status |
+|------|--------|
+| `docs/M1_67_ORACLE_DEPLOY.md` | ✅ Plan |
+| `scripts/oracle_setup.sh` | ⬜ Phase 1 |
+| `deploy/tomewhisperer.service` | ⬜ Phase 1 |
+| `scripts/verify_m167_deploy.py` | ⬜ Phase 1 |
+
+---
+
+*Step-by-step commands are added phase-by-phase in [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md).*

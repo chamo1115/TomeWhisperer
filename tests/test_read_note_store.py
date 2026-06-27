@@ -95,6 +95,25 @@ async def test_batch_log_reads_with_entries(test_store):
 
 
 @pytest.mark.asyncio
+async def test_batch_log_reads_distinct_deep_learning_titles(test_store):
+    """Regression: 'Deep Learning' must not block 'Understanding Deep Learning'."""
+    phone = "+15559999206"
+    result = await batch_log_reads(
+        test_store,
+        phone,
+        entries=[
+            BatchReadEntry(fragment="Deep Learning by John D. Kelleher"),
+            BatchReadEntry(fragment="Understanding Deep Learning by Simon JD Prince"),
+        ],
+    )
+    assert len(result.already_on_list) == 0
+    assert len(result.logged_custom) == 2
+    titles = {r["title"] for r in await test_store.get_read_list(phone)}
+    assert "Deep Learning" in titles
+    assert "Understanding Deep Learning" in titles
+
+
+@pytest.mark.asyncio
 async def test_batch_log_reads_legacy_titles_kwarg(test_store):
     phone = "+15559999205"
     result = await batch_log_reads(

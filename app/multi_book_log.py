@@ -16,6 +16,7 @@ from app.read_log import (
     truncate_read_clause_preference_tail,
 )
 from app.list_sync import BatchReadOutcome
+from app.list_match_utils import title_matches_query
 from app.store import Store
 from app.title_list_parse import clean_title_fragment, split_title_segments
 
@@ -185,12 +186,26 @@ async def batch_log_reads(
         work = []
 
     result = BatchLogResult()
+    read_books = await store.get_read_list(phone)
+    read_titles = [b["title"] for b in read_books]
+
+    def _already_on_read(search_title: str) -> bool:
+        if any(title_matches_query(search_title, rt) for rt in read_titles):
+            return True
+        return False
+
+    def _mark_already(search_title: str) -> None:
+        result.already_on_list.append(search_title)
+
     for item in work:
         fragment = item.fragment
         read_note = item.read_note
         rating = item.rating if item.rating is not None else default_rating
         title, author = parse_title_author(fragment)
         search_title = title or fragment
+        if _already_on_read(search_title):
+            _mark_already(search_title)
+            continue
         matches = await store.search_books_by_title_author(
             search_title,
             author,
@@ -198,9 +213,15 @@ async def batch_log_reads(
         )
         if not matches:
             if await store.has_custom_read_title(phone, search_title):
-                result.already_on_list.append(search_title)
+                _mark_already(search_title)
                 continue
-            await store.add_custom_read(phone, search_title, author, read_note=read_note, rating=rating)
+            added_new = await store.add_custom_read(
+                phone, search_title, author, read_note=read_note, rating=rating
+            )
+            if not added_new:
+                _mark_already(search_title)
+                continue
+            read_titles.append(search_title)
             result.logged_custom.append(search_title)
             if read_note and read_note.strip():
                 result.notes_saved += 1
@@ -210,15 +231,27 @@ async def batch_log_reads(
         if book is None:
             if author or len(matches) == 1:
                 if await store.has_custom_read_title(phone, search_title):
-                    result.already_on_list.append(search_title)
+                    _mark_already(search_title)
                     continue
-                await store.add_custom_read(phone, search_title, author, read_note=read_note, rating=rating)
+                added_new = await store.add_custom_read(
+                    phone, search_title, author, read_note=read_note, rating=rating
+                )
+                if not added_new:
+                    _mark_already(search_title)
+                    continue
+                read_titles.append(search_title)
                 result.logged_custom.append(search_title)
                 if read_note and read_note.strip():
                     result.notes_saved += 1
                 continue
             result.ambiguous.append(search_title)
-            await store.add_custom_read(phone, search_title, author, read_note=read_note, rating=rating)
+            added_new = await store.add_custom_read(
+                phone, search_title, author, read_note=read_note, rating=rating
+            )
+            if not added_new:
+                _mark_already(search_title)
+                continue
+            read_titles.append(search_title)
             result.logged_custom.append(f"{search_title} (custom — tell me author to link catalog)")
             if read_note and read_note.strip():
                 result.notes_saved += 1
@@ -232,6 +265,7 @@ async def batch_log_reads(
         )
         if removed_want:
             result.removed_from_want.append(book["title"])
+        read_titles.append(book["title"])
         result.logged_catalog.append(book["title"])
         if read_note and read_note.strip():
             result.notes_saved += 1

@@ -175,3 +175,23 @@ def pick_best_match(
     if gap < threshold:
         return None
     return best
+
+
+def pick_exact_title_match(
+    query_title: str,
+    matches: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Prefer catalog row whose title equals the user's fragment (not a longer variant)."""
+    if not matches:
+        return None
+    qn = _normalize(query_title)
+    q_core = _strip_articles(qn)
+    if not qn:
+        return None
+    for book in matches:
+        title = book.get("title") or ""
+        tn = _normalize(title)
+        t_core = _strip_articles(tn)
+        if qn == tn or q_core == t_core:
+            return book
+    return None

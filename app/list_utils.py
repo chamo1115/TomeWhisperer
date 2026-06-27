@@ -5,10 +5,15 @@ from __future__ import annotations
 
 def looks_like_list_request(user_msg: str) -> bool:
     """True when the user is clearly asking to see a saved list."""
+    from app.paste_import import looks_like_import_intro_paste
     from app.taste import wants_rec_from_reading_history
 
     msg = user_msg.lower().strip()
     if msg in {"help", "?"}:
+        return False
+
+    # Multiline paste with read/want intro or title rows — import, not list.
+    if looks_like_import_intro_paste(user_msg):
         return False
 
     # "Use my list of read books to recommend…" is rec, not list.

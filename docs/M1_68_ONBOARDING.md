@@ -1,10 +1,12 @@
-# M1.68 — Onboarding & list import — implementation plan
+# M1.68 — Reading memory ingestion — implementation plan
 
-**Last updated:** 2026-06-18 — Phase 4 ✅ shipped (Notes paste, combined read+want, pagination). Phase 5 ✅ mostly absorbed into Phase 4. Phase 6 (Goodreads CSV) next.
+**Last updated:** 2026-06-18 — **Milestone complete** (Phases 1–9 + post-playtest polish).
 
-**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.68 (D15, D16, D17); blocks **M1.696 Whisper** and **M1.7** playtest.
+**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.68 (D15, D16, D17, D21). **Next:** [M1.67 Oracle deploy](./M1_67_ORACLE_DEPLOY.md) → **M1.7a** → **M1.696** → **M1.7** playtest.
 
-**Status:** Phase 4 ✅ · Phase 5 ✅ (inline parser) · Phase 6 open (Goodreads CSV) · Regression: **TW-REG-079–108** / **Suite 4–5**
+**Status:** **✅ Complete** — Phases 1–9 · Regression **TW-REG-079–118** / **Suite 4–7** · Gate: `python scripts/verify_m168_phase89.py`
+
+**Product thesis (D21):** *Unify reading memory from wherever it exists* — Notes, messy paste, chat — not “integrate with Goodreads.”
 
 ---
 
@@ -13,13 +15,13 @@
 | # | Decision |
 |---|----------|
 | **Q1** | **No child-shopping hint.** Assume adult readers picking for themselves. |
-| **Q2** | **Yes** — mixed Goodreads CSV splits read + to-read in one paste. |
+| **Q2** | **Deferred (M1.68b)** — Goodreads CSV splits read + to-read. Not P0; see [M1_68b_GOODREADS_IMPORT.md](./M1_68b_GOODREADS_IMPORT.md). |
 | **Q3** | **Short ack** for returning users on `/start` (not full menu again). |
 | **Q4** | **Yes** — unmatched titles → `read_list_custom` (save even if not in catalog). |
 | **Q5** | **No cap** on `read_note` length. Store full text; condense with AI later if needed. |
 | **Q6** | **Import cap = 50** titles per paste for demo/playtest (~100 post-playtest). Chat multi-book cap (`MAX_TITLES=8`) unchanged for non-import paths. |
-| **Q7** | **Yes** — Goodreads `My Review` → `read_note`; `My Rating` → `rating`. |
-| **Q8** | **Yes** — extract like/dislike signal → `rating` (5/4/2). **Requires manual test pass** after Phase 5 + 7. |
+| **Q7** | **Deferred (M1.68b)** — Goodreads `My Review` → `read_note`; `My Rating` → `rating`. |
+| **Q8** | **Yes** — extract like/dislike signal → `rating` (5/4/2). Wire in **Phase 6**; manual test pass after Phase 6 + 7. |
 | **Q9** | General import confirmation always; add **"Saved personal notes on N books."** when any `read_note` saved. |
 | **Q10** | Welcome copy below — roadmap base + **Whisper** + **brief per-feature explanation**. |
 
@@ -27,14 +29,18 @@
 
 > Welcome back — paste a list, ask for a recommendation, or say *help* for more.
 
-### Import confirmation templates (Q9)
+### Import confirmation templates (Q9) — shipped format
 
-| Case | Reply |
-|------|-------|
-| Read import, titles only | `Added N books to your read list.` |
-| Read import + custom (catalog miss) | `Added N books to your read list. M weren't in my catalog but I saved them anyway.` |
-| Read import + notes | Above + `Saved personal notes on K books.` |
-| Want import | `Added N books to your want list.` |
+| Case | Reply pattern |
+|------|----------------|
+| Read import, titles only | `Added N book(s) to your read list.` |
+| Read import + parsed/skipped | `Parsed X titles — added N to your read list.` + skip line with inline titles |
+| Skip line | `K title(s) already on your read list (skipped: *Title*, …).` |
+| Read import + custom (catalog miss) | `M weren't in my catalog but I saved them anyway: *titles* (+X more).` |
+| Read import + notes | `Saved personal notes on K books.` |
+| Want import | Same structure for **want list** |
+| Combined read + want | **Two paragraphs** (single `\n` within each; `\n\n` between blocks) + one **next steps** block |
+| Next steps (after success) | **What would you like to do next?** — rec / paste / discuss / find |
 | Truncated (>50 lines) | `Imported first 50 books — paste again to add more.` |
 
 ### Welcome message — new users (Q10)
@@ -43,13 +49,13 @@ On `/start` or first message when **no reads and no prior turns**:
 
 > Hi — I'm **TomeWhisperer**, your book confidant. Here's what I can do:
 >
-> - **Import** — paste your reading history from Notes (titles only or with your notes), comma lists, or a Goodreads CSV. I'll save everything in one reply.
-> - **Recommend** — suggest your next read from what you've read, or by mood, genre, and tropes if you're starting fresh.
-> - **Discuss** — go deeper on any book: themes, tone, whether it fits you — including picks I just suggested.
+> - **Import** — paste **anything messy**: iPhone Notes (titles or titles + your notes), comma lists, checklists, combined read/want sections. Messy is fine — I'll turn it into your reading memory in one reply.
+> - **Decide** — help you choose what to read next from your backlog and notes *(full backlog-first UX ships in [M1.7a](./M1_7a_MEMORY_FIRST.md))*.
+> - **Discuss** — go deeper on any book: themes, tone, why you saved it — including picks I just suggested.
+> - **Whisper** — send a pick to a friend with a personal note (*whisper second to a friend* on Telegram).
 > - **Find** — when you're ready to read, get Libby, Kindle, audiobook, and buy links for any title.
-> - **Whisper** — after a recommendation, send a pick to a friend with a personal note (*whisper second to a friend* on Telegram).
 >
-> To get started, paste a few books you've read, or tell me what you're in the mood for. You can also paste a want-to-read list anytime.
+> To get started, **paste a list from Notes** (even messy), or tell me a book you just finished. You can paste a want-to-read list anytime.
 
 **Note:** Whisper routing ships in **M1.696**; welcome advertises it early so playtest cohort knows the feature exists.
 
@@ -68,21 +74,22 @@ Post-implementation manual matrix required — see Phase 5 exit criteria.
 
 ## Problem
 
-Playtest users arrive with existing read/want queues (Libby holds, **iPhone Notes**, Goodreads exports). Today the bot responds with generic `HELP_TEXT` unless the user already knows what to type. Cold-start recommendations are weak without seeded history.
+Playtest users arrive with **fragmented, messy** reading memory (iPhone Notes, mental lists, Kindle backlog, friend recommendations) — not maintained Goodreads exports. Today a cold bot hides the product's value until history is seeded.
 
-Many survey participants (see § Survey alignment) keep lists **with personal notes** — not just title and author. We currently store `rating` (from loved/liked/disliked sentiment) but **no per-book reason text**. That data is valuable for **M2 taste pillars** (D17) even if we do not use it in retrieval during this milestone.
+Many survey participants keep lists **with personal notes** — not just title and author. We store `read_note` / `want_note` and optional `rating` (D17, Q8). That data feeds **M1.7a** backlog decisions and later **M2** taste pillars — not catalog retrieve during this milestone.
 
 ---
 
 ## Goal
 
 1. **First contact:** Capability menu on `/start` or first message when profile is empty (no reads, no prior turns).
-2. **List import v0:** Paste plain text / comma lists → batch `log_read` or `add_want`.
-3. **List import v0a:** Paste **annotated Notes-style lists** (title + optional why liked / why not per line) → same batch ops + **`read_note` persisted**.
-4. **List import v0b:** Goodreads library CSV → shelf-aware batch import (+ optional review text → `read_note`).
+2. **Memory ingestion v0 (✅ Phases 4–5):** Messy paste → batch `log_read` / `add_want` + optional notes.
+3. **Memory ingestion v1 (Phase 6):** Harden parsers for prose wrappers, numbered lists, inline comma dumps; Q8 `rating`; optional `reading_events` on import.
+4. **Chat memory capture (Phase 7):** Single-book `log_read` with because-clause → `read_note`.
 5. **Single confirmation reply** (D2) — no per-book prompts.
-6. **`read_note` storage (D17 v0):** Optional free-text per read — **store only**; do **not** show in `list` replies or feed recommend/retrieve in M1.68.
+6. **`read_note` / `want_note` storage (D17 v0):** **Store only** in M1.68 — do **not** show in `list` replies or feed recommend/retrieve until **M1.7a**.
 7. **Reusable welcome module** for M1.696 post-whisper-redeem flow.
+8. **Goodreads CSV (M1.68b):** Deferred convenience import — not required for M1.68 exit.
 
 ---
 
@@ -90,25 +97,28 @@ Many survey participants (see § Survey alignment) keep lists **with personal no
 
 | Survey job | Participant signal | What M1.68 must deliver | Covered by phase |
 |------------|-------------------|-------------------------|------------------|
-| **#2 — Bot remembers what I read** | Lists live in Notes, Libby, Goodreads; cold start hides product value | Welcome + bulk import seeds read/want in one message | Phases 3–4 |
-| **#2 — Scattered tracking** | Title-only paste from Notes | Plain multiline / comma import | Phase 4 |
-| **#2 — Notes with context** | Elisa-style Notes: title **and** why they loved/DNF'd | Annotated line parser → `read_note` | Phase 5 |
-| **#2 — Goodreads history** | Melissa / others export CSV | Goodreads CSV import | Phase 6 |
-| **#1 — Vibe match** (partial) | Richer read history → better cold rec | Import enables turn-2 `"recommend from my reads"` | Phase 4+ (rec quality = M1.6, not M1.68) |
-| **#1 — Why-user-likes (future)** | D17: capture from natural chat, not a survey | `read_note` column + import/chat capture; **M2 consumes later** | Phases 2, 5, 7 |
-| **#3 — Where to get it** | Post-decision friction | Welcome advertises **find book** (already shipped M1.69) | Phase 3 |
-| **#5 — Trusted network** | Benny → Brandon | Welcome module reused by M1.696 Whisper | Phase 8 |
+| **#1 — Reading memory (capture)** | Lists live in Notes, Libby, scattered tools; not structured Goodreads | Welcome + **messy bulk paste** seeds read/want + notes in one message | Phases 3–5 ✅; Phase 6 hardening |
+| **#2 — Scattered tracking** | Title-only paste from Notes | Plain multiline / comma import | Phase 4 ✅ |
+| **#2 — Notes with context** | Elisa-style Notes: title **and** why they loved/DNF'd | Annotated line parser → `read_note` / `want_note` | Phase 5 ✅ |
+| **#2 — Messy formats** | “Books in my head”, prose dumps, numbered lists | Phase 6 parser hardening | Phase 6 |
+| **#2 — Goodreads export** | Melissa-style CSV (minority pattern) | Goodreads CSV | **M1.68b** (deferred) |
+| **#1 — Backlog decisions** | Choose from books I already know | Import enables M1.7a backlog-first rec | **M1.7a** (not M1.68) |
+| **#1 — Why-user-likes** | D17: capture from natural chat | `read_note` + Q8 `rating`; chat capture Phase 7 | Phases 5–7 |
+| **#3 — Where to get it** | Post-decision friction | Welcome advertises **find book** (M1.69 ✅, frozen) | Phase 3 |
+| **#5 — Trusted network** | Benny → Brandon | Welcome module + M1.696 Whisper | Phase 8 |
 
 **What M1.68 does *not* solve (other milestones):**
 
 | Gap | Milestone |
 |-----|-----------|
-| Missing catalog titles during import → vibe recs | **M1.65** (post-playtest) |
-| Using `read_note` in retrieval / rec blurbs | **M2** (taste pillars, D17) |
+| Goodreads CSV import | **M1.68b** (post-retention convenience) |
+| Using `read_note` in retrieval / rec blurbs | **M1.7a** (backlog rec) → **M2** (taste pillars) |
 | Libby hold placement, Goodreads OAuth | Out of scope (D16) |
 | Showing notes when user says `"books I've read"` | **Deferred** — store now, display UX later |
 
-**Verdict:** Phases below **do** address the survey cold-start and Notes-import jobs. Adding **`read_note` storage in M1.68** is the right call — low cost now, avoids re-import later, aligns with D17. **Explicitly out of scope for M1.68:** surfacing notes in list UI and recommend pipeline.
+**Verdict:** Phases 4–5 **already deliver** the validated P0 (“paste messy Notes → memory”). Remaining M1.68 work **hardens** ingestion + adds chat capture — not Goodreads integration.
+
+**Engineering rule (D21):** *If a feature assumes users already maintain structured reading data elsewhere, it is not P0.*
 
 ---
 
@@ -116,15 +126,13 @@ Many survey participants (see § Survey alignment) keep lists **with personal no
 
 | Area | What exists | Gap |
 |------|-------------|-----|
-| Help copy | `HELP_TEXT` in `app/action_runner.py` | Not a capability menu; no import guidance |
-| Multi-book log | `app/multi_book_log.py`, `looks_like_multi_book_log` | Requires read signals; no per-line notes |
-| Batch want | `app/want_list_log.py`, `looks_like_batch_add_want` | Requires add/want keywords |
-| Title parsing | `app/title_list_parse.py` (`MAX_TITLES=8` chat) | Onboarding import cap **50** (new constant) |
-| Read storage | `read_list` (catalog), `read_list_custom` | Has `rating`; **no `read_note`** |
-| First-contact detection | None | No `is_new_user` helper |
-| `/start` | Telegram passes text to `run_agent` | No dedicated welcome path |
-| CSV import | None | Goodreads export not parsed |
-| find_book | ✅ Shipped (M1.69) | Welcome should advertise it |
+| Help / welcome | `app/onboarding.py`, welcome routing ✅ | Copy still mentions Goodreads in code — update in Phase 6/9 |
+| Messy paste import | `parse_combined_import`, checklists, annotated lines ✅ | Prose wrappers, numbered lists, inline comma sentences |
+| `read_note` / `want_note` | Schema + import ✅ | Q8 `rating` extraction not fully wired |
+| `reading_events` | Not yet | Optional lightweight write on import (Phase 6) — full table in M1.7a |
+| Goodreads CSV | `looks_like_goodreads_csv()` stub only | **Deferred** → M1.68b |
+| Chat note capture | `log_read` without note extract | Phase 7 |
+| Stale copy | `annotated_paste_reply()` says “can't import notes yet” | Remove in Phase 6 code pass (doc tracks) |
 
 ---
 
@@ -148,7 +156,7 @@ ALTER TABLE read_list_custom ADD COLUMN read_note TEXT;
 | `"Dune — loved the politics"` | `"loved the politics"` | `5` if sentiment detected, else `NULL` |
 | `"The Martian (DNF, too slow)"` | full annotation text | `2` if DNF/disliked keywords |
 | `"I finished X because the pacing was perfect"` (chat) | `"the pacing was perfect"` | from existing sentiment |
-| Goodreads CSV `My Review` column | review text | from `My Rating` if present |
+| Goodreads CSV `My Review` (M1.68b) | review text | from `My Rating` if present |
 
 **Store API changes (Phase 2):**
 
@@ -178,28 +186,25 @@ ALTER TABLE read_list_custom ADD COLUMN read_note TEXT;
 ```
                     ┌─────────────────────────────────────┐
                     │  telegram_handlers / chat_cli       │
-                    │  (optional /start pre-normalize)    │
                     └─────────────────┬───────────────────┘
                                       │
                     ┌─────────────────▼───────────────────┐
                     │  intake_node                        │
                     │  1. existing fast paths (unchanged) │
-                    │  2. NEW: csv import fast path       │
-                    │  3. NEW: annotated paste import     │
-                    │  4. NEW: plain paste import         │
-                    │  5. NEW: first-contact welcome      │
-                    │  6. planner (unchanged)             │
+                    │  2. NEW: messy paste import         │
+                    │  3. NEW: first-contact welcome      │
+                    │  4. planner (unchanged)             │
+                    │  (Goodreads CSV → M1.68b, later)    │
                     └─────────────────┬───────────────────┘
                                       │
                     ┌─────────────────▼───────────────────┐
                     │  action_runner (update)             │
                     │  welcome · import batch · log_read  │
-                    │  (+ read_note on store write)       │
+                    │  (+ read_note / want_note / events) │
                     └─────────────────────────────────────┘
 
-app/onboarding.py       — welcome, is_new_user, import detection
-app/notes_list_parse.py — NEW: split title + read_note per line
-app/goodreads_import.py — CSV + optional My Review → read_note
+app/onboarding.py       — welcome, import detection, parsing (inline)
+app/memory_retrieve.py  — M1.7a (not M1.68)
 ```
 
 ---
@@ -216,7 +221,7 @@ Project Hail Mary (DNF chapter 3, too much technobabble)
 1984 | Orwell | depressing but essential
 ```
 
-**Parser behavior (`app/notes_list_parse.py`):**
+**Parser behavior:** Inline in `app/onboarding.py` (`_split_line_title_and_note`, `parse_import_entries`).
 
 | Step | Rule |
 |------|------|
@@ -227,7 +232,14 @@ Project Hail Mary (DNF chapter 3, too much technobabble)
 | Sentiment hint | Keywords → `rating` 5/4/2 per § Locked decisions Q8; **manual test matrix after impl** |
 | Detection gate | `looks_like_annotated_import(msg)`: ≥2 lines OR ≥1 line with clear title/note separator |
 
-**Want-list annotated paste:** Same parser; if header contains `to read` / `TBR` / `want`, route to want batch (**note stored only on read imports in v0** — want list has no `read_note` column).
+**Want-list annotated paste:** Same parser; `want_note` on `want_list` / `want_list_custom` ✅.
+
+**Phase 5 closeout (remaining):**
+
+| Step | Task |
+|------|------|
+| 5.8 | Remove stale `annotated_paste_reply()` (“can't import notes yet”) — **code** in Phase 6 |
+| 5.7 | Q8 manual matrix — run after Phase 6 wires `rating` |
 
 ---
 
@@ -347,7 +359,7 @@ Locked in § **Locked product decisions** above. No further Phase 0 work.
 - [x] Combined `HAVE READ` + `WANT TO READ` in one paste → both lists
 - [x] Annotated lines save `read_note` / `want_note`; list command shows titles only
 - [x] No regression on compound log+rec
-- [ ] Turn 2 `"recommend from my reads"` — **manual gate before Phase 6** (see below)
+- [ ] Turn 2 `"recommend from my reads"` — **manual gate** (TW-REG-107); full backlog-first UX → **M1.7a**
 
 **Manual playtest (Suite 4 — full matrix in `tests/REGRESSION_CASES.md`):**
 
@@ -406,26 +418,30 @@ Siddhartha (beautiful but slow)
 
 ---
 
-## Phase 6 — Goodreads CSV import
+## Phase 6 — Universal messy import (hardening)
 
-**Purpose:** Goodreads library export for Melissa-style users.
+**Purpose:** “Paste anything” — turn unstructured text into books + context. **Replaces** former Goodreads CSV phase; see [M1_68b_GOODREADS_IMPORT.md](./M1_68b_GOODREADS_IMPORT.md) for deferred CSV work.
 
 | Step | Task | File(s) |
 |------|------|---------|
-| 6.1 | `looks_like_goodreads_csv(msg)` | `app/goodreads_import.py` |
-| 6.2 | Parse CSV (quoted fields, UTF-8 BOM) | same |
-| 6.3 | Map `Exclusive Shelf`: `read` → log; `to-read` → want | same |
-| 6.4 | Map `My Review` (if column present) → `read_note`; `My Rating` → `rating` | same |
-| 6.5 | Intake fast path **before** annotated/plain paste | `intake.py` |
-| 6.6 | Cap at `MAX_IMPORT_TITLES` (50) with truncation message | `onboarding.py` |
-| 6.7 | Tests with fixture CSV | `tests/test_goodreads_import.py` |
+| 6.1 | **Prose wrappers** — strip leading “books I've read:”, “here's my list”, “recently finished”, etc. | `app/onboarding.py` |
+| 6.2 | **Numbered lists** — `1. Dune`, `2) The Martian` | same |
+| 6.3 | **Inline multi-title lines** — extend comma / trailing `and` split for one-sentence dumps | `title_list_parse.py` or `onboarding.py` |
+| 6.4 | **Q8 rating extraction** on import — loved/DNF keywords → `rating` 5/4/2 per § Q8 | `onboarding.py`, `multi_book_log.py` |
+| 6.5 | **Import coaching copy** — welcome + `after_import` nudge: messy Notes OK; demote Goodreads | `onboarding.py`, `action_runner.py` |
+| 6.6 | **Remove stale** `annotated_paste_reply()` | `onboarding.py` |
+| 6.7 | **Optional:** `reading_events` write on import (`imported` + `note`) — bridge to M1.7a | `store.py`, `action_runner.py` |
+| 6.8 | Tests + TW-REG for new formats | `tests/test_onboarding_import.py`, `REGRESSION_CASES.md` |
 
-**Out of scope:** OAuth, date read, exclusive shelf edge cases beyond read/to-read.
+**Out of scope:** Goodreads CSV (M1.68b), Notion API, StoryGraph, screenshot OCR.
 
 **Exit criteria:**
-- [ ] Fixture CSV → correct shelf split + reviews stored
-- [ ] Malformed CSV → friendly error
-- [ ] Full pytest green
+
+- [x] Prose + numbered + inline-comma pastes import correctly
+- [x] Q8 unambiguous signals set `rating` on import
+- [x] No regression on Suite 4 formats (TW-REG-079–108)
+- [x] Welcome copy leads with messy Notes paste, not Goodreads
+- [x] `annotated_paste_reply()` removed; parser in `app/paste_import.py`
 
 ---
 
@@ -441,22 +457,26 @@ Siddhartha (beautiful but slow)
 | 7.4 | Tests: loved/because, DNF, plain finish (no note) | `tests/test_read_note_capture.py` |
 
 **Exit criteria:**
-- [ ] `"I loved Project Hail Mary because the humor"` → logged + `read_note` in DB
-- [ ] `"I finished Dune"` → logged, `read_note` NULL
-- [ ] Recommend still does not read `read_note`
+- [x] `"I loved Project Hail Mary because the humor"` → logged + `read_note` in DB
+- [x] `"I finished Dune"` → logged, `read_note` NULL
+- [x] Recommend still does not read `read_note`
 
 ---
 
 ## Phase 8 — M1.696 handoff interface
 
-| Step | Task |
-|------|------|
-| 8.1 | `render_welcome(variant="whisper", sender_name=..., book_title=...)` |
-| 8.2 | `render_welcome(variant="after_import", count=..., list_type=..., notes_count=...)` |
-| 8.3 | Update [M1_696_WHISPER.md](./M1_696_WHISPER.md) § Phase 0 API |
-| 8.4 | Snapshot tests for whisper variant |
+| Step | Task | File(s) |
+|------|------|---------|
+| 8.1 | `render_welcome(variant="whisper", sender_name=..., book_title=..., book_author=..., sender_note=...)` | `app/onboarding.py` |
+| 8.2 | `render_welcome(variant="after_import", count=..., list_type=..., notes_count=...)` | `app/onboarding.py` |
+| 8.3 | Update [M1_696_WHISPER.md](./M1_696_WHISPER.md) § Phase 0 API | docs |
+| 8.4 | Snapshot tests for whisper variant | `tests/test_onboarding.py` |
 
-**Exit:** Stable welcome API for Whisper; no Telegram whisper code yet.
+**Exit criteria:**
+- [x] Stable `render_welcome()` API documented for M1.696
+- [x] Whisper variant: sender, title, optional **author**, optional **sender reason** (`sender_note`)
+- [x] Memory-first next steps in whisper welcome
+- [x] No Telegram whisper code in this phase
 
 ---
 
@@ -464,19 +484,26 @@ Siddhartha (beautiful but slow)
 
 | Step | Task |
 |------|------|
-| 9.1 | Update welcome copy: invite annotated paste example |
-| 9.2 | TW-REG rows in `tests/REGRESSION_CASES.md` | ✅ TW-REG-079–108 + Suite 4–5 (2026-06-18) |
-| 9.3 | M1.7 demo script step 1: `/start` → annotated paste → rec |
-| 9.4 | Roadmap M1.68 exit criteria checkbox sync |
+| 9.1 | Update welcome copy in code to match § Welcome message (messy paste first, **Decide**) |
+| 9.2 | TW-REG rows in `tests/REGRESSION_CASES.md` | ✅ TW-REG-079–118 + Suite 4–7 |
+| 9.3 | M1.7 demo script + verify gate | [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md) · `scripts/verify_m168_phase89.py` |
+| 9.4 | Roadmap + M1.7a dependency sync |
 | 9.5 | Full `pytest -q` |
 
 **Exit criteria (M1.68 done):**
-- [ ] New Telegram user → welcome within first reply
-- [ ] Plain + annotated paste → count confirmation; notes in DB
-- [ ] Goodreads CSV import works
-- [ ] Turn 2 rec from reads works
-- [ ] `read_note` stored; **not** shown in list; **not** in rec pipeline
-- [ ] Welcome reusable by M1.696
+
+- [x] New Telegram user → welcome within first reply (memory-first copy)
+- [x] Plain + annotated + Phase 6 messy formats → count confirmation; notes in DB
+- [x] Chat `log_read` with because-clause → `read_note` (Phase 7)
+- [x] `read_note` / `want_note` stored; **not** shown in list; **not** in catalog rec pipeline (M1.7a consumes)
+- [x] Welcome reusable by M1.696
+- [x] **Goodreads CSV not required** — tracked in M1.68b
+
+### Post-milestone polish (2026-06-18, same release)
+
+- [x] Import confirmation: grouped read/want paragraphs; inline skipped titles; structured next steps
+- [x] Duplicate detection fix: `Deep Learning` ≠ `Understanding Deep Learning` (`app/list_match_utils.py`)
+- [x] `scripts/verify_m168_phase89.py` — phased regression gate (175+ tests + whisper smoke)
 
 ---
 
@@ -484,6 +511,7 @@ Siddhartha (beautiful but slow)
 
 ```bash
 pytest -q
+python scripts/verify_m168_phase89.py
 pytest tests/test_golden_transcripts.py tests/test_e2e.py tests/test_find_book.py tests/test_discuss_utils.py -q
 ```
 
@@ -508,9 +536,10 @@ pytest tests/test_golden_transcripts.py tests/test_e2e.py tests/test_find_book.p
 | PR3 | Phase 3 — welcome routing | Medium |
 | PR4 | Phase 4 — plain paste import | Medium |
 | PR5 | Phase 5 — annotated Notes import | Medium |
-| PR6 | Phase 6 — Goodreads CSV | Low–medium |
+| PR6 | Phase 6 — messy import hardening + Q8 rating | Medium |
 | PR7 | Phase 7 — chat log_read notes | Low |
 | PR8 | Phase 8–9 — whisper API + polish | Low |
+| — | **M1.68b** — Goodreads CSV (deferred) | Low — post-retention |
 
 **Do not merge PR3+PR4+PR5.** Intake changes need isolated bisection.
 
@@ -524,10 +553,11 @@ pytest tests/test_golden_transcripts.py tests/test_e2e.py tests/test_find_book.p
 | 2 | `tests/test_read_note_store.py` | `app/store.py`, `app/multi_book_log.py` |
 | 3 | — | `app/nodes/intake.py`, `app/action_runner.py`, `app/telegram_handlers.py` |
 | 4 | `tests/test_onboarding_import.py` | `app/onboarding.py`, `intake.py`, `action_runner.py` |
-| 5 | `app/notes_list_parse.py`, `tests/test_notes_list_parse.py` | `onboarding.py`, `intake.py`, `multi_book_log.py` |
-| 6 | `app/goodreads_import.py`, `tests/test_goodreads_import.py` | `intake.py` |
-| 7 | `tests/test_read_note_capture.py` | `read_log.py`, `action_runner.py` |
+| 5 | — | `onboarding.py` (inline parser) |
+| 6 | `tests/test_onboarding_import.py` (extend) | `onboarding.py`, optional `store.py` for events |
+| 7 | `tests/test_read_note_capture.py` | `read_log.py` or `onboarding.py`, `action_runner.py` |
 | 8–9 | — | `docs/M1_696_WHISPER.md`, `REGRESSION_CASES.md`, `PRODUCT_ROADMAP.md` |
+| M1.68b | `app/goodreads_import.py`, `tests/test_goodreads_import.py` | `intake.py` — **deferred** |
 
 **Explicitly out of scope:** `retrieve.py`, `recommend.py`, `reranker.py`, list display formatters (except ensuring they ignore `read_note`).
 
@@ -548,10 +578,16 @@ pytest tests/test_golden_transcripts.py tests/test_e2e.py tests/test_find_book.p
 
 ## Next step
 
-Say **“go Phase 1”** to start the first implementation batch (welcome module only).
+Finish **Phase 6** (messy import hardening) → **Phase 7** (chat notes) → **M1.67** deploy → **M1.7a**.
 
 ---
 
-## Appendix — superseded open questions (archived)
+## Appendix A — M1.68b Goodreads CSV (deferred)
+
+Full spec: **[M1_68b_GOODREADS_IMPORT.md](./M1_68b_GOODREADS_IMPORT.md)**. Convenience onboarding for users who happen to have an export — not P0.
+
+---
+
+## Appendix B — superseded open questions (archived)
 
 All Q1–Q10 resolved — see § Locked product decisions.

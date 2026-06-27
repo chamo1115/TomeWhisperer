@@ -10,11 +10,13 @@ from app.action_runner import run_action_plan
 from app.nodes.intake import intake_node
 from app.onboarding import (
     MAX_IMPORT_TITLES,
-    annotated_paste_reply,
     infer_import_target,
     looks_like_annotated_paste,
     looks_like_paste_import,
+    parse_combined_import,
+    parse_import_entries,
     parse_plain_import_titles,
+    render_welcome,
 )
 
 pytestmark = pytest.mark.usefixtures("bind_stores")
@@ -199,9 +201,12 @@ def test_parse_plain_import_truncates_at_max():
     assert truncated is True
 
 
-def test_annotated_paste_reply_mentions_titles_only():
-    text = annotated_paste_reply()
-    assert "titles only" in text.lower() or "titles **with notes**" in text
+def test_default_welcome_leads_with_notes_paste():
+    text = render_welcome("default")
+    assert "paste" in text.lower()
+    assert "Notes" in text
+    assert "reading memory" in text
+    assert "Goodreads" not in text
 
 
 # --- Intake routing ---
@@ -367,6 +372,35 @@ async def test_run_import_wants_adds_custom_titles(test_store):
 
 
 @pytest.mark.asyncio
+async def test_run_import_reads_persists_ratings(test_store):
+    phone = "+15559999320"
+    from app.paste_import import parse_combined_import, import_entries_to_dicts
+
+    msg = "Loved Dune.\nDidn't really enjoy Foundation."
+    combined = parse_combined_import(msg)
+    entries = import_entries_to_dicts(combined.read_entries, for_want=False)
+    reply, _ = await run_action_plan(
+        {
+            "phone": phone,
+            "user_msg": msg,
+            "action_plan": ["import_reads"],
+            "entities": {
+                "import_titles": [e["fragment"] for e in entries],
+                "import_entries": entries,
+                "import_truncated": False,
+            },
+            "read_list": [],
+        },
+        test_store,
+    )
+    assert "Added" in reply
+    read_list = await test_store.get_read_list(phone)
+    by_title = {b["title"]: b for b in read_list}
+    assert by_title.get("Dune", {}).get("rating") == 5
+    assert by_title.get("Foundation", {}).get("rating") == 2
+
+
+@pytest.mark.asyncio
 async def test_run_import_reads_skips_duplicates(test_store):
     phone = "+15559999313"
     await test_store.add_to_read_list(phone, 3)
@@ -381,5 +415,38 @@ async def test_run_import_reads_skips_duplicates(test_store):
         },
         test_store,
     )
-    assert "Already on your read list" in reply
-    assert "Dune" in reply
+    assert "nothing new added" in reply.lower() or "already on your read list" in reply.lower()
+    assert "Added 1" not in reply
+    assert "added 2" not in reply.lower()
+
+
+@pytest.mark.asyncio
+async def test_run_import_reads_all_duplicates_fuzzy_title_match(test_store):
+    """Foundation on list as custom row — re-import bare title counts as skip, not add."""
+    phone = "+15559999314"
+    await test_store.add_custom_read(phone, "Foundation by Unknown", None)
+    titles = ["Dune", "Hyperion", "Foundation"]
+    await test_store.add_to_read_list(phone, 3)  # Dune catalog
+    await test_store.add_custom_read(phone, "Hyperion", None)
+
+    from app.paste_import import import_entries_to_dicts, parse_combined_import
+
+    combined = parse_combined_import("\n".join(titles))
+    entries = import_entries_to_dicts(combined.read_entries, for_want=False)
+    reply, _ = await run_action_plan(
+        {
+            "phone": phone,
+            "user_msg": "\n".join(titles),
+            "action_plan": ["import_reads"],
+            "entities": {
+                "import_titles": [e["fragment"] for e in entries],
+                "import_entries": entries,
+                "import_truncated": False,
+            },
+            "read_list": [],
+        },
+        test_store,
+    )
+    assert "nothing new added" in reply.lower()
+    read_list = await test_store.get_read_list(phone)
+    assert len(read_list) == 3

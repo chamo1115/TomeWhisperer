@@ -1,10 +1,10 @@
 # M1.696 — Whisper (Telegram social share)
 
-**Status:** Planned — **implement after [M1.68](./PRODUCT_ROADMAP.md#m168--onboarding--list-import-p19--prototype-gate)** (onboarding + welcome menu).
+**Status:** Planned — **M1.68 ✅** complete. **Requires M1.67** for live Telegram.
 
 **Last updated:** 2026-06-18
 
-**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.696, D15 (onboarding), survey job #5 (trusted network).
+**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.696, D15 (onboarding), D21 (reading memory). **M1.7a:** whisper must persist `friend_recommendations` + `reading_events` — see [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) Phase 4.
 
 ---
 
@@ -26,16 +26,17 @@ If the recipient’s journey **ends at “Add to TBR”**, the magic stops — t
 
 ## Prerequisites (hard gates)
 
-| Milestone | Why required |
-|-----------|--------------|
-| **M1.68** | Welcome capability menu (D15) — reused on whisper redeem for **new** recipients; defines copy for discuss / find / recommend |
-| **M1.69** ✅ | `find_book` route — “find where to get it” CTA after redeem |
-| Rec + want list ✅ | Whisper resolves `book_id` from last rec ordinals; TBR uses `add_to_want_list` |
-| Telegram bot running | `TELEGRAM_BOT_TOKEN` in `.env`; bot **`@TomeWhispererBot`** |
+| Milestone | Why required | Status |
+|-----------|--------------|--------|
+| **M1.68** | Welcome + `render_welcome("whisper", …)` with `book_author`, `sender_note` | ✅ |
+| **M1.67** | 24/7 Telegram bot on Oracle VM | ⬜ |
+| **M1.69** | `find_book` route — “find where to get it” CTA after redeem | ✅ |
+| Rec + want list | Whisper resolves `book_id` from last rec ordinals; TBR uses `add_to_want_list` | ✅ |
+| Telegram bot running | `TELEGRAM_BOT_TOKEN` in `.env`; bot **`@TomeWhispererBot`** | ⬜ (needs M1.67) |
 
 **Does not depend on:** M1.65 catalog miss (post-playtest), M2 taste pillars.
 
-**Start M1.696 only after M1.68 exit criteria pass.** At that point, re-confirm open questions in § Open questions (post–M1.68) before Phase 1.
+**Start M1.696 after M1.67 + M1.7a Phases 1–3** (or overlap Phase 4 per roadmap). Re-confirm open questions in § Open questions before Phase 1.
 
 ---
 
@@ -128,11 +129,51 @@ User A (after a recommend reply):
 
 **Rule:** One phase = one PR = pytest green + one manual Telegram check before the next phase. **Do not touch** intake/recommend/retrieve unless the phase explicitly requires it.
 
-### Phase 0 — Prerequisites (M1.68)
+### Phase 0 — Prerequisites (M1.68) ✅
 
 Ship M1.68 first: welcome menu, first-contact detection, shared welcome copy function.
 
-**Exit:** New Telegram user gets capability menu on `/start` or first message.
+**Exit:** ✅ `render_welcome()` API stable; whisper variant includes sender, title, author, sender reason.
+
+#### Welcome API (`app/onboarding.py`)
+
+M1.696 Phase 4 calls `render_welcome()` — do **not** duplicate copy in whisper handlers.
+
+```python
+from app.onboarding import render_welcome
+
+# Fresh user /start (already used by action_runner welcome action)
+render_welcome("default")
+
+# Returning /start
+render_welcome("returning")
+
+# After recipient redeems whisper → book on want list (Phase 4)
+render_welcome(
+    "whisper",
+    sender_name="Alex",       # whisper sender display name
+    book_title="Hyperion",    # whispered book title
+    book_author="Dan Simmons",  # optional — omitted when unknown
+    sender_note="the nested stories blew my mind",  # sender's one-sentence reason
+)
+
+# Optional: import confirmation uses same formatter as bulk import
+render_welcome(
+    "after_import",
+    count=5,
+    list_type="read",        # or "want"
+    notes_count=3,
+    parsed_count=5,
+    skipped_count=0,
+    custom_count=1,
+    custom_titles=["Obscure Title"],
+    truncated=False,
+)
+```
+
+**Variants:** `default` | `returning` | `whisper` | `after_import`
+
+**Tests:** `tests/test_onboarding.py` (including `test_whisper_variant_snapshot`)
 
 ---
 

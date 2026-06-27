@@ -70,6 +70,15 @@ def test_case_insensitive_delete_match():
     assert title_matches_query("CALL ME ISHMAEL", "Call Me Ishmael")
 
 
+def test_title_match_rejects_distinct_subtitle_books():
+    from app.list_match_utils import title_matches_query
+
+    assert not title_matches_query("Deep Learning", "Understanding Deep Learning")
+    assert not title_matches_query("Understanding Deep Learning", "Deep Learning")
+    assert not title_matches_query("Dune", "Dune Messiah")
+    assert title_matches_query("Foundation", "Foundation by Unknown")
+
+
 def test_generic_rec_want_not_weak_match():
     rec_want = "New book recommendations informed by the user's read history and taste"
     assert is_generic_taste_rec_want(rec_want)

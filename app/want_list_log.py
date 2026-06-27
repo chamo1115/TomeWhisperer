@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from app.book_match import parse_title_author, pick_best_match
+from app.book_match import parse_title_author, pick_best_match, pick_exact_title_match
 from app.intent_utils import looks_like_add_want_request
 from app.store import Store
 from app.title_list_parse import (
@@ -118,6 +118,7 @@ async def batch_add_wants(
     *,
     entries: list[BatchWantEntry] | None = None,
     max_entries: int | None = None,
+    prefer_exact_title: bool = False,
 ) -> BatchWantResult:
     from app.list_match_utils import title_matches_query
 
@@ -156,7 +157,11 @@ async def batch_add_wants(
             if want_note and want_note.strip():
                 result.notes_saved += 1
             continue
-        book = pick_best_match(search_title, matches, author)
+        book = None
+        if prefer_exact_title:
+            book = pick_exact_title_match(search_title, matches)
+        if book is None:
+            book = pick_best_match(search_title, matches, author)
         if book is None:
             if await store.has_custom_want_title(phone, search_title):
                 result.already_on_list.append(search_title)

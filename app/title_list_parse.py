@@ -207,7 +207,12 @@ def clean_title_fragment(fragment: str) -> str | None:
     """Return a book title only — no sentence tail or conversational prefix."""
     if looks_like_preference_fragment(fragment):
         return None
-    title = fragment.strip(" \"'?.")
+    title = fragment.strip()
+    if (title.startswith('"') and title.endswith('"')) or (
+        title.startswith("'") and title.endswith("'")
+    ):
+        title = title[1:-1].strip()
+    title = title.strip(" \"'?.")
     title = _SEGMENT_PREFIX.sub("", title, count=1).strip()
     title = strip_list_tail(title)
     title = re.sub(r"^[\d]+\.\s*", "", title).strip(" \"'?")

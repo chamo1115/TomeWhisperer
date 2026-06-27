@@ -1,8 +1,14 @@
 """Tests for read-history taste and list vs recommend routing."""
 
+import pytest
+
 from app.list_utils import looks_like_list_request
+from app.nodes.intake import intake_node
+from app.onboarding import looks_like_paste_import
 from app.taste import wants_rec_from_reading_history
 from app.actions import _prefer_recommend_over_list
+
+pytestmark = pytest.mark.usefixtures("bind_stores")
 
 
 def test_use_read_list_to_recommend_is_not_list_request():
@@ -25,6 +31,40 @@ def test_prefer_recommend_when_only_list_wrong():
         ["list"],
     )
     assert actions == ["recommend"]
+
+
+# --- List vs import routing ---
+
+
+PROSE_INTRO_PASTE = (
+    "Books I've read recently:\n"
+    "Dune\n"
+    "Hyperion\n"
+    "Foundation"
+)
+
+
+def test_list_request_not_triggered_on_import_intro():
+    from app.list_utils import looks_like_list_request
+
+    assert not looks_like_list_request(PROSE_INTRO_PASTE)
+    assert looks_like_paste_import(PROSE_INTRO_PASTE)
+
+
+@pytest.mark.asyncio
+async def test_intake_routes_prose_intro_to_import_not_list(test_store):
+    state = await intake_node(
+        {
+            "phone": "+15559999150",
+            "user_msg": PROSE_INTRO_PASTE,
+            "conversation_context": "",
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+    )
+    assert state["action_plan"] == ["import_reads"]
+    assert state["intent"] == "add_read"
+    assert len(state["entities"]["import_titles"]) == 3
 
 
 def test_plain_list_still_works():

@@ -11,7 +11,7 @@ pytest tests/test_retrieve_pipeline.py tests/test_rec_dedupe.py tests/test_golde
   tests/test_observability.py tests/test_rec_constraints.py tests/test_list_remove.py \
   tests/test_p0.py tests/test_e2e.py tests/test_find_book.py tests/test_find_book_context.py \
   tests/test_rec_query_decompose.py tests/test_recommend_notes.py tests/test_reranker.py \
-  tests/test_onboarding_import.py tests/test_onboarding.py tests/test_list_display.py tests/test_chat_cli_input.py tests/test_read_note_store.py tests/test_welcome_routing.py -q
+  tests/test_onboarding_import.py tests/test_onboarding.py tests/test_list_display.py tests/test_chat_cli_input.py tests/test_read_note_store.py tests/test_read_note_capture.py tests/test_welcome_routing.py -q
 ```
 
 **CLI routing smoke (Suite 1 heuristics, no Ollama):**
@@ -42,9 +42,14 @@ Use this table for end-to-end replays. Each row links to `TW-REG-###` cases belo
 | **M1.68 P2** — `read_note` / `want_note` schema | DB columns, batch import persistence | 084, 090, 100 | — |
 | **M1.68 P3** — Welcome routing | `hi` / `/start` vs log/find/rec/list | 094–099, 102–103 | **Suite 5** |
 | **M1.68 P4–5** — Paste import | Notes checklists, annotated lines, combined sections | 079–093, 104–108 | **Suite 4** |
-| **M1.68 gate** — Cross-milestone regression | Must not break after import work | R1–R7 (below) | Suite 4 step 4H–4I |
+| **M1.68 P6** — Messy hardening | Prose/numbered paste, Q8 rating, friend provenance, uncertain titles | `tests/test_paste_import_phase6.py` (40 cases) | — |
+| **M1.68 P7** — Chat `log_read` notes | Single-line log with because/em-dash/comma/DNF; planner misroute guards | 109–116 | **Suite 7** |
+| **M1.68 P8–9** — Whisper API + polish | `render_welcome` variants; memory-first copy; demo script; verify gate | 094, 101, 117, 118 | — |
+| **M1.67** — Oracle deploy | 24/7 Telegram; systemd; VM smoke | — | [M1_67_ORACLE_DEPLOY.md](../docs/M1_67_ORACLE_DEPLOY.md) |
+| **M1.68b** — Goodreads CSV | Deferred convenience import | — | — |
+| **M1.68 gate** — Cross-milestone regression | Must not break after import work | R1–R8 (below) | Suite 4 step 4H–4I; **Suite 7** |
 
-**Open / deferred (documented, not yet implemented):** TW-REG-008/009 (multi-book log), Phase 6 Goodreads CSV, Phase 7 chat `log_read` notes, Phase 8 Whisper variant, Q8 sentiment→rating matrix.
+**Open / deferred (documented, not yet implemented):** TW-REG-008/009 (multi-book log), **M1.68b Goodreads CSV**.
 
 ---
 
@@ -754,7 +759,7 @@ Use this table for end-to-end replays. Each row links to `TW-REG-###` cases belo
 |--------|-------|--------|
 | **open** | 5 | TW-REG-008/009, 015, 021, 043, 044 |
 | **partial** | 5+ | TW-REG-003, 007, 042, 045, 075 (catalog) |
-| **fixed** | 50+ | Includes TW-REG-070–078 (Suite 1/2), TW-REG-079–108 (M1.68 Phases 1–5) |
+| **fixed** | 60+ | Includes TW-REG-070–078 (Suite 1/2), TW-REG-079–116 (M1.68 Phases 1–7) |
 | **guard** | 15+ | Heuristic/unit only — add e2e where marked |
 
 ---
@@ -769,7 +774,7 @@ These are in `docs/PRODUCT_ROADMAP.md` but **not** yet real test rows:
 - **Decomposer region extraction hygiene** — `setting_regions` blob duplicates full query text (noisy BM25); post–friend-test — see `docs/PRODUCT_ROADMAP.md` § M1.6 validation backlog  
 - **Niche catalog coverage gaps** — thin Asia rom-com / Latin America thriller in 15k OL; expand catalog after friend testing validates use cases (M1.75d+ / `missing_books`)  
 
-- **Q8 sentiment→rating matrix** — `docs/M1_68_ONBOARDING.md` Phase 5 (not implemented): loved→5, pretty good→4, DNF→2, ambiguous→NULL  
+- **Q8 sentiment→rating matrix** — implemented M1.68 Phase 6 (`app/paste_import.py`); chat path Phase 7 (`app/read_log.py`)
 
 When implemented, add a new `TW-REG-###` with `source: post-implementation verification` and link the pytest.
 
@@ -786,7 +791,11 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 | 2026-06-18 | **CLI playtest fixes:** TW-REG-062–065 (title split, rec refinement routing, follow-up voice, why+named-title discuss) |
 | 2026-06-18 | **Suite 1/2 playtest:** TW-REG-070–078 — discuss ordinal focus → pronoun find_book; pick format Q→discuss; book N→discuss; query-led explain; my-reads anchor fix; rec streaming; manual suites in Category H |
 | 2026-06-18 | **M1.68 Phase 4 playtest:** TW-REG-079–093 + Suite 4 — iPhone Notes import (read/want/combined), checklist parsing, custom want rows, notes capture, list pagination, intake routing fixes; CLI `+15559999020`–`+15559999025` |
-| 2026-06-18 | **M1.68 Phases 1–3 + 5 completion:** TW-REG-094–108 + Suite 5 — welcome routing, cold-start rec, empty list, Elisa-style parsers, full-scale `import_both` golden (`+15559999025`), post-import rec, duplicate skip |
+| 2026-06-25 | **M1.68 restructure:** Phase 6 = messy import hardening (not Goodreads); Goodreads → **M1.68b** deferred; welcome copy memory-first; aligns with D21 |
+| 2026-06-18 | **M1.68 post-polish:** import paragraph formatting; TW-REG-118 duplicate-title fix (`Deep Learning` vs `Understanding Deep Learning`); `verify_m168_phase89.py` |
+| 2026-06-18 | **M1.67 plan:** [M1_67_ORACLE_DEPLOY.md](../docs/M1_67_ORACLE_DEPLOY.md) — Oracle 24/7 Telegram |
+| 2026-06-18 | **M1.68 Phases 8–9:** memory-first welcome/help; whisper API docs; Suite 6; TW-REG-117; [M1_7_DEMO_SCRIPT.md](../docs/M1_7_DEMO_SCRIPT.md) |
+| 2026-06-18 | **M1.68 Phase 7 playtest:** TW-REG-109–116 + Suite 7 — chat `log_read` `read_note` capture |
 
 ---
 
@@ -943,9 +952,9 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 
 ---
 
-## Category I — M1.68 onboarding & import (Phases 1–5)
+## Category I — M1.68 onboarding & import (Phases 1–7)
 
-Covers welcome (P1/P3), `read_note`/`want_note` store (P2), paste import (P4), and annotated Notes parsing (P5). **TW-REG-094–108** + **TW-REG-079–093**; cross-refs **TW-REG-004**, **020**, **022**. CLI playtest phones: `+15559999020`–`+15559999025` (2026-06-18).
+Covers welcome (P1/P3), `read_note`/`want_note` store (P2), paste import (P4–6), and chat `log_read` note capture (P7). **TW-REG-094–116** + **TW-REG-079–093**; cross-refs **TW-REG-004**, **020**, **022**. CLI playtest phones: `+15559999020`–`+15559999025` (2026-06-18); `+15559999311`–`+15559999325` (2026-06-18 Phase 7).
 
 ### Suite 5 — Welcome & first contact (M1.68 Phase 3)
 
@@ -953,7 +962,7 @@ Covers welcome (P1/P3), `read_note`/`want_note` store (P2), paste import (P4), a
 
 | Step | User says | Expected route | Pass criteria |
 |------|-----------|----------------|---------------|
-| 5A | `hi` | `welcome` | Full capability menu (Import, Recommend, Discuss, Find, Whisper) |
+| 5A | `hi` | `welcome` | Full capability menu (Import, **Decide**, Discuss, Find, Whisper) |
 | 5B | `/start` or `/start@TomeWhispererBot` | `welcome` | Same as 5A; `onboarding_welcome_sent_at` set in profile |
 | 5C | `I finished The Martian` (same session, fresh phone) | `log_read` | **Not** welcome — book logged |
 | 5D | `help me find Dune` (fresh phone) | `find_book` | Acquisition links — **not** welcome |
@@ -972,13 +981,14 @@ From `docs/M1_68_ONBOARDING.md` § Regression suite — maps to existing TW-REG 
 
 | # | Scenario | User input | Expected | TW-REG |
 |---|----------|------------|----------|--------|
-| R1 | Compound log + rec | `I finished Dune. What should I read next?` | `log_read` + `recommend` | 002, 091 |
+| R1 | Compound log + rec | `I finished Dune. What should I read next?` | `log_read` + `recommend`; Dune `read_note` NULL | 002, 091, 114 |
 | R2 | Discuss after rec | `Why the first one?` | `discuss` | 031, 010 |
 | R3 | find_book | `help me find The Martian` | Grouped acquisition links | 069, 098 |
 | R4 | add_want ordinal | After rec → `add first` | Want list +1 | 023 |
 | R5 | List commands | `want list`, `books I've read` | Titles only — **no notes** | 020, 022, 084 |
 | R6 | Pending log_read | Ambiguous title → author reply | Completes `log_read` | 034 |
 | R7 | remove read/want | `remove Dune from read list` | Row removed | 024, 027 |
+| R8 | Chat log_read notes | Single-line log with reason (Suite 7) | `read_note` in DB; not in list reply | 109–116 |
 
 ---
 
@@ -993,7 +1003,7 @@ From `docs/M1_68_ONBOARDING.md` § Regression suite — maps to existing TW-REG 
 | **prerequisites** | Fresh phone; no prior interactions |
 | **routing_decision** | `["welcome"]`; `welcome_variant`: `default` |
 | **graph_path** | `intake → update` |
-| **bot_response** | Menu lists **Import**, **Recommend**, **Discuss**, **Find**, **Whisper** |
+| **bot_response** | Menu lists **Import**, **Decide**, Discuss, Find, **Whisper**; mentions **reading memory** |
 | **agent_outputs** | `onboarding_welcome_sent_at` set after reply |
 | **automated_test** | `test_intake_routes_hi_to_welcome`, `test_run_welcome_default_marks_sent` |
 
@@ -1422,7 +1432,7 @@ From `docs/M1_68_ONBOARDING.md` § Regression suite — maps to existing TW-REG 
 | **routing_decision** | `["recommend"]`; `wants_rec_from_reading_history`: true |
 | **graph_path** | `intake → retrieve → recommend → update` |
 | **bot_response** | Recs grounded in imported read list — not cold-start generic picks |
-| **automated_test** | `test_use_read_list_to_recommend_*` (routing); **manual gate** before Phase 6 Goodreads CSV |
+| **automated_test** | `test_use_read_list_to_recommend_*` (routing); **manual gate** before M1.7a backlog-first UX |
 
 ---
 
@@ -1437,6 +1447,205 @@ From `docs/M1_68_ONBOARDING.md` § Regression suite — maps to existing TW-REG 
 | **routing_decision** | `["import_reads"]` or `["import_wants"]` |
 | **bot_response** | `K already on your read list (skipped)` (or want equivalent); no duplicate rows |
 | **automated_test** | `test_run_import_reads_skips_duplicates` |
+
+---
+
+### Suite 6 — Messy paste formats (M1.68 Phase 6)
+
+**Automated guards:** `tests/test_paste_import_phase6.py` (40 cases)
+
+| Step | User pastes | Expected route | Pass criteria |
+|------|-------------|----------------|---------------|
+| 6A | Gold standard dump (read + want + Martin provenance) | `import_both` | Ratings + notes in DB; uncertain held back |
+| 6B | `Loved Dune.\nDidn't really enjoy Foundation.\nNeed to read Hyperion.` | `import_reads` + `import_wants` | Prose split; notes on read rows |
+| 6C | `lol here's everything…` sectioned messy dump | `import_both` | Lowercase titles normalized; Fabio provenance |
+| 6D | `Dune, Hyperion, Foundation` (3+ titles, no chat log opener) | `import_reads` | Three catalog/custom rows — **not** chat `log_read` |
+
+**Do not confuse with Suite 7:** single-line `I did not finish The Martian, too slow` → `log_read`, not paste comma-split.
+
+---
+
+### Suite 7 — Chat `log_read` note capture (M1.68 Phase 7)
+
+**Setup:** Fresh phone per row. Notes and ratings are **stored in DB only** — `list read books` shows titles/authors, not `read_note`.
+
+**DB verify (after each step):**
+
+```bash
+sqlite3 data/tomewhisperer.db "
+SELECT b.title, r.rating, r.read_note FROM read_list r
+JOIN books_ol b ON b.id = r.book_id WHERE r.user_phone = '+PHONE'
+UNION ALL
+SELECT title, rating, read_note FROM read_list_custom WHERE user_phone = '+PHONE';"
+```
+
+| Step | User says | Expected route | Pass criteria (chat) | Pass criteria (DB) |
+|------|-----------|----------------|----------------------|---------------------|
+| 7A | `I loved Project Hail Mary because the humor` | `log_read` — **not** `recommend` | `I've logged *Project Hail Mary*` | `read_note` = `the humor`; `rating` = 5 |
+| 7B | `I finished Dune` | `log_read` | Book logged confirmation | `read_note` NULL; `rating` NULL |
+| 7C | `I finished Obscure Indie Novel — unforgettable ending` | `log_read` | Custom / not-in-catalog message | 1 custom row; `read_note` = `unforgettable ending` |
+| 7D | `I did not finish The Martian, too slow for me` | `log_read` — **not** `import_reads` | Single book logged — **not** “Added 2 book(s)” | 1 catalog row *The Martian*; `read_note` = `too slow for me`; `rating` = 2 |
+| 7E | `I finished The Martian, loved it` | `log_read` | Martian logged | `read_note` = `loved it`; `rating` = 5 |
+| 7F | `I finished Dune. What should I read next?` | `log_read` + `recommend` | Rec picks **and** `I've added *Dune*` | Dune `read_note` NULL (rec question not stored as note) |
+| 7G | `I finished Dune — incredible worldbuilding` | `log_read` | Catalog *Dune* logged — **not** custom title with em-dash | `read_note` = `incredible worldbuilding`; `rating` = 5 |
+
+**Playtest phones (2026-06-18):** 7A `+15559999311` · 7C `+15559999301` · 7D `+15559999313` · 7E `+15559999322` · 7F `+15559999323` · 7G `+15559999325` (post-fix; `+15559999324` was pre-fix failure)
+
+**Automated guards:** `tests/test_read_note_capture.py`, `tests/test_e2e.py::test_us1_add_read_martian`
+
+---
+
+### TW-REG-109 — `I loved X because …` → `log_read` with note (planner misroute guard)
+
+| Field | Value |
+|-------|-------|
+| **category** | Chat log · notes · routing |
+| **source** | M1.68 Phase 7; CLI `+15559999311`; pre-fix failure `+15559999301` (routed to `recommend`) |
+| **status** | `fixed` |
+| **user_input** | `I loved Project Hail Mary because the humor` |
+| **prerequisites** | Fresh phone |
+| **routing_decision** | `["log_read"]` — **not** `["recommend"]` |
+| **graph_path** | `intake → update` (no retrieve/recommend) |
+| **bot_response** | `I've logged *Project Hail Mary* by Andy Weir for you.` |
+| **agent_outputs** | Catalog row: `read_note` = `the humor`; `rating` = 5 |
+| **observed_failure** | Planner returned `recommend` with full message as title; book not logged |
+| **automated_test** | `test_log_read_because_clause_planner_misroute`, `test_apply_chat_log_read_routing_overrides_wrong_recommend` |
+
+---
+
+### TW-REG-110 — Plain `I finished Dune` → no `read_note`
+
+| Field | Value |
+|-------|-------|
+| **category** | Chat log · notes |
+| **source** | M1.68 Phase 7 exit criteria |
+| **status** | `fixed` |
+| **user_input** | `I finished Dune` |
+| **routing_decision** | `["log_read"]` |
+| **bot_response** | Dune added to read list |
+| **agent_outputs** | `read_note` NULL; `rating` NULL |
+| **automated_test** | `test_log_read_plain_finish_no_note` |
+
+---
+
+### TW-REG-111 — Em-dash note on custom (uncatalogued) title
+
+| Field | Value |
+|-------|-------|
+| **category** | Chat log · notes |
+| **source** | M1.68 Phase 7; CLI `+15559999301` |
+| **status** | `fixed` |
+| **user_input** | `I finished Obscure Indie Novel — unforgettable ending` |
+| **routing_decision** | `["log_read"]` |
+| **bot_response** | `not in my catalog yet, but I've saved it to your read list` |
+| **agent_outputs** | `read_list_custom`: title = `Obscure Indie Novel`; `read_note` = `unforgettable ending` |
+| **automated_test** | `test_log_read_em_dash_note_custom_book` |
+
+---
+
+### TW-REG-112 — `I did not finish Title, note` must not comma-split as paste import
+
+| Field | Value |
+|-------|-------|
+| **category** | Chat log · notes · routing |
+| **source** | M1.68 Phase 7; CLI `+15559999313` (fixed); pre-fix `+15559999312` |
+| **status** | `fixed` |
+| **user_input** | `I did not finish The Martian, too slow for me` |
+| **routing_decision** | `["log_read"]` via `looks_like_chat_single_log_read` — **not** `import_reads` |
+| **bot_response** | `I've logged *The Martian*` — **not** `Added 2 book(s)` |
+| **agent_outputs** | 1 catalog row; `read_note` = `too slow for me`; `rating` = 2 |
+| **observed_failure** | Paste import split comma → custom rows `I did not finish The Martian` + `Too Slow For Me` |
+| **automated_test** | `test_dnf_martian_comma_note_not_paste_split`, `test_looks_like_paste_import_rejects_dnf_chat_log` |
+
+---
+
+### TW-REG-113 — Comma sentiment `, loved it` → `read_note` + rating
+
+| Field | Value |
+|-------|-------|
+| **category** | Chat log · notes |
+| **source** | M1.68 Phase 7; CLI `+15559999322` |
+| **status** | `fixed` |
+| **user_input** | `I finished The Martian, loved it` |
+| **routing_decision** | `["log_read"]` |
+| **bot_response** | Martian logged |
+| **agent_outputs** | `read_note` = `loved it`; `rating` = 5 |
+| **automated_test** | `test_log_read_comma_sentiment_persisted`, `test_us1_add_read_martian` |
+
+---
+
+### TW-REG-114 — Compound log + rec: log clause note not polluted by rec ask
+
+| Field | Value |
+|-------|-------|
+| **category** | Chat log · compound |
+| **source** | M1.68 Phase 7; CLI `+15559999323`; extends TW-REG-002 / R1 |
+| **status** | `fixed` |
+| **user_input** | `I finished Dune. What should I read next?` |
+| **routing_decision** | `["recommend", "log_read"]` (prioritized order) |
+| **graph_path** | `intake → retrieve → recommend → update` (log_read backend) |
+| **bot_response** | Rec picks **and** `I've added *Dune* to your read list` |
+| **agent_outputs** | Dune on read list; `read_note` NULL |
+| **automated_test** | `test_compound_recommend_before_log_read` (routing); note NULL — manual gate Suite 7F |
+
+---
+
+### TW-REG-115 — Em-dash note on catalog title (title stops before `—`)
+
+| Field | Value |
+|-------|-------|
+| **category** | Chat log · notes |
+| **source** | M1.68 Phase 7; CLI `+15559999325` (fixed); pre-fix `+15559999324` |
+| **status** | `fixed` |
+| **user_input** | `I finished Dune — incredible worldbuilding` |
+| **routing_decision** | `["log_read"]` |
+| **bot_response** | `I've logged *Dune* by Frank Herbert` — **not** custom `Dune — incredible worldbuilding` |
+| **agent_outputs** | Catalog Dune; `read_note` = `incredible worldbuilding`; `rating` = 5 |
+| **observed_failure** | `infer_finished_title` captured full string past em-dash → bogus custom title |
+| **automated_test** | `test_log_read_em_dash_catalog_book`, `test_infer_finished_title_loved_and_dnf` |
+
+---
+
+### TW-REG-116 — Chat single-line log beats paste-import comma detector
+
+| Field | Value |
+|-------|-------|
+| **category** | Chat log · routing guard |
+| **source** | M1.68 Phase 7; intake order + `looks_like_paste_import` exclusion |
+| **status** | `fixed` |
+| **user_input** | Any Suite 7 single-line log with comma or em-dash (7D, 7E, 7G) |
+| **routing_decision** | `log_read` before `import_reads` in `intake_node` |
+| **observed_failure** | `looks_like_paste_import` true on 2-part comma split; 4ms intake batch import |
+| **automated_test** | `test_looks_like_paste_import_rejects_dnf_chat_log`; `looks_like_chat_single_log_read` in `app/read_log.py` |
+
+---
+
+### TW-REG-117 — Memory-first welcome + help copy (M1.68 Phases 8–9)
+
+| Field | Value |
+|-------|-------|
+| **category** | Onboarding · positioning |
+| **source** | M1.68 Phase 9; D21 reading memory first |
+| **status** | `fixed` |
+| **user_input** | `hi` / `/start` on fresh phone; `help` |
+| **bot_response** | Welcome lists **Import**, **Decide** (not Recommend), **reading memory**; help groups capture / decide / discuss / find |
+| **agent_outputs** | `after_import` confirmation includes nudge: *what should I read next?* |
+| **automated_test** | `test_default_welcome_memory_first_framing`, `test_whisper_variant_snapshot`, `test_format_import_confirmation_nudge_after_success` |
+
+---
+
+### TW-REG-118 — Distinct titles must not fuzzy-dedupe on import (Deep Learning pair)
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · duplicate detection |
+| **source** | CLI `+15559999404` playtest; `app/list_match_utils.py` |
+| **status** | `fixed` |
+| **user_input** | Combined paste with **Deep Learning** and **Understanding Deep Learning** on HAVE READ |
+| **routing_decision** | `import_both` or `import_reads` |
+| **bot_response** | `added 10` to read list — **not** `added 9` with false skip |
+| **observed_failure** | Substring match `deep learning` ⊂ `understanding deep learning` skipped second book |
+| **automated_test** | `test_batch_log_reads_distinct_deep_learning_titles`, `test_title_match_rejects_distinct_subtitle_books` |
 
 ---
 

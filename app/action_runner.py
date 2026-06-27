@@ -19,12 +19,23 @@ from app.purchase_links import (
     links_unavailable_reply,
     recommendation_footer_lines_for_user,
 )
-from app.book_match import pick_best_match
+from app.book_match import pick_best_match, pick_exact_title_match
 from app.list_sync import ReadLogOutcome, format_batch_read_reply, format_single_read_reply
 from app.multi_book_log import batch_log_reads, resolve_book_titles
-from app.onboarding import MAX_IMPORT_TITLES, mark_welcome_sent, render_welcome
-from app.pending import clear_pending_log_read, set_pending_log_read
-from app.read_log import infer_finished_title
+from app.onboarding import (
+    MAX_IMPORT_TITLES,
+    format_uncertain_import_note,
+    import_confirmation_follow_up,
+    mark_welcome_sent,
+    render_welcome,
+)
+from app.pending import (
+    clear_pending_log_read,
+    merge_pending_uncertain_wants,
+    remove_pending_uncertain_wants,
+    set_pending_log_read,
+)
+from app.read_log import infer_finished_title, resolve_log_read_metadata
 from app.list_match_utils import title_matches_query
 from app.list_remove_utils import extract_remove_titles
 from app.want_list_log import (
@@ -41,20 +52,25 @@ from app.store import Store
 from app.observability import apply_discuss_guard
 from app.streaming import NullReplyStream, ReplyStream
 
-HELP_TEXT = """I'm TomeWhisperer — I remember what you've read and help you find what to read next.
+HELP_TEXT = """I'm TomeWhisperer — I remember what you've read and help you decide what to read next.
 
-You can tell me:
-• "I finished [book]" — I'll log it for you
-• "similar sci-fi" / "something like Dune" — I'll suggest a few titles
-• "help me find [book]" / "find book [title]" / "where can I get [book]" — Libby, Kindle, audiobook, and buy links (anytime, no prior rec needed)
-• "where can I get #2?" — links for a pick I just recommended
-• "add first" — I'll save a pick to your want list
-• "remove first" / "delete from want list" — remove a saved pick
-• "books I've read" or "want list" — I'll show your lists
-• Log several reads at once — e.g. "I read Dune, The Martian, and Siddhartha"
-• "remove Dune from read list" — delete a logged book
+**Capture memory**
+• Paste a messy list from Notes (read, want, ratings, friend recs) — one message
+• "I finished [book]" or "I loved [book] because …" — I'll log it and save your note
 
-Ask *what should I read next?* when you want picks, or tell me a mood or genre."""
+**Decide & discover**
+• "what should I read next?" — picks from your history and backlog
+• "similar sci-fi" / "something like Dune" — catalog suggestions when you want something new
+
+**Discuss & find**
+• Ask about a pick I suggested — themes, tone, fit
+• "help me find [book]" / "where can I get #2?" — Libby, Kindle, audiobook, buy links
+
+**Lists**
+• "books I've read" or "want list" — your saved titles (notes stay in memory for later)
+• "add first" / "remove Dune from read list" — manage lists
+
+Say *help* anytime to see this again."""
 
 
 def _stream(state: AgentState) -> ReplyStream:
@@ -91,6 +107,31 @@ async def _run_welcome(state: AgentState, store: Store) -> str | None:
     return _emit(_stream(state), text)
 
 
+def _import_uncertain_suffix(entities: dict[str, Any]) -> str:
+    raw = entities.get("import_uncertain_entries") or []
+    if not raw:
+        return ""
+    from app.paste_import import ImportEntry
+
+    uncertain = [
+        ImportEntry(
+            fragment=str(row.get("fragment") or ""),
+            want_note=row.get("want_note") or row.get("read_note"),
+            uncertain=True,
+        )
+        for row in raw
+        if row.get("fragment")
+    ]
+    note = format_uncertain_import_note(uncertain)
+    return f" {note}" if note else ""
+
+
+async def _persist_uncertain_imports(store: Store, phone: str, entities: dict[str, Any]) -> None:
+    raw = entities.get("import_uncertain_entries") or []
+    if raw:
+        await merge_pending_uncertain_wants(store, phone, raw)
+
+
 async def _run_import_reads(state: AgentState, store: Store) -> str | None:
     entities = state.get("entities") or {}
     titles = entities.get("import_titles") or []
@@ -109,7 +150,8 @@ async def _run_import_reads(state: AgentState, store: Store) -> str | None:
         entries = [
             BatchReadEntry(
                 fragment=str(row.get("fragment") or ""),
-                read_note=row.get("read_note"),
+                read_note=row.get("read_note") or row.get("want_note"),
+                rating=row.get("rating"),
             )
             for row in raw_entries
             if row.get("fragment")
@@ -125,26 +167,21 @@ async def _run_import_reads(state: AgentState, store: Store) -> str | None:
     added = len(result.logged_catalog) + len(result.logged_custom)
     parsed_count = len(entries) if entries else len(titles)
     skipped_count = len(result.already_on_list)
-    if added == 0 and result.already_on_list:
-        return _emit(
-            _stream(state),
-            "Those books are already on your read list.",
-        )
 
     text = render_welcome(
         "after_import",
         count=added,
         list_type="read",
-        parsed_count=parsed_count if parsed_count != added else None,
+        parsed_count=parsed_count,
         skipped_count=skipped_count,
         notes_count=result.notes_saved,
         custom_count=len(result.logged_custom),
         custom_titles=result.logged_custom,
         truncated=truncated and added > 0,
+        skipped_titles=result.already_on_list or None,
     )
-    if result.already_on_list:
-        skipped = ", ".join(f"*{t}*" for t in result.already_on_list)
-        text += f" Already on your read list (skipped): {skipped}."
+    text += _import_uncertain_suffix(entities)
+    await _persist_uncertain_imports(store, state["phone"], entities)
     return _emit(_stream(state), text)
 
 
@@ -166,7 +203,7 @@ async def _run_import_wants(state: AgentState, store: Store) -> str | None:
         entries = [
             BatchWantEntry(
                 fragment=str(row.get("fragment") or ""),
-                want_note=row.get("read_note"),
+                want_note=row.get("want_note") or row.get("read_note"),
             )
             for row in raw_entries
             if row.get("fragment")
@@ -181,23 +218,22 @@ async def _run_import_wants(state: AgentState, store: Store) -> str | None:
     )
     added = len(result.added)
     parsed_count = len(entries) if entries else len(titles)
+    skipped_count = len(result.already_on_list) + len(result.already_read)
+    skipped_titles = result.already_on_list + result.already_read
     text = render_welcome(
         "after_import",
         count=added,
         list_type="want",
-        parsed_count=parsed_count if parsed_count != added else None,
-        skipped_count=len(result.already_on_list) + len(result.already_read),
+        parsed_count=parsed_count,
+        skipped_count=skipped_count,
         notes_count=result.notes_saved,
-        custom_count=len(result.logged_custom),
-        custom_titles=result.logged_custom,
+        custom_count=len(result.logged_custom) if added > 0 else 0,
+        custom_titles=result.logged_custom if added > 0 else None,
         truncated=truncated and added > 0,
+        skipped_titles=skipped_titles or None,
     )
-    if result.already_read:
-        skipped = ", ".join(f"*{t}*" for t in result.already_read)
-        text += f" Already on your read list (skipped): {skipped}."
-    if result.already_on_list:
-        skipped = ", ".join(f"*{t}*" for t in result.already_on_list)
-        text += f" Already on your want list (skipped): {skipped}."
+    text += _import_uncertain_suffix(entities)
+    await _persist_uncertain_imports(store, state["phone"], entities)
     return _emit(_stream(state), text)
 
 
@@ -220,7 +256,8 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
     read_entries = [
         BatchReadEntry(
             fragment=str(row.get("fragment") or ""),
-            read_note=row.get("read_note"),
+            read_note=row.get("read_note") or row.get("want_note"),
+            rating=row.get("rating"),
         )
         for row in read_raw
         if row.get("fragment")
@@ -228,13 +265,15 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
     want_entries = [
         BatchWantEntry(
             fragment=str(row.get("fragment") or ""),
-            want_note=row.get("read_note"),
+            want_note=row.get("want_note") or row.get("read_note"),
         )
         for row in want_raw
         if row.get("fragment")
     ]
 
     parts: list[str] = []
+    read_added = 0
+    want_added = 0
 
     if read_entries:
         read_result = await batch_log_reads(
@@ -249,16 +288,15 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
                 "after_import",
                 count=read_added,
                 list_type="read",
-                parsed_count=len(read_entries) if len(read_entries) != read_added else None,
+                parsed_count=len(read_entries),
                 skipped_count=len(read_result.already_on_list),
                 notes_count=read_result.notes_saved,
-                custom_count=len(read_result.logged_custom),
-                custom_titles=read_result.logged_custom,
+                custom_count=len(read_result.logged_custom) if read_added > 0 else 0,
+                custom_titles=read_result.logged_custom if read_added > 0 else None,
                 truncated=truncated and read_added > 0,
+                skipped_titles=read_result.already_on_list or None,
+                include_follow_up=False,
             )
-            if read_result.already_on_list:
-                skipped = ", ".join(f"*{t}*" for t in read_result.already_on_list)
-                read_text += f" Already on your read list (skipped): {skipped}."
             parts.append(read_text)
 
     if want_entries:
@@ -270,29 +308,31 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
         )
         want_added = len(want_result.added)
         if want_added > 0 or want_result.already_on_list or want_result.already_read:
+            skipped_titles = want_result.already_on_list + want_result.already_read
             want_text = render_welcome(
                 "after_import",
                 count=want_added,
                 list_type="want",
-                parsed_count=len(want_entries) if len(want_entries) != want_added else None,
+                parsed_count=len(want_entries),
                 skipped_count=len(want_result.already_on_list) + len(want_result.already_read),
                 notes_count=want_result.notes_saved,
-                custom_count=len(want_result.logged_custom),
-                custom_titles=want_result.logged_custom,
+                custom_count=len(want_result.logged_custom) if want_added > 0 else 0,
+                custom_titles=want_result.logged_custom if want_added > 0 else None,
                 truncated=truncated and want_added > 0,
+                skipped_titles=skipped_titles or None,
+                include_follow_up=False,
             )
-            if want_result.already_read:
-                skipped = ", ".join(f"*{t}*" for t in want_result.already_read)
-                want_text += f" Already on your read list (skipped): {skipped}."
-            if want_result.already_on_list:
-                skipped = ", ".join(f"*{t}*" for t in want_result.already_on_list)
-                want_text += f" Already on your want list (skipped): {skipped}."
             parts.append(want_text)
 
     if not parts:
         return _emit(_stream(state), "Those books are already on your lists.")
 
-    return _emit(_stream(state), " ".join(parts))
+    reply = "\n\n".join(parts)
+    if read_added > 0 or want_added > 0:
+        reply += "\n\n" + import_confirmation_follow_up()
+    reply += _import_uncertain_suffix(entities)
+    await _persist_uncertain_imports(store, state["phone"], entities)
+    return _emit(_stream(state), reply)
 
 
 async def _run_recommend(state: AgentState, store: Store) -> str | None:
@@ -535,6 +575,55 @@ async def _run_list(state: AgentState, store: Store) -> str | None:
 async def _run_add_want(state: AgentState, store: Store) -> str | None:
     phone = state["phone"]
     entities = state.get("entities", {})
+
+    pending_rows = entities.get("pending_want_entries")
+    if isinstance(pending_rows, list) and pending_rows:
+        from app.want_list_log import BatchWantEntry
+
+        entries = [
+            BatchWantEntry(
+                fragment=str(row.get("fragment") or ""),
+                want_note=row.get("want_note") or row.get("read_note"),
+            )
+            for row in pending_rows
+            if row.get("fragment")
+        ]
+        if entries:
+            result = await batch_add_wants(
+                store,
+                phone,
+                entries=entries,
+                prefer_exact_title=True,
+            )
+            await remove_pending_uncertain_wants(
+                store,
+                phone,
+                [e.fragment for e in entries],
+            )
+            if result.added:
+                if len(result.added) == 1:
+                    return _emit(
+                        _stream(state),
+                        f"I've saved *{result.added[0]}* to your want list.",
+                    )
+                return _emit(
+                    _stream(state),
+                    format_batch_want_reply(result, input_count=len(entries)),
+                )
+            if result.already_on_list:
+                title = result.already_on_list[0]
+                return _emit(
+                    _stream(state),
+                    f"*{title}* is already on your want list.",
+                )
+            if result.already_read:
+                title = result.already_read[0]
+                return _emit(
+                    _stream(state),
+                    f"*{title}* is already on your read list — "
+                    "no need to save it to your want list.",
+                )
+
     ordinal = entities.get("ordinal")
     book_id = entities.get("book_id")
 
@@ -591,11 +680,21 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
         matches = await store.search_books_by_title_author(
             title, entities.get("author"), limit=8
         )
-        best = pick_best_match(title, matches, entities.get("author")) if matches else None
+        best = pick_exact_title_match(title, matches) if matches else None
+        if best is None and matches:
+            best = pick_best_match(title, matches, entities.get("author"))
         if best:
             book_id = best["id"]
-        elif matches:
+        elif matches and len(matches) == 1:
             book_id = matches[0]["id"]
+        elif title:
+            if await store.has_custom_want_title(phone, title):
+                return _emit(
+                    _stream(state),
+                    f"*{title}* is already on your want list.",
+                )
+            await store.add_custom_want(phone, title, entities.get("author"))
+            return _emit(_stream(state), f"I've saved *{title}* to your want list.")
 
     if book_id:
         book = await store.get_book_by_id(int(book_id))
@@ -649,6 +748,12 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
             'Which book did you finish? e.g. "I finished The Martian, loved it"',
         )
 
+    rating, read_note = resolve_log_read_metadata(
+        state["user_msg"],
+        entities,
+        title=str(title),
+    )
+
     book = None
     if book_id := entities.get("book_id"):
         book = await store.get_book_by_id(int(book_id))
@@ -666,7 +771,9 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
                     _stream(state),
                     f"*{title}* is already on your read list.",
                 )
-            await store.add_custom_read(phone, title, author)
+            await store.add_custom_read(
+                phone, title, author, rating=rating, read_note=read_note
+            )
             return _emit(
                 _stream(state),
                 f"I've noted that you finished *{title}* — it's not in my catalog yet, "
@@ -690,7 +797,9 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
                     _stream(state),
                     f"I found a few matches: {', '.join(options)}. Which author?",
                 )
-            await store.add_custom_read(phone, title, author)
+            await store.add_custom_read(
+                phone, title, author, rating=rating, read_note=read_note
+            )
             await clear_pending_log_read(store, phone)
             return _emit(
                 _stream(state),
@@ -705,7 +814,9 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
                     _stream(state),
                     f"*{title}* is already on your read list.",
                 )
-            await store.add_custom_read(phone, title, author)
+            await store.add_custom_read(
+                phone, title, author, rating=rating, read_note=read_note
+            )
             note = (
                 f"I've noted that you finished *{title}*"
                 + (f" by {author}" if author else "")
@@ -714,14 +825,6 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
             return _emit(_stream(state), note)
 
         assert book is not None
-    rating = None
-    sentiment = entities.get("sentiment")
-    if sentiment == "loved":
-        rating = 5
-    elif sentiment == "liked":
-        rating = 4
-    elif sentiment == "disliked":
-        rating = 2
     if await store.is_on_read_list(phone, book["id"]):
         await clear_pending_log_read(store, phone)
         return _emit(
@@ -734,7 +837,9 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
             ),
         )
 
-    _added, removed_from_want = await store.add_to_read_list(phone, book["id"], rating=rating)
+    _added, removed_from_want = await store.add_to_read_list(
+        phone, book["id"], rating=rating, read_note=read_note
+    )
     await clear_pending_log_read(store, phone)
 
     return _emit(
