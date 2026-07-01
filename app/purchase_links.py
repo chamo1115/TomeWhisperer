@@ -23,13 +23,14 @@ async def recommendation_footer_lines_for_user(
     phone: str,
     *,
     pick_count: int = 0,
+    from_want_list: bool = False,
 ) -> list[str]:
     from app.find_book_context import recommendation_find_book_footer_extras
 
     extras = await recommendation_find_book_footer_extras(
         store, phone, pick_count=pick_count
     )
-    return recommendation_footer_lines(extras=extras or None)
+    return recommendation_footer_lines(extras=extras or None, from_want_list=from_want_list)
 
 
 def find_book_enabled() -> bool:
@@ -48,10 +49,20 @@ def purchase_links_enabled() -> bool:
     return find_book_enabled()
 
 
-def recommendation_footer_lines(*, extras: list[str] | None = None) -> list[str]:
-    lines = [
-        "Say add first (or second/third) if you'd like me to save one to your want list.",
-    ]
+def recommendation_footer_lines(
+    *,
+    extras: list[str] | None = None,
+    from_want_list: bool = False,
+) -> list[str]:
+    if from_want_list:
+        lines = [
+            "These are already on your want list — say which number you'd like to discuss, "
+            "or ask me to compare two picks.",
+        ]
+    else:
+        lines = [
+            "Say add first (or second/third) if you'd like me to save one to your want list.",
+        ]
     if find_book_enabled():
         lines.append(FIND_BOOK_FOOTER_HINT)
     if extras:

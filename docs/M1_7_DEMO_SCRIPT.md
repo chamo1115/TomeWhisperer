@@ -1,21 +1,27 @@
 # M1.7 friend playtest — demo script (memory-first)
 
-**Purpose:** Repeatable CLI/Telegram walkthrough for playtest facilitators. Validates **M1.68 capture** before **M1.7a** backlog-first UX ships.
+**Purpose:** Repeatable CLI/Telegram walkthrough for playtest facilitators. Validates **M1.68 capture** + **M1.7a Phase 1** backlog decisions before **M1.696 Whisper** and the 20–50 user cohort.
 
-**Automated gate (CLI/dev):** `python scripts/verify_m168_phase89.py`
+**Automated gates (CLI/dev):**
 
-**Telegram gate:** After **M1.67** deploy — run Acts 1–4 on `@TomeWhispererBot`.
+- M1.68: `python scripts/verify_m168_phase89.py`
+- Routing: `python research/scripts/run_e1_routing_eval.py --label post_phase1` (dev sanity check)
 
-**Duration:** ~15–20 minutes per participant  
+**Telegram gate:** After **M1.67** deploy — repeat full script on `@TomeWhispererBot`.
+
+**Duration:** ~20–25 minutes per participant  
 **Fresh phone per session** (e.g. `+15559999001` … `+15559999050`)
+
+**Playtest script:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § MVP magical moments + success metrics
 
 ---
 
 ## Prerequisites
 
 - Bot running (`python scripts/chat_cli.py +PHONE` or Telegram on M1.67)
-- Empty DB row for participant phone
+- Empty DB row for participant phone (or `scripts/wipe_user_data.py +PHONE`)
 - Facilitator has DB verify snippet (below)
+- Participant fits **ICP**: 10+ saved unread titles habit, uses Notes/Libby/Goodreads, friend recs welcome
 
 ---
 
@@ -24,13 +30,11 @@
 | Step | User says | Pass criteria |
 |------|-----------|---------------|
 | 1.1 | `hi` or `/start` | Memory-first welcome: **Import**, **Decide**, Discuss, Whisper, Find |
-| 1.2 | (read aloud) | Copy mentions **reading memory**, messy Notes OK, chat log example |
-
-**Do not** expect backlog-first rec yet — that's M1.7a.
+| 1.2 | (read aloud) | Copy mentions **reading memory**, messy Notes OK — **not** “AI recommendations” |
 
 ---
 
-## Act 2 — Messy memory import (Phase 6)
+## Act 2 — Messy memory import (M1.68)
 
 Paste (one message):
 
@@ -51,9 +55,11 @@ Code of Capital because Martin recommended it
 | `list read books` | Dune, PHM, Elegant Universe — **no notes shown** |
 | DB | `read_note` on Dune/PHM; rating on loved/DNF rows; Martin on Code of Capital |
 
+**Magical moment #1 starts here** — memory captured.
+
 ---
 
-## Act 3 — Chat log with note (Phase 7)
+## Act 3 — Chat log with note (M1.68)
 
 | Step | User says | Pass criteria |
 |------|-----------|---------------|
@@ -62,32 +68,96 @@ Code of Capital because Martin recommended it
 
 ---
 
-## Act 4 — Compound log + rec (regression)
+## Act 4 — Backlog decision (M1.7a Phase 1 — core MVP)
 
 | Step | User says | Pass criteria |
 |------|-----------|---------------|
-| 4.1 | `I finished The Martian. What should I read next?` | Rec picks **then** Martian on read list |
-| 4.2 | DB | Martian logged; `read_note` NULL |
+| 4.1 | `What should I read next?` | Picks from **want list** (≥2 titles from import); cites notes or read context; **not** random catalog strangers |
+| 4.2 | `I'm exhausted — something light from my unread list` | Mood-aware pick from backlog; mentions lightness / short reads if notes support it |
+| 4.3 | (facilitator) | Footer does **not** ask to add books already on want list |
+
+**Magical moment #1 pass:** paste + “what next?” clearly uses *their* memory.
 
 ---
 
-## Act 5 — Memory gate (pre–M1.7a placeholder)
+## Act 5 — Memory discuss (M1.7a Phase 1)
 
-| Step | User says | Pass criteria (today) |
-|------|-----------|------------------------|
-| 5.1 | `what should I read next?` | Catalog rec from read history (M1.6 path) |
-| 5.2 | `recommend from my backlog` or `pick from my want list` | **Manual note:** full backlog-first UX = **M1.7a** |
+| Step | User says | Pass criteria |
+|------|-----------|---------------|
+| 5.1 | `Why do you think I'll like #1?` or `tell me more about pick #1` | Discuss — stays on thread; explains pick; **not** new catalog rec |
+| 5.2 | `Can this work if I'm tired of long books?` (follow-up) | Continues discuss — **not** import, list, or help menu |
+| 5.3 | `Why did I save River of Doubt?` | Uses `want_note` (Martin) if present — **not** invented history |
 
-**Post–M1.7a:** Step 5.2 becomes primary success metric — picks from want list + notes, not catalog discovery.
+**Magical moment #2 pass:** “why saved” / compare answered from memory.
 
 ---
 
-## Act 6 — Retention interview (script prompts)
+## Act 6 — Catalog fallback (regression)
 
-1. "Where do you keep reading lists today?" (Notes, Libby, mental, Goodreads)
-2. "Would you paste your real list into this bot?"
-3. **Hypothesis:** "If this bot forgot everything tomorrow, how annoyed would you be?" (1–5)
-4. "What felt missing?"
+| Step | User says | Pass criteria |
+|------|-----------|---------------|
+| 6.1 | `Recommend something new in sci-fi I haven't heard of` | **Catalog** path (M1.6); explicit discovery OK |
+| 6.2 | `Please recommend my next read` | **Recommend** from backlog or read profile — **not** read list display |
+
+---
+
+## Act 7 — Close the loop (M1.69 find_book)
+
+| Step | User says | Pass criteria |
+|------|-----------|---------------|
+| 7.1 | `help me find #1` | Links for **first pick** from last backlog rec (ordinal correct) |
+| 7.2 | `help me find [title from pick]` | Links for named title |
+| 7.3 | (optional) `Where can I find it?` after discuss | Resolves to **last discussed** book |
+
+---
+
+## Act 8 — Compound log + rec (regression)
+
+| Step | User says | Pass criteria |
+|------|-----------|---------------|
+| 8.1 | `I finished The Martian. What should I read next?` | Martian logged **and** rec reply (compound) |
+| 8.2 | DB | Martian on read list |
+
+---
+
+## Act 9 — Whisper placeholder (M1.696 — post-deploy)
+
+Skip until M1.696 ships on Telegram. When ready:
+
+| Step | User says | Pass criteria |
+|------|-----------|---------------|
+| 9.1 | Friend sends whisper with note | Title on want list + reason stored |
+| 9.2 | `What did [friend] recommend?` | Lists friend rec from memory |
+
+**Magical moment #3** — friend memory.
+
+---
+
+## Exit interview (required — do not skip)
+
+Ask aloud; note verbatim quotes:
+
+1. “Where do you keep reading lists today?” (Notes, Libby, mental, Goodreads)
+2. “What would you use this **instead of**?”
+3. “Would you keep adding books here?”
+4. “Would you trust this as your **main TBR**?”
+5. “What part felt like **work**?”
+6. “What would make you come back **next week**?”
+7. **Retention thesis:** “If this bot forgot everything you imported tomorrow, how annoyed would you be?” (1–5)
+8. “What felt **missing**?”
+
+---
+
+## Facilitator scorecard (draft targets)
+
+| Signal | This session |
+|--------|--------------|
+| Imported ≥10 books or ≥5 with notes | ☐ |
+| Asked “what next?” in session 1 | ☐ |
+| Asked why-saved / compare / discuss follow-up | ☐ |
+| Used find_book after a pick | ☐ |
+| Annoyance if deleted ≥4/5 | ☐ |
+| Primary usage felt like catalog discovery | ☐ bad |
 
 ---
 
@@ -119,4 +189,6 @@ PY
 ## Regression cross-refs
 
 - Suite 4–7 — import, welcome, paste, chat notes (`tests/REGRESSION_CASES.md`)
-- `python scripts/verify_m168_phase89.py` — M1.68 Phases 8–9 + cross-milestone gate
+- TW-REG-107 — backlog rec manual gate
+- TW-REG-119–127 — discuss / find_book / list routing (post–Phase 1 fixes)
+- `python scripts/verify_m168_phase89.py` — M1.68 Phases 8–9

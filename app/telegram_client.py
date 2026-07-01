@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
-from typing import Any
+from typing import Any, Awaitable, Callable, TypeVar
 
 import httpx
 
+logger = logging.getLogger(__name__)
+
 TELEGRAM_API = "https://api.telegram.org"
 MAX_MESSAGE_LEN = 4096
+T = TypeVar("T")
 
 
 def get_bot_token() -> str:
@@ -40,6 +45,36 @@ def _http_client(**kwargs: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(trust_env=False, **kwargs)
 
 
+async def _with_telegram_retries(
+    fn: Callable[[], Awaitable[T]],
+    *,
+    attempts: int = 4,
+    base_delay_s: float = 2.0,
+) -> T:
+    """Retry transient proxy/network failures (common with VPN split tunneling)."""
+    last_exc: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            return await fn()
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout, httpx.RemoteProtocolError) as exc:
+            last_exc = exc
+            if attempt + 1 >= attempts:
+                break
+            delay = base_delay_s * (2**attempt)
+            proxy = os.getenv("TELEGRAM_HTTP_PROXY", "").strip()
+            logger.warning(
+                "Telegram API attempt %s/%s failed (%s); retry in %.1fs%s",
+                attempt + 1,
+                attempts,
+                type(exc).__name__,
+                delay,
+                " — check ZionLadder/VPN" if proxy else "",
+            )
+            await asyncio.sleep(delay)
+    assert last_exc is not None
+    raise last_exc
+
+
 def split_message(text: str, limit: int = MAX_MESSAGE_LEN) -> list[str]:
     """Split long replies for Telegram's size limit."""
     if len(text) <= limit:
@@ -66,23 +101,26 @@ async def send_message(
     *,
     parse_mode: str | None = None,
 ) -> None:
-    async with _http_client(timeout=60.0) as client:
-        for chunk in split_message(text):
-            payload: dict[str, Any] = {
-                "chat_id": chat_id,
-                "text": chunk,
-                "disable_web_page_preview": True,
-            }
-            if parse_mode:
-                payload["parse_mode"] = parse_mode
-            resp = await client.post(
-                _api_url("sendMessage"),
-                json=payload,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            if not data.get("ok"):
-                raise RuntimeError(f"Telegram sendMessage failed: {data}")
+    async def _send() -> None:
+        async with _http_client(timeout=60.0) as client:
+            for chunk in split_message(text):
+                payload: dict[str, Any] = {
+                    "chat_id": chat_id,
+                    "text": chunk,
+                    "disable_web_page_preview": True,
+                }
+                if parse_mode:
+                    payload["parse_mode"] = parse_mode
+                resp = await client.post(
+                    _api_url("sendMessage"),
+                    json=payload,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                if not data.get("ok"):
+                    raise RuntimeError(f"Telegram sendMessage failed: {data}")
+
+    await _with_telegram_retries(_send)
 
 
 async def send_chat_action(chat_id: int | str, action: str = "typing") -> None:
@@ -126,16 +164,20 @@ async def delete_webhook() -> dict[str, Any]:
 
 async def get_updates(*, offset: int = 0, timeout: int = 30) -> list[dict[str, Any]]:
     """Long-polling: fetch pending updates (no public URL required)."""
-    async with _http_client(timeout=float(timeout + 15)) as client:
-        resp = await client.get(
-            _api_url("getUpdates"),
-            params={"offset": offset, "timeout": timeout, "allowed_updates": ["message"]},
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        if not data.get("ok"):
-            raise RuntimeError(f"getUpdates failed: {data}")
-        return data.get("result") or []
+
+    async def _poll() -> list[dict[str, Any]]:
+        async with _http_client(timeout=float(timeout + 15)) as client:
+            resp = await client.get(
+                _api_url("getUpdates"),
+                params={"offset": offset, "timeout": timeout, "allowed_updates": ["message"]},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if not data.get("ok"):
+                raise RuntimeError(f"getUpdates failed: {data}")
+            return data.get("result") or []
+
+    return await _with_telegram_retries(_poll)
 
 
 async def get_me() -> dict[str, Any]:

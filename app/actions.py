@@ -145,17 +145,26 @@ def infer_actions_from_message(
         actions.append("add_want")
     if looks_like_find_book_request(msg):
         actions.append("find_book")
-    elif looks_like_discuss_request(msg):
-        actions.append("discuss")
+    else:
+        from app.memory_retrieve import looks_like_memory_discuss_query
+
+        if looks_like_memory_discuss_query(msg) or looks_like_discuss_request(msg):
+            actions.append("discuss")
     if looks_like_rec_request(msg):
         actions.append("recommend")
 
+    from app.read_log import message_mentions_read_log
     from app.taste import wants_rec_from_reading_history
 
     title, _author = resolve_finished_book(msg, entities)
     if not title:
         title = entities.get("title") or infer_finished_title(msg)
-    if title and not wants_rec_from_reading_history(msg):
+    if (
+        title
+        and not wants_rec_from_reading_history(msg)
+        and message_mentions_read_log(msg)
+        and not looks_like_rec_request(msg)
+    ):
         if "remove_read" not in actions and "remove_want" not in actions:
             actions.append("log_read")
             entities.setdefault("title", title)
@@ -195,16 +204,20 @@ def _prefer_add_want_over_list(user_msg: str, actions: list[str]) -> list[str]:
 
 
 def _prefer_recommend_over_list(user_msg: str, actions: list[str]) -> list[str]:
+    from app.memory_retrieve import looks_like_backlog_rec_request, looks_like_vague_rec_request
     from app.taste import wants_rec_from_reading_history
 
-    if not wants_rec_from_reading_history(user_msg):
-        return actions
-    if not actions or actions == ["help"]:
-        return ["recommend"]
-    if "recommend" in actions and "list" in actions:
-        return [a for a in actions if a != "list"]
-    if actions == ["list"]:
-        return ["recommend"]
+    if (
+        looks_like_backlog_rec_request(user_msg)
+        or looks_like_vague_rec_request(user_msg)
+        or wants_rec_from_reading_history(user_msg)
+    ):
+        if not actions or actions == ["help"]:
+            return ["recommend"]
+        if "recommend" in actions and "list" in actions:
+            return [a for a in actions if a != "list"]
+        if actions == ["list"]:
+            return ["recommend"]
     return actions
 
 

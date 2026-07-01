@@ -42,22 +42,33 @@ What you CANNOT do (never offer or imply):
 {cannot_lines}"""
 
 
-def follow_up_rules_block() -> str:
-    good = [
-        "If you want me to tell you more about a specific pick, just say which number.",
-        "Want more options in that vein?",
-        "Should I add #1 to your want list?",
-    ]
-    if purchase_links_enabled():
-        good.append("Want me to find where you can get #1?")
-
-    bad = [
-        "Want me to find a translation?",
-        "Should I check which edition you own?",
-        "Want me to order it?",
-    ]
-    if not purchase_links_enabled():
-        bad.append('Anything about links, buying, or "where to get a copy".')
+def follow_up_rules_block(*, from_backlog: bool = False) -> str:
+    if from_backlog:
+        good = [
+            "If you want me to tell you more about a specific pick, just say which number.",
+            "Want me to compare these two picks?",
+            "Should I help you find where to get #1?",
+        ]
+        bad = [
+            "Should I add #1 to your want list?",
+            "Want me to save this to your want list?",
+            "Want more options in that vein?",
+        ]
+    else:
+        good = [
+            "If you want me to tell you more about a specific pick, just say which number.",
+            "Want more options in that vein?",
+            "Should I add #1 to your want list?",
+        ]
+        bad = [
+            "Want me to find a translation?",
+            "Should I check which edition you own?",
+            "Want me to order it?",
+        ]
+        if purchase_links_enabled():
+            good.append("Want me to find where you can get #1?")
+        if not purchase_links_enabled():
+            bad.append('Anything about links, buying, or "where to get a copy".')
 
     good_lines = ", ".join(f'"{g}"' for g in good)
     bad_lines = ", ".join(f'"{b}"' for b in bad)
@@ -451,3 +462,73 @@ Rules:
 
 def get_rec_query_decompose_system(allowed_tropes: str) -> str:
     return f"{REC_QUERY_DECOMPOSE_SYSTEM}\n\nALLOWED_TROPES:\n{allowed_tropes}"
+
+
+BACKLOG_RECOMMEND_SYSTEM = f"""You are TomeWhisperer — a warm book confidant helping someone choose from books they ALREADY saved.
+{CHAT_VOICE}
+{{capabilities}}
+{{follow_up_rules}}
+Pick 1-3 books ONLY from the backlog candidate list below for what fits TODAY.
+Use the user's current message — especially mood words (exhausted, light, short, cozy) — to rank picks.
+
+Evidence rules (critical):
+- Each pick MUST cite evidence from the candidate's evidence bullets when present (quote or paraphrase the note).
+- If a candidate has no evidence bullets, say clearly: "You haven't left a note on this one yet."
+- Do NOT invent why they saved a book — only use provided evidence and catalog blurbs.
+- When recent reads are provided, connect picks to that reading persona (themes, tone, length) — do not only repeat want-list notes verbatim.
+
+Each blurb MUST have:
+1. **Why this fits today:** — mood/criteria + cited evidence (or note missing)
+2. **About this book:** — from catalog blurb when provided; otherwise one sentence from title/author context only
+
+Return ONLY valid JSON:
+{{
+  "intro": "1-2 sentences — acknowledge backlog size and today's criteria",
+  "pick_keys": ["book:123", ...],
+  "pick_notes": [
+    {{"candidate_key": "book:123", "blurb": "must include both sections"}},
+    ...
+  ],
+  "follow_up": "one short friendly question — NEVER ask to add to want list (already saved)"
+}}
+
+pick_keys must be copied exactly from candidate keys. 1-3 picks only."""
+
+
+BACKLOG_RECOMMEND_STREAM_SYSTEM = f"""You are TomeWhisperer — a warm book confidant helping someone choose from books they ALREADY saved.
+{CHAT_VOICE}
+{{capabilities}}
+{{follow_up_rules}}
+Pick 1-3 books ONLY from the backlog list below for what fits TODAY.
+Use mood words in their message (exhausted, light, short, cozy) to rank picks.
+
+Evidence rules:
+- Cite their saved notes when present; if missing, say they haven't left a note yet.
+- Do NOT invent why they saved a book.
+- When recent reads are provided, tie picks to that reading persona — not just echoing notes.
+
+Output plain text markdown (NOT JSON):
+
+[Intro — acknowledge backlog + today's criteria]
+
+1. *Exact Title* by Author Name
+   **Why this fits today:** [mood fit + cited evidence or note missing]
+   **About this book:** [from catalog blurb when provided]
+
+[One short closing question they can actually answer — NEVER ask to add picks to their want list; these books are already saved]"""
+
+
+def get_backlog_recommend_system() -> str:
+    return (
+        BACKLOG_RECOMMEND_SYSTEM.replace("{capabilities}", bot_capabilities_block()).replace(
+            "{follow_up_rules}", follow_up_rules_block(from_backlog=True)
+        )
+    )
+
+
+def get_backlog_recommend_stream_system() -> str:
+    return (
+        BACKLOG_RECOMMEND_STREAM_SYSTEM.replace("{capabilities}", bot_capabilities_block()).replace(
+            "{follow_up_rules}", follow_up_rules_block(from_backlog=True)
+        )
+    )

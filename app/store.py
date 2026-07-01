@@ -473,6 +473,56 @@ class Store:
         combined.sort(key=lambda r: r.get("added_at") or "", reverse=True)
         return combined
 
+    async def find_want_list_row(
+        self,
+        phone: str,
+        title: str,
+        author: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Match a want-list row by title (catalog or custom)."""
+        from app.list_match_utils import title_matches_query
+
+        for row in await self.get_want_list(phone):
+            row_title = (row.get("title") or "").strip()
+            if not row_title or not title_matches_query(title, row_title):
+                continue
+            if author and row.get("author") and row["author"] != "Unknown":
+                if author.lower() not in row["author"].lower():
+                    continue
+            return row
+        return None
+
+    async def promote_want_row_to_read(
+        self,
+        phone: str,
+        want_row: dict[str, Any],
+        *,
+        rating: int | None = None,
+        read_note: str | None = None,
+    ) -> tuple[bool, bool, str, str]:
+        """
+        Move a want-list row to read list, preserving the saved title/author/notes.
+        Returns (newly_added, removed_from_want, display_title, display_author).
+        """
+        title = (want_row.get("title") or "").strip()
+        author = (want_row.get("author") or "").strip() or None
+        note = read_note.strip() if read_note and read_note.strip() else None
+        if not note:
+            note = (want_row.get("want_note") or "").strip() or None
+        display_author = author or "Unknown"
+        book_id = want_row.get("id")
+        if book_id is not None:
+            if await self.is_on_read_list(phone, int(book_id)):
+                await self.remove_want_for_read_book(phone, int(book_id))
+                return False, True, title, display_author
+            added, removed = await self.add_to_read_list(phone, int(book_id), rating, note)
+            return added, removed, title, display_author
+        if await self.has_custom_read_title(phone, title):
+            await self.remove_want_matching_title(phone, title)
+            return False, True, title, display_author
+        await self.add_custom_read(phone, title, author, read_note=note, rating=rating)
+        return True, True, title, display_author
+
     async def get_want_list_ids(self, phone: str) -> list[int]:
         async with self.connection() as conn:
             cur = await conn.execute(

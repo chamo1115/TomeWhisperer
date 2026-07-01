@@ -37,6 +37,11 @@ REC_PHRASES = (
     "give me my next",
     "pick for me",
     "help me choose",
+    "recommendation list",
+    "update the recommendation",
+    "update my recommendation",
+    "based on this mood",
+    "based on my mood",
     "are there any books",
     "any books that",
     "any books about",
@@ -95,14 +100,23 @@ def looks_like_new_rec_request(user_msg: str) -> bool:
         return True
 
     msg = user_msg.lower()
+    import re
+
+    if re.search(r"\b(update|refresh|redo|revise)\b.{0,50}\b(recommendation|picks|list)\b", msg):
+        return True
+    if re.search(r"\brecommendation list\b", msg) and re.search(
+        r"\b(update|refresh|based on)\b", msg
+    ):
+        return True
+    if re.search(r"\bbased on (?:this|my) mood\b", msg) and "recommend" in msg:
+        return True
+
     if refers_to_prior_recommendation(user_msg):
         return False
     if "this recommendation" in msg or "your recommendation" in msg or "that recommendation" in msg:
         return False
     if msg.strip().startswith(("is this ", "is that ", "does this ", "does that ", "will this ")):
         return False
-    import re
-
     if re.search(r"\brecommend\b", msg):
         return True
     return any(p in msg for p in REC_PHRASES)

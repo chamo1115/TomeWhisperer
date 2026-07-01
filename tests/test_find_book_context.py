@@ -4,9 +4,11 @@ import pytest
 
 from app.acquisition_links import BookAcquisitionTarget
 from app.find_book_context import (
+    get_last_recommendation_books,
     load_find_book_session,
     parse_discuss_pick_ordinal,
     recommendation_find_book_footer_extras,
+    record_backlog_recommendation_session,
     record_discuss_focus,
     record_find_book,
     record_recommendation_session,
@@ -134,3 +136,22 @@ async def test_new_rec_resets_found_ordinals():
     await record_recommendation_session(store, "+1", [40, 50])
     session = await load_find_book_session(store, "+1")
     assert session["found_ordinals"] == []
+
+
+@pytest.mark.asyncio
+async def test_backlog_rec_session_enables_discuss_lookup():
+    store = FakeStore()
+    picks = [
+        {
+            "key": "custom:0",
+            "title": "The Remains of the Day",
+            "author": "Kazuo Ishiguro",
+            "book_id": None,
+            "want_note": "Short and introspective",
+        }
+    ]
+    await record_backlog_recommendation_session(store, "+1", picks)
+    books = await get_last_recommendation_books(store, "+1")
+    assert len(books) == 1
+    assert books[0]["title"] == "The Remains of the Day"
+    assert "introspective" in books[0]["description"]

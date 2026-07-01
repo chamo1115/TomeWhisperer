@@ -35,10 +35,12 @@ def timed_node(name: str, fn: NodeFn) -> NodeFn:
     return wrapper
 
 
-def route_after_intake(state: AgentState) -> Literal["retrieve", "update"]:
+def route_after_intake(state: AgentState) -> Literal["retrieve", "recommend", "update"]:
     if state.get("bot_reply"):
         return "update"
     if "recommend" in state.get("action_plan", []):
+        if state.get("recommend_mode") == "backlog":
+            return "recommend"
         return "retrieve"
     return "update"
 
@@ -52,7 +54,11 @@ def build_graph():
     graph.add_node("update", timed_node("update", update_node))
 
     graph.set_entry_point("intake")
-    graph.add_conditional_edges("intake", route_after_intake, {"retrieve": "retrieve", "update": "update"})
+    graph.add_conditional_edges(
+        "intake",
+        route_after_intake,
+        {"retrieve": "retrieve", "recommend": "recommend", "update": "update"},
+    )
     graph.add_edge("retrieve", "recommend")
     graph.add_edge("recommend", "update")
     graph.add_edge("update", END)

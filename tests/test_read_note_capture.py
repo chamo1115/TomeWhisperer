@@ -24,6 +24,11 @@ PHONE = "+15559999300"
             "the humor",
         ),
         (
+            "I loved The Martian for its scientific accuracy",
+            "The Martian",
+            "scientific accuracy",
+        ),
+        (
             "I finished Dune — great worldbuilding",
             "Dune",
             "great worldbuilding",
@@ -81,6 +86,7 @@ def test_resolve_log_read_metadata_rating_from_note_text():
         ("I loved Project Hail Mary because the humor", "Project Hail Mary"),
         ("Loved Dune", "Dune"),
         ("I finished The Martian", "The Martian"),
+        ("I loved The Martian for its scientific accuracy", "The Martian"),
         ("I finished Dune — incredible worldbuilding", "Dune"),
         ("DNF'd The Martian, too slow", "The Martian"),
     ],

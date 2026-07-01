@@ -1,0 +1,7 @@
+# Research results (gitignored outputs)
+
+JSON and CSV outputs from `research/scripts/` land here.
+
+```bash
+python research/scripts/run_e1_routing_eval.py --json-out research/results/e1_routing.json
+```

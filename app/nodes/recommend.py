@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
+
 from app.context import build_recommend_context
-from app.formatting import stream_recommendations
+from app.formatting import stream_backlog_recommendations, stream_recommendations
 from app.llm import (
+    build_backlog_fallback_out,
     explain_recommendations,
     explain_recommendations_stream,
+    recommend_backlog_books,
+    recommend_backlog_books_stream,
     recommend_books,
     recommend_books_stream,
 )
@@ -74,9 +79,203 @@ def _wants_recommend(state: AgentState) -> bool:
     return "recommend" in state.get("action_plan", [])
 
 
+def _backlog_book_ids(candidates: list[dict], pick_keys: list[str]) -> list[int]:
+    by_key = {c["key"]: c for c in candidates}
+    ids: list[int] = []
+    for key in pick_keys:
+        row = by_key.get(key) or {}
+        book_id = row.get("book_id")
+        if book_id is not None:
+            ids.append(int(book_id))
+    return ids
+
+
+def _backlog_picks_for_keys(candidate_dicts: list[dict], pick_keys: list[str]) -> list[dict]:
+    by_key = {c["key"]: c for c in candidate_dicts}
+    return [by_key[k] for k in pick_keys if k in by_key]
+
+
+def _parse_backlog_stream_picks(cleaned: str, candidate_dicts: list[dict]) -> list[dict]:
+    """Match numbered markdown picks from streamed backlog reply to candidates."""
+    import re
+
+    from app.list_match_utils import title_matches_query
+
+    by_title = {(c.get("title") or "").strip().lower(): c for c in candidate_dicts}
+    picks: list[dict] = []
+    seen_keys: set[str] = set()
+
+    def _add_candidate(cand: dict | None) -> None:
+        if not cand:
+            return
+        key = cand.get("key")
+        if key and key not in seen_keys:
+            seen_keys.add(key)
+            picks.append(cand)
+
+    for m in re.finditer(r"^\d+\.\s+\*{1,2}([^*\n]+?)\*{1,2}", cleaned, re.M):
+        raw_title = m.group(1).strip()
+        if not raw_title:
+            continue
+        cand = by_title.get(raw_title.lower())
+        if cand:
+            _add_candidate(cand)
+            continue
+        for cand in candidate_dicts:
+            if title_matches_query(raw_title, cand.get("title") or ""):
+                _add_candidate(cand)
+                break
+
+    for m in re.finditer(r"^\d+\.\s+(.+?)(?:\s+by\s+|\s*$)", cleaned, re.M | re.I):
+        raw = m.group(1).strip(" *")
+        if not raw:
+            continue
+        for cand in candidate_dicts:
+            if title_matches_query(raw, cand.get("title") or ""):
+                _add_candidate(cand)
+                break
+
+    if not picks:
+        for cand in candidate_dicts:
+            title = (cand.get("title") or "").strip()
+            if title and title_matches_query(cleaned, title):
+                _add_candidate(cand)
+
+    return picks
+
+
+async def _record_backlog_picks(phone: str, picks: list[dict]) -> None:
+    if not picks:
+        return
+    from app.find_book_context import record_backlog_recommendation_session
+
+    await record_backlog_recommendation_session(store, phone, picks)
+
+
+async def _run_backlog_recommend(state: AgentState) -> AgentState:
+    from app.memory_retrieve import fetch_backlog_candidates, fetch_read_memory_context
+
+    stream = state.get("stream")
+    if stream and stream.enabled:
+        stream.status("Looking at your saved list…")
+
+    phone = state["phone"]
+    entities = state.get("entities", {})
+    pick_min, pick_max = infer_requested_pick_count(state["user_msg"], entities)
+    pick_min = max(1, min(pick_min, pick_max))
+
+    raw_candidates = await fetch_backlog_candidates(store, phone)
+    if not raw_candidates:
+        return {
+            **state,
+            "recommend_mode": "backlog",
+            "backlog_candidates": [],
+            "backlog_llm_out": None,
+            "candidate_books": [],
+            "llm_out": None,
+            "book_ids_recommended": [],
+            "parse_fail": True,
+        }
+
+    candidate_dicts = [asdict(c) for c in raw_candidates]
+    read_memory = await fetch_read_memory_context(store, phone)
+    rec_prompt = entities.get("rec_query") or state["user_msg"]
+
+    if stream and stream.enabled:
+        parts: list[str] = []
+        async for token in recommend_backlog_books_stream(
+            rec_prompt,
+            candidate_dicts,
+            read_memory,
+            pick_min=pick_min,
+            pick_max=pick_max,
+        ):
+            parts.append(token)
+        cleaned = "".join(parts).strip()
+        if cleaned:
+            stream_picks = _parse_backlog_stream_picks(cleaned, candidate_dicts)
+            if not stream_picks and candidate_dicts:
+                stream_picks = candidate_dicts[: min(pick_max, len(candidate_dicts))]
+            await _record_backlog_picks(phone, stream_picks)
+            stream.start_reply()
+            stream.write(cleaned)
+            stream.end_reply()
+            pick_keys = [p["key"] for p in stream_picks]
+            return {
+                **state,
+                "recommend_mode": "backlog",
+                "backlog_candidates": candidate_dicts,
+                "backlog_llm_out": None,
+                "candidate_books": [],
+                "llm_out": None,
+                "book_ids_recommended": _backlog_book_ids(candidate_dicts, pick_keys),
+                "parse_fail": False,
+                "streamed_recommend": True,
+            }
+
+    llm_out, parse_fail = await recommend_backlog_books(
+        rec_prompt,
+        candidate_dicts,
+        read_memory,
+        pick_min=pick_min,
+        pick_max=pick_max,
+    )
+    if llm_out is None:
+        llm_out = build_backlog_fallback_out(
+            candidate_dicts,
+            pick_max=pick_max,
+            backlog_size=len(candidate_dicts),
+        )
+        parse_fail = True
+
+    book_ids = _backlog_book_ids(candidate_dicts, llm_out.pick_keys)
+    await _record_backlog_picks(
+        phone, _backlog_picks_for_keys(candidate_dicts, llm_out.pick_keys)
+    )
+    footer_lines = None
+    if stream and stream.enabled:
+        from app.purchase_links import recommendation_footer_lines_for_user
+
+        footer_lines = await recommendation_footer_lines_for_user(
+            store, phone, pick_count=len(book_ids), from_want_list=True
+        )
+        stream_backlog_recommendations(
+            stream,
+            llm_out,
+            candidate_dicts,
+            backlog_size=len(candidate_dicts),
+            footer_lines=footer_lines,
+        )
+        return {
+            **state,
+            "recommend_mode": "backlog",
+            "backlog_candidates": candidate_dicts,
+            "backlog_llm_out": llm_out,
+            "candidate_books": [],
+            "llm_out": None,
+            "book_ids_recommended": book_ids,
+            "parse_fail": parse_fail,
+            "streamed_recommend": True,
+        }
+
+    return {
+        **state,
+        "recommend_mode": "backlog",
+        "backlog_candidates": candidate_dicts,
+        "backlog_llm_out": llm_out,
+        "candidate_books": [],
+        "llm_out": None,
+        "book_ids_recommended": book_ids,
+        "parse_fail": parse_fail,
+    }
+
+
 async def recommend_node(state: AgentState) -> AgentState:
     if not _wants_recommend(state):
         return state
+
+    if state.get("recommend_mode") == "backlog":
+        return await _run_backlog_recommend(state)
 
     stream = state.get("stream")
     rerank_locked = bool(state.get("rerank_locked"))

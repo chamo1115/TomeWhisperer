@@ -18,6 +18,8 @@ from app.actions import (
     prioritize_actions,
 )
 from app.prompts import (
+    get_backlog_recommend_stream_system,
+    get_backlog_recommend_system,
     get_discuss_stream_system,
     get_discuss_system,
     get_rec_query_decompose_system,
@@ -103,6 +105,25 @@ class RecQueryDecomposeOut(BaseModel):
     avoid_tropes: list[str] = Field(default_factory=list)
     free_text: str = ""
     use_read_list_profile: bool = False
+
+
+class BacklogPickNote(BaseModel):
+    candidate_key: str
+    blurb: str
+
+
+class BacklogRecommendOut(BaseModel):
+    intro: str = ""
+    pick_keys: list[str] = Field(default_factory=list)
+    pick_notes: list[BacklogPickNote] = Field(default_factory=list)
+    follow_up: str = ""
+
+    @field_validator("pick_keys")
+    @classmethod
+    def non_empty_keys(cls, v: list[str]) -> list[str]:
+        if not v:
+            raise ValueError("pick_keys must contain at least 1 key")
+        return v
 
 
 def _extract_json(text: str) -> dict[str, Any]:
@@ -761,3 +782,167 @@ async def decompose_rec_query(
         return RecQueryDecomposeOut.model_validate(data)
     except Exception:
         return None
+
+
+def _format_backlog_candidate_block(candidate: dict[str, Any]) -> str:
+    lines = [
+        f"key={candidate['key']} | *{candidate['title']}* by {candidate.get('author') or 'Unknown'}",
+    ]
+    evidence = candidate.get("evidence_lines") or []
+    if evidence:
+        for ev in evidence:
+            lines.append(f"  - evidence: {ev}")
+    else:
+        lines.append("  - evidence: (none — user has not left a note)")
+    blurb = (candidate.get("catalog_blurb") or "").strip()
+    if blurb:
+        lines.append(f"  - catalog: {blurb[:500]}")
+    return "\n".join(lines)
+
+
+def _build_backlog_user_prompt(
+    user_msg: str,
+    candidates: list[dict[str, Any]],
+    read_memory: list[dict[str, Any]],
+    *,
+    pick_min: int = 1,
+    pick_max: int = 3,
+) -> str:
+    candidate_text = "\n\n".join(_format_backlog_candidate_block(c) for c in candidates)
+    read_lines: list[str] = []
+    for row in read_memory[:10]:
+        title = row.get("title") or "Unknown"
+        author = row.get("author") or "Unknown"
+        note = (row.get("read_note") or "").strip()
+        rating = row.get("rating")
+        extra = f" — note: {note}" if note else ""
+        if rating:
+            extra += f" (rating={rating})"
+        read_lines.append(f"- *{title}* by {author}{extra}")
+    read_block = "\n".join(read_lines) if read_lines else "(none logged yet)"
+    return "\n".join(
+        [
+            f"User message (today's criteria): {user_msg}",
+            f"Pick between {pick_min} and {pick_max} books from BACKLOG ONLY.",
+            f"Backlog size: {len(candidates)} saved titles.",
+            "",
+            "BACKLOG CANDIDATES:",
+            candidate_text,
+            "",
+            "RECENT READS (contrast only — do not recommend these as new picks):",
+            read_block,
+        ]
+    )
+
+
+async def recommend_backlog_books(
+    user_msg: str,
+    candidates: list[dict[str, Any]],
+    read_memory: list[dict[str, Any]],
+    *,
+    pick_min: int = 1,
+    pick_max: int = 3,
+) -> tuple[BacklogRecommendOut | None, bool]:
+    if not candidates:
+        return None, True
+    valid_keys = {c["key"] for c in candidates}
+    user_prompt = _build_backlog_user_prompt(
+        user_msg,
+        candidates,
+        read_memory,
+        pick_min=pick_min,
+        pick_max=pick_max,
+    )
+
+    def validate_keys(out: BacklogRecommendOut) -> BacklogRecommendOut:
+        if len(out.pick_keys) < pick_min:
+            raise ValueError(f"need at least {pick_min} picks")
+        if len(out.pick_keys) > pick_max:
+            raise ValueError(f"at most {pick_max} picks")
+        bad = [k for k in out.pick_keys if k not in valid_keys]
+        if bad:
+            raise ValueError(f"invalid pick_keys: {bad}")
+        note_keys = {n.candidate_key for n in out.pick_notes}
+        missing = [k for k in out.pick_keys if k not in note_keys]
+        if missing:
+            raise ValueError(f"pick_notes missing for: {missing}")
+        if not out.intro:
+            raise ValueError("intro is required")
+        if not out.follow_up:
+            raise ValueError("follow_up is required")
+        return out
+
+    system = get_backlog_recommend_system()
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            raw = await call_ollama(system, user_prompt)
+            data = _extract_json(raw)
+            parsed = BacklogRecommendOut.model_validate(data)
+            parsed = validate_keys(parsed)
+            return parsed, False
+        except Exception as exc:
+            last_error = exc
+            user_prompt = (
+                f"{user_prompt}\n\nPrevious attempt failed: {last_error}. Return valid JSON only."
+            )
+    return None, True
+
+
+async def recommend_backlog_books_stream(
+    user_msg: str,
+    candidates: list[dict[str, Any]],
+    read_memory: list[dict[str, Any]],
+    *,
+    pick_min: int = 1,
+    pick_max: int = 3,
+) -> AsyncIterator[str]:
+    user_prompt = _build_backlog_user_prompt(
+        user_msg,
+        candidates,
+        read_memory,
+        pick_min=pick_min,
+        pick_max=pick_max,
+    )
+    async for token in stream_ollama_tokens(
+        get_backlog_recommend_stream_system(),
+        user_prompt,
+        model=OLLAMA_MODEL,
+        json_format=False,
+    ):
+        yield token
+
+
+def build_backlog_fallback_out(
+    candidates: list[dict[str, Any]],
+    *,
+    pick_max: int = 2,
+    backlog_size: int | None = None,
+) -> BacklogRecommendOut:
+    from app.formatting import default_backlog_recommendation_intro
+
+    picks = candidates[: min(pick_max, len(candidates))]
+    notes: list[BacklogPickNote] = []
+    for candidate in picks:
+        if candidate.get("evidence_lines"):
+            evidence = candidate["evidence_lines"][0]
+        else:
+            evidence = "You haven't left a note on this one yet."
+        about = (candidate.get("catalog_blurb") or candidate.get("title") or "").strip()
+        if len(about) > 240:
+            about = about[:240] + "…"
+        blurb = (
+            f"**Why this fits today:** {evidence}\n"
+            f"**About this book:** {about or 'Saved on your want list.'}"
+        )
+        notes.append(BacklogPickNote(candidate_key=candidate["key"], blurb=blurb))
+    intro = default_backlog_recommendation_intro(
+        len(picks),
+        backlog_size=backlog_size if backlog_size is not None else len(candidates),
+    )
+    return BacklogRecommendOut(
+        intro=intro,
+        pick_keys=[c["key"] for c in picks],
+        pick_notes=notes,
+        follow_up="Want me to tell you more about either pick?",
+    )

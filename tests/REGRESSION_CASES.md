@@ -11,7 +11,8 @@ pytest tests/test_retrieve_pipeline.py tests/test_rec_dedupe.py tests/test_golde
   tests/test_observability.py tests/test_rec_constraints.py tests/test_list_remove.py \
   tests/test_p0.py tests/test_e2e.py tests/test_find_book.py tests/test_find_book_context.py \
   tests/test_rec_query_decompose.py tests/test_recommend_notes.py tests/test_reranker.py \
-  tests/test_onboarding_import.py tests/test_onboarding.py tests/test_list_display.py tests/test_chat_cli_input.py tests/test_read_note_store.py tests/test_read_note_capture.py tests/test_welcome_routing.py -q
+  tests/test_onboarding_import.py tests/test_onboarding.py tests/test_list_display.py tests/test_chat_cli_input.py tests/test_read_note_store.py tests/test_read_note_capture.py tests/test_welcome_routing.py \
+  tests/test_memory_recommend.py tests/test_paste_import_continuation.py tests/test_list_utils.py tests/test_discuss_guard.py tests/test_telegram_format.py -q
 ```
 
 **CLI routing smoke (Suite 1 heuristics, no Ollama):**
@@ -45,6 +46,7 @@ Use this table for end-to-end replays. Each row links to `TW-REG-###` cases belo
 | **M1.68 P6** — Messy hardening | Prose/numbered paste, Q8 rating, friend provenance, uncertain titles | `tests/test_paste_import_phase6.py` (40 cases) | — |
 | **M1.68 P7** — Chat `log_read` notes | Single-line log with because/em-dash/comma/DNF; planner misroute guards | 109–116 | **Suite 7** |
 | **M1.68 P8–9** — Whisper API + polish | `render_welcome` variants; memory-first copy; demo script; verify gate | 094, 101, 117, 118 | — |
+| **M1.7a P1** — Backlog-first rec + Telegram fixes | Split-paste continuation, HTML welcome, list/discuss/compound routing | 119–127 | **Suite 8** |
 | **M1.67** — Oracle deploy | 24/7 Telegram; systemd; VM smoke | — | [M1_67_ORACLE_DEPLOY.md](../docs/M1_67_ORACLE_DEPLOY.md) |
 | **M1.68b** — Goodreads CSV | Deferred convenience import | — | — |
 | **M1.68 gate** — Cross-milestone regression | Must not break after import work | R1–R8 (below) | Suite 4 step 4H–4I; **Suite 7** |
@@ -792,6 +794,7 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 | 2026-06-18 | **Suite 1/2 playtest:** TW-REG-070–078 — discuss ordinal focus → pronoun find_book; pick format Q→discuss; book N→discuss; query-led explain; my-reads anchor fix; rec streaming; manual suites in Category H |
 | 2026-06-18 | **M1.68 Phase 4 playtest:** TW-REG-079–093 + Suite 4 — iPhone Notes import (read/want/combined), checklist parsing, custom want rows, notes capture, list pagination, intake routing fixes; CLI `+15559999020`–`+15559999025` |
 | 2026-06-25 | **M1.68 restructure:** Phase 6 = messy import hardening (not Goodreads); Goodreads → **M1.68b** deferred; welcome copy memory-first; aligns with D21 |
+| 2026-06-29 | **M1.7a Phase 1 + Telegram:** TW-REG-119–127 + **Suite 8** — split-paste section memory, HTML welcome bold, want-only list, compound mood rec, discuss guard, backlog-first rec; `scripts/wipe_user_data.py` |
 | 2026-06-18 | **M1.68 post-polish:** import paragraph formatting; TW-REG-118 duplicate-title fix (`Deep Learning` vs `Understanding Deep Learning`); `verify_m168_phase89.py` |
 | 2026-06-18 | **M1.67 plan:** [M1_67_ORACLE_DEPLOY.md](../docs/M1_67_ORACLE_DEPLOY.md) — Oracle 24/7 Telegram |
 | 2026-06-18 | **M1.68 Phases 8–9:** memory-first welcome/help; whisper API docs; Suite 6; TW-REG-117; [M1_7_DEMO_SCRIPT.md](../docs/M1_7_DEMO_SCRIPT.md) |
@@ -1646,6 +1649,156 @@ SELECT title, rating, read_note FROM read_list_custom WHERE user_phone = '+PHONE
 | **bot_response** | `added 10` to read list — **not** `added 9` with false skip |
 | **observed_failure** | Substring match `deep learning` ⊂ `understanding deep learning` skipped second book |
 | **automated_test** | `test_batch_log_reads_distinct_deep_learning_titles`, `test_title_match_rejects_distinct_subtitle_books` |
+
+---
+
+## Category I — M1.7a Phase 1 + Telegram playtest (2026-06-29)
+
+Telegram playtest `tg:5988752925` (+19047581115 CLI). **Suite 8** is the manual replay checklist after a fresh user wipe.
+
+### Suite 8 — M1.7a Phase 1 Telegram smoke
+
+**Setup:** Wipe user (`python scripts/wipe_user_data.py tg:<chat_id>`); restart polling with ZionLadder proxy; Ollama running.
+
+| Step | User says / does | Expected route | Pass criteria |
+|------|------------------|----------------|---------------|
+| 8A | `/start` | `welcome` | **Bold** renders (not literal `**`); lists Import, Decide, reading memory |
+| 8B | Paste messy Notes (read + want sections, annotated lines) — **one Send if possible** | `import_both` or split `import_reads` + `import_wants` | Notes in DB; want rows on want list only; if Telegram splits within 90s, chunk 2 uses prior section (TW-REG-119) |
+| 8C | `list my want to read books` | `list` | **Want list only** — no read list section |
+| 8D | `What should I read next?` (≥3 want titles) | `recommend`; `recommend_mode=backlog` | Picks from **want list**; intro mentions unread count; cites want notes |
+| 8E | `I just finished X. It's very long — I want a short skill-building read. Update my recommendations based on this mood.` | `recommend` + `log_read` | **No** catalog edition picker; logs + backlog re-rec in one turn |
+| 8F | After 8D: `Why do you think [pick from rec] fits my mood?` | `discuss` | Explains pick — **not** “already on your read list” guard |
+| 8G | `Recommend something new in sci-fi I haven't heard of` | `recommend`; catalog | New catalog titles, not want-list re-rank |
+| 8H | `Use my list of read books to recommend new ones` | `recommend`; read_history | Catalog picks grounded in read list |
+
+**Automated guards:** `tests/test_paste_import_continuation.py`, `tests/test_memory_recommend.py`, `tests/test_list_utils.py`, `tests/test_discuss_guard.py`, `tests/test_telegram_format.py`
+
+---
+
+### TW-REG-119 — Split Telegram paste carries section context (90s window)
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · Telegram split paste |
+| **source** | Telegram `tg:5988752925` playtest 2026-06-29; chunk 2 lost `WANT TO READ` header |
+| **status** | `fixed` |
+| **user_input** | Chunk 1: `HAVE READ` + read rows + `WANT TO READ` header; chunk 2 (within 90s): want rows only |
+| **routing_decision** | Chunk 1: `import_both` or `import_reads`; chunk 2: `import_wants` |
+| **agent_outputs** | Chunk 2 rows land on **want_list** / **want_list_custom** — not read |
+| **observed_failure** | Second Telegram message defaulted to read shelf; East of Eden on both lists |
+| **automated_test** | `test_final_section_after_want_header_only`, `test_initial_section_routes_continuation_to_want`, `test_resolve_continuation_after_read_block_heuristic` |
+
+---
+
+### TW-REG-120 — Telegram welcome markdown bold (HTML parse mode)
+
+| Field | Value |
+|-------|-------|
+| **category** | Telegram · formatting |
+| **source** | `/start` on Telegram 2026-06-29 |
+| **status** | `fixed` |
+| **user_input** | `/start` |
+| **bot_response** | `TomeWhisperer`, `Import`, etc. render **bold** — not literal `**` markers |
+| **automated_test** | `test_markdown_bold_to_html`, `test_parse_mode_for_welcome_markdown` |
+
+---
+
+### TW-REG-121 — `list my want to read books` shows want only
+
+| Field | Value |
+|-------|-------|
+| **category** | List · routing |
+| **source** | Telegram playtest 2026-06-29 |
+| **status** | `fixed` |
+| **user_input** | `List my want to read books` |
+| **routing_decision** | `["list"]`; `list_target=want` |
+| **bot_response** | *Your Want List* section only — no *Books You've Read* |
+| **observed_failure** | `"read books"` substring matched read list |
+| **automated_test** | `test_want_to_read_books_resolves_want_not_both` |
+
+---
+
+### TW-REG-122 — Compound log + mood rec update (no catalog disambiguation)
+
+| Field | Value |
+|-------|-------|
+| **category** | Compound · backlog rec |
+| **source** | Telegram playtest 2026-06-29 (`brothers karamazov` + update recommendation list) |
+| **status** | `fixed` |
+| **user_input** | `I just finished reading brothers karamazov… Can you update the recommendation list based on this mood?` |
+| **routing_decision** | `["recommend", "log_read"]` — not log-only |
+| **bot_response** | Logs finish + backlog re-rec; **no** “I found a few matches: … Which author?” |
+| **automated_test** | `test_compound_log_and_mood_rec_update` |
+
+---
+
+### TW-REG-123 — Discuss “why fits my mood” on backlog pick (guard bypass)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · backlog rec |
+| **source** | Telegram playtest 2026-06-29 (`Why do you think East of Eden fits my mood?`) |
+| **status** | `fixed` |
+| **user_input** | After backlog rec: `Why do you think East of Eden fits my mood?` |
+| **routing_decision** | `["discuss"]` |
+| **bot_response** | Discusses the pick — **not** “Those are already on your read list…” |
+| **observed_failure** | `apply_discuss_guard` fired because title also on read list |
+| **automated_test** | `test_discuss_guard_skips_read_list_for_named_pick_question`, `looks_like_memory_discuss_query` |
+
+---
+
+### TW-REG-124 — Backlog-first default after want list import (M1.7a)
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend · M1.7a |
+| **source** | [M1_7a_MEMORY_FIRST.md](../docs/M1_7a_MEMORY_FIRST.md) Phase 1; Telegram Suite 8D |
+| **status** | `fixed` |
+| **user_input** | `What should I read next?` |
+| **prerequisites** | ≥3 want-list titles with notes |
+| **routing_decision** | `["recommend"]`; skips `retrieve_node` |
+| **graph_path** | `intake → recommend → update` (backlog branch) |
+| **bot_response** | 1–3 picks from want list; cites want notes; intro mentions unread count |
+| **automated_test** | `test_r001_backlog_mode_with_want_count`, `test_route_after_intake_backlog_skips_retrieve`, E1 `post_phase1` |
+
+---
+
+### TW-REG-125 — Standalone log_read author prompt (simple, not catalog picker)
+
+| Field | Value |
+|-------|-------|
+| **category** | log_read · UX |
+| **source** | Telegram playtest 2026-06-29 |
+| **status** | `fixed` |
+| **user_input** | `I finished brothers karamazov` (log-only turn) |
+| **bot_response** | `Which author did you read? (Any name is fine, or say unknown.)` — not a catalog match list |
+| **automated_test** | manual; compound path skips prompt (`compound_turn` in `action_runner.py`) |
+
+---
+
+### TW-REG-126 — Telegram handler imports (`user_id_from_chat`, send_message)
+
+| Field | Value |
+|-------|-------|
+| **category** | Telegram · runtime |
+| **source** | Polling crash 2026-06-29 |
+| **status** | `fixed` |
+| **user_input** | Any message after polling start |
+| **observed_failure** | `NameError: user_id_from_chat is not defined` — bot silent |
+| **automated_test** | `tests/test_telegram.py` (import smoke) |
+
+---
+
+### TW-REG-127 — Backlog rec ties picks to read history (not note echo only)
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend · M1.7a prompt |
+| **source** | Telegram playtest 2026-06-29; quality follow-up |
+| **status** | `guard` |
+| **user_input** | `What should I read next?` with populated read + want lists |
+| **bot_response** | Why-blurbs connect to **read-list persona** + want notes — not verbatim note repeat |
+| **automated_test** | prompt guard in `BACKLOG_RECOMMEND_*`; manual Suite 8D |
 
 ---
 

@@ -245,6 +245,66 @@ async def test_intake_routes_want_paste_to_import_wants(test_store):
 
 
 @pytest.mark.asyncio
+async def test_intake_paste_before_find_book_with_linky_want_header(test_store):
+    """TW-REG-086: paste import must win over find_book when headers overlap."""
+    msg = (
+        "where to get next:\n"
+        "- [ ] Hyperion by Dan Simmons\n"
+        "- [ ] Foundation by Isaac Asimov"
+    )
+    state = await intake_node(
+        {
+            "phone": "+15559999304",
+            "user_msg": msg,
+            "conversation_context": "",
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+    )
+    assert state["action_plan"] == ["import_wants"]
+
+
+@pytest.mark.asyncio
+async def test_intake_demo_script_paste_routes_to_import_both(test_store):
+    msg = (
+        "Books I've finished recently:\n"
+        "Dune (absolutely loved it)\n"
+        "Project Hail Mary (also incredible)\n"
+        "The Elegant Universe (DNF around halfway)\n"
+        "Need to get to:\n"
+        "Hyperion\n"
+        "River of Doubt\n"
+        "Code of Capital because Martin recommended it"
+    )
+    state = await intake_node(
+        {
+            "phone": "+15559999305",
+            "user_msg": msg,
+            "conversation_context": "",
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+    )
+    assert state["action_plan"] == ["import_both"]
+
+
+@pytest.mark.asyncio
+async def test_intake_compound_karamazov_shorter_fast_path(test_store):
+    msg = "I finished brothers karamazov and wanted something shorter"
+    state = await intake_node(
+        {
+            "phone": "+15559999306",
+            "user_msg": msg,
+            "conversation_context": "",
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+    )
+    assert state["action_plan"] == ["recommend", "log_read"]
+    assert state["entities"].get("title") == "brothers karamazov"
+
+
+@pytest.mark.asyncio
 async def test_intake_annotated_paste_routes_to_import_reads(test_store):
     state = await intake_node(
         {
@@ -263,12 +323,6 @@ async def test_intake_annotated_paste_routes_to_import_reads(test_store):
 @pytest.mark.asyncio
 async def test_intake_compound_not_paste_import(test_store):
     with patch("app.nodes.intake.plan_turn", new_callable=AsyncMock) as mock_plan:
-        from app.llm import PlanOut
-
-        mock_plan.return_value = (
-            PlanOut(actions=["log_read", "recommend"], entities={"title": "Dune"}),
-            False,
-        )
         state = await intake_node(
             {
                 "phone": "+15559999303",
@@ -278,8 +332,9 @@ async def test_intake_compound_not_paste_import(test_store):
                 "book_ids_recommended": [],
             }
         )
-    assert state["action_plan"] != ["import_reads"]
-    mock_plan.assert_awaited_once()
+    assert state["action_plan"] == ["recommend", "log_read"]
+    assert state["entities"].get("title") == "Dune"
+    mock_plan.assert_not_awaited()
 
 
 # --- Action runner ---

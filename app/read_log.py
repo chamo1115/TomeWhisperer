@@ -34,16 +34,24 @@ _PREFERENCE_TAIL_PATTERNS = (
         r"\s+and\s+(?:i\s+)?(?:want|need|would like)\s+(?:a\s+)?book\b",
         re.I,
     ),
+    re.compile(
+        r"\s+and\s+(?:i\s+)?(?:want(?:ed|s)?|need(?:ed|s)?)\s+(?:something|a\s+(?:book|read|novel|shorter|lighter))\b",
+        re.I,
+    ),
+    re.compile(
+        r"\s+and\s+(?:i\s+)?(?:want(?:ed|s)?|need(?:ed|s)?)\b",
+        re.I,
+    ),
 )
 
 _FINISHED_TITLE_STOP = (
-    r"(?:\s+and\s+(?:want|would|need|am|right)"
+    r"(?:\s+and\s+(?:i\s+)?(?:want(?:ed|s)?|would|need|am|right)\b"
     r"|\s+but\s+(?:i\s+)?(?:want|need|would like|prefer|am looking)\b"
     r"|\s[—–-]\s"
     r"|[.,]|$)"
 )
 
-_LOVED_TITLE_STOP = r"(?:\s+because\b|[.,;—–-]|$)"
+_LOVED_TITLE_STOP = r"(?:\s+because\b|\s+for\b|[.,;—–-]|$)"
 
 FINISHED_TITLE_PATTERNS = (
     rf"(?:recently|just)\s+read(?:ing)?\s+(.+?){_FINISHED_TITLE_STOP}",
@@ -112,6 +120,23 @@ def _finished_book_from_entities(entities: dict[str, Any]) -> tuple[str | None, 
 
 
 def infer_finished_title(user_msg: str) -> str | None:
+    title, _author = infer_finished_title_and_author(user_msg)
+    return title
+
+
+def infer_finished_title_and_author(user_msg: str) -> tuple[str | None, str | None]:
+    raw = _extract_finished_title_raw(user_msg)
+    if not raw:
+        return None, None
+    from app.book_match import parse_title_author
+
+    title, author = parse_title_author(raw.strip().rstrip(".,;"))
+    if len(title) <= 2:
+        return None, None
+    return title, author
+
+
+def _extract_finished_title_raw(user_msg: str) -> str | None:
     for pattern in FINISHED_TITLE_PATTERNS:
         match = re.search(pattern, user_msg, re.IGNORECASE)
         if match:
@@ -131,6 +156,10 @@ def looks_like_chat_single_log_read(user_msg: str) -> bool:
 
     text = (user_msg or "").strip()
     if not text or "\n" in text:
+        return False
+    from app.compound_actions import looks_like_compound_log_and_recommend
+
+    if looks_like_compound_log_and_recommend(text):
         return False
     if looks_like_rec_request(text):
         return False
@@ -158,6 +187,11 @@ def apply_chat_log_read_routing(
         return action_plan, entities, False
 
     title = infer_finished_title(user_msg)
+    author = None
+    if title:
+        _title, author = infer_finished_title_and_author(user_msg)
+        if _title:
+            title = _title
     if not title:
         planner_title = entities.get("title")
         if isinstance(planner_title, str) and planner_title.strip():
@@ -169,8 +203,10 @@ def apply_chat_log_read_routing(
     entities["title"] = title
     entities["finished_book"] = {
         "title": title,
-        "author": entities.get("author"),
+        "author": author or entities.get("author"),
     }
+    if author:
+        entities["author"] = author
     if entities.get("sentiment") is None and re.search(r"\bloved\b", user_msg, re.I):
         entities["sentiment"] = "loved"
     if entities.get("sentiment") is None and re.search(
@@ -229,6 +265,10 @@ def extract_read_note_from_message(user_msg: str, *, title: str | None = None) -
         return None
 
     m = re.search(r"\bbecause\s+(.+)$", msg, re.I | re.DOTALL)
+    if m:
+        return _clean_read_note(m.group(1))
+
+    m = re.search(r"\bfor\s+(?:its|the)\s+(.+)$", msg, re.I | re.DOTALL)
     if m:
         return _clean_read_note(m.group(1))
 

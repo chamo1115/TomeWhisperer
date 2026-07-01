@@ -65,6 +65,7 @@ _WANT_HEADER_RE = re.compile(
     r"books?\s+to\s+read|"
     r"next\s+up|"
     r"up\s+next|"
+    r"where\s+to\s+get\s+next|"
     r"next|"
     r"reading\s+queue|"
     r"queue|"
@@ -224,6 +225,7 @@ class CombinedImportResult:
     want_entries: list[ImportEntry]
     uncertain_entries: list[ImportEntry] = field(default_factory=list)
     truncated: bool = False
+    final_section: Status | Literal["maybe"] | None = None
 
     @property
     def is_combined(self) -> bool:
@@ -443,6 +445,20 @@ def _split_line_title_and_note(line: str) -> tuple[str, str | None, int | None, 
         note = tail.strip() if tail and len(tail.strip()) >= 2 else None
         rating = inline_rating or (rating_from_note_text(note) if note else None)
         return head.strip(), note, rating, None
+
+    m = re.match(r"^(.+?)\s+-\s+(.+)$", line)
+    if m and len(m.group(2).strip()) >= 2:
+        head = m.group(1).strip()
+        tail = m.group(2).strip()
+        # "Title by Author - note" — author before the dash, note after.
+        if re.search(r"\sby\s", head, re.I):
+            note = tail
+            rating = inline_rating or rating_from_note_text(note)
+            return head, note, rating, None
+        # "Title - note" (no author) — note may mention "by Someone" inside.
+        note = tail
+        rating = inline_rating or rating_from_note_text(note)
+        return head, note, rating, None
 
     m = re.match(r"^(.+?\sby\s+.+?)\s+-\s+(.+)$", line, re.I)
     if m and len(m.group(2).strip()) >= 2:
@@ -796,10 +812,16 @@ def _parse_single_line_block(text: str, target: Status) -> list[ImportEntry]:
     return entries
 
 
-def parse_combined_import(user_msg: str) -> CombinedImportResult:
+def parse_combined_import(
+    user_msg: str,
+    *,
+    initial_section: Status | Literal["maybe"] | None = None,
+) -> CombinedImportResult:
     """
     Parse a paste block, routing rows to read vs want by section header,
     checkbox, mixed sentences, or per-line status hints.
+
+    initial_section: active shelf from a prior Telegram chunk (split paste).
     """
     text = (user_msg or "").strip()
     if not text:
@@ -813,8 +835,8 @@ def parse_combined_import(user_msg: str) -> CombinedImportResult:
         truncated = len(entries) > MAX_IMPORT_TITLES
         capped = entries[:MAX_IMPORT_TITLES]
         if target == "want":
-            return CombinedImportResult([], capped, [], truncated)
-        return CombinedImportResult(capped, [], [], truncated)
+            return CombinedImportResult([], capped, [], truncated, final_section="want")
+        return CombinedImportResult(capped, [], [], truncated, final_section="read")
 
     if len(lines) == 1:
         body_line = _strip_want_inline_prefix(lines[0])
@@ -823,10 +845,10 @@ def parse_combined_import(user_msg: str) -> CombinedImportResult:
             return CombinedImportResult([], [], [])
         if entry.uncertain:
             return CombinedImportResult([], [], [entry])
-        target = entry.status or infer_import_target(text)
+        target = entry.status or initial_section or infer_import_target(text)
         if target in ("want", "reading"):
-            return CombinedImportResult([], [entry], [])
-        return CombinedImportResult([entry], [], [])
+            return CombinedImportResult([], [entry], [], final_section="want")
+        return CombinedImportResult([entry], [], [], final_section="read")
 
     buckets: dict[str, list[ImportEntry]] = {
         "read": [],
@@ -838,7 +860,7 @@ def parse_combined_import(user_msg: str) -> CombinedImportResult:
         "want": set(),
         "uncertain": set(),
     }
-    current_section: Status | Literal["maybe"] | None = None
+    current_section: Status | Literal["maybe"] | None = initial_section
     pending_rating_for_next: int | None = None
     last_added: tuple[str, ImportEntry] | None = None
 
@@ -903,6 +925,7 @@ def parse_combined_import(user_msg: str) -> CombinedImportResult:
         want_entries,
         uncertain_entries,
         truncated,
+        final_section=current_section,
     )
 
 
@@ -978,6 +1001,33 @@ def _looks_like_multiline_book_list(text: str) -> bool:
     return signals >= 2
 
 
+def looks_like_paste_chunk_start(text: str) -> bool:
+    """True when a lone first chunk is likely the start of a multiline paste."""
+    lines = [ln.strip() for ln in (text or "").strip().splitlines() if ln.strip()]
+    if not lines:
+        return False
+    first = lines[0]
+    if _section_header_kind(first) is not None:
+        return True
+    return _looks_like_prose_intro(first)
+
+
+def looks_like_list_paste_for_routing(text: str) -> bool:
+    """True when multiline text is book list import, not a find_book request."""
+    msg = (text or "").strip()
+    if not msg:
+        return False
+    if looks_like_import_intro_paste(msg):
+        return True
+    combined = parse_combined_import(msg)
+    if combined.total_entries >= 2:
+        return True
+    if _looks_like_multiline_book_list(msg):
+        return True
+    entries, _ = parse_import_entries(msg)
+    return len(entries) >= 2
+
+
 def looks_like_import_intro_paste(user_msg: str) -> bool:
     """
     True when multiline text is book ingestion (paste import), not a list command.
@@ -1014,7 +1064,7 @@ def looks_like_annotated_paste(user_msg: str) -> bool:
 
 def looks_like_paste_import(user_msg: str) -> bool:
     """Multiline title paste, prose memory dump, or 3+ comma-separated titles."""
-    from app.find_book_utils import looks_like_find_book_request
+    from app.find_book_utils import has_link_intent_on_first_line
     from app.read_log import looks_like_chat_single_log_read
 
     text = (user_msg or "").strip()
@@ -1027,6 +1077,11 @@ def looks_like_paste_import(user_msg: str) -> bool:
     if _NOISE_LINE_RE.match(text.strip()):
         return False
 
+    from app.discuss_utils import looks_like_discuss_continuation_question
+
+    if "?" in text and looks_like_discuss_continuation_question(text):
+        return False
+
     combined = parse_combined_import(text)
     if combined.total_entries >= 2:
         return True
@@ -1034,7 +1089,7 @@ def looks_like_paste_import(user_msg: str) -> bool:
         return True
 
     multiline_list = _looks_like_multiline_book_list(text)
-    if looks_like_find_book_request(text) and not multiline_list:
+    if has_link_intent_on_first_line(text) and not multiline_list:
         return False
     if not multiline_list and _IMPORT_EXCLUDE_RE.search(text):
         return False

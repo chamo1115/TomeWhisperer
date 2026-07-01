@@ -17,6 +17,12 @@ from app.purchase_links import (
 )
 
 
+def test_footer_backlog_mode_skips_add_want():
+    footer = "\n".join(recommendation_footer_lines(from_want_list=True))
+    assert "add first" not in footer.lower()
+    assert "already on your want list" in footer.lower()
+
+
 def test_footer_includes_find_hint_when_enabled():
     assert purchase_links_enabled()
     footer = "\n".join(recommendation_footer_lines())

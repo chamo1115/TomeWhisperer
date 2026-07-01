@@ -1,6 +1,6 @@
 # M1.7a — Reading Memory First — implementation plan
 
-**Last updated:** 2026-06-25 — Post–interview synthesis; pivot before **M1.7** friend playtest.
+**Last updated:** 2026-06-18 — Decision-support architecture (two-layer retrieve + reason, evidence bundles, user relationship view). Post–interview synthesis; pivot before **M1.7** friend playtest.
 
 **Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.7a (D21); builds on **M1.68** (import + notes); informs **M1.696** Whisper; reframes **M1.7** playtest hypothesis.
 
@@ -16,7 +16,9 @@ After user interviews (n≈11), the strongest signal is **not** “help me disco
 
 > TomeWhisperer is a **personal reading memory** that helps you decide what to read next.
 
-Recommendations are an **output** of accumulated memory — not the product itself. The database is the source of truth; the LLM is the interface (conversation, summarization, extraction, explanation).
+The default product job is **not** “recommend a book you’ve never heard of” (catalog discovery). It is **decision support**: *out of the books you already want to read, which fits you **today** — and why?*
+
+Recommendations are an **output** of accumulated memory — not the product itself. The database is the source of truth; the LLM is the interface (ranking, explanation, conversation — **not** search or hallucinated history).
 
 **What we are NOT doing in M1.7a:**
 
@@ -39,6 +41,10 @@ Recommendations are an **output** of accumulated memory — not the product itse
 | **D21.6** | **`find_book` frozen** — no new engineering beyond bugfixes (M1.69 sufficient). |
 | **D21.7** | **M1.6 retrieve frozen** — no new embedding/rerank/decomposer investment until playtest shows retention. Existing path remains as Tier-4 discovery fallback. |
 | **D21.8** | **Playtest hypothesis (M1.7)** shifts from rec quality → **“Would you be upset if your reading history disappeared?”** |
+| **D21.9** | **Two-layer architecture:** (1) **Retrieval layer** — deterministic SQL + light scoring narrows backlog (~40–150 titles) to ≤15 candidates; (2) **Reasoning layer** — LLM ranks 1–3 and explains using **evidence**, not catalog search. |
+| **D21.10** | **Retrieve evidence, not just titles.** Each candidate ships with structured evidence: `want_note`, friend whisper, similar loved read, DNF signals, catalog blurb when `book_id` known. LLM **organizes** evidence — does not invent reasons. |
+| **D21.11** | **User relationship** is a **view** over list rows + notes + events (`BacklogCandidate` dataclass) — **no** new `user_books` table in M1.7a. |
+| **D21.12** | **Best book for today** — current message mood/context (“mentally exhausted”, “want something light”) filters reasoning; not “best book ever” from backlog. |
 
 Roadmap locked decision: **D21** in [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md).
 
@@ -85,19 +91,72 @@ Roadmap locked decision: **D21** in [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md).
 
 ## Architecture philosophy
 
+### Product framing: decision support, not discovery engine
+
+| Old hero | New hero |
+|----------|----------|
+| All books → rank → recommend | User’s want list → **prioritize** → explain why |
+| Competing with Goodreads / Amazon discovery | Competing with **backlog paralysis** and forgotten context |
+
+M1.6 catalog retrieve remains **Tier 4 fallback** for “something new” — not deleted.
+
 ### Old default path (still exists as fallback)
 
 ```
 User → intake → retrieve (BM25 + dense + rerank) → recommend → explain
 ```
 
-### New default path (M1.7a)
+### New default path (M1.7a) — two layers
 
 ```
-User → intake → memory_retrieve (SQL) → small candidate set → LLM rank/explain → reply
-                      ↓ (if backlog < 3 OR explicit "something new")
-                 catalog retrieve (M1.6) — unchanged
+User message (+ mood/context)
+        │
+        ▼
+┌───────────────────────────────┐
+│  Layer 1: memory_retrieve     │  SQL — deterministic
+│  • want_list + want_note      │
+│  • friend_recommendations     │
+│  • read history + read_note   │
+│  • optional light pre-score     │
+└───────────────┬───────────────┘
+                │ ≤15 BacklogCandidate (+ evidence each)
+                ▼
+┌───────────────────────────────┐
+│  Layer 2: LLM decision engine │  rank 1–3 FOR TODAY
+│  • cite evidence in reply     │  no catalog search
+└───────────────┬───────────────┘
+                │
+     (if want < 3 OR "something new")
+                ▼
+        catalog retrieve (M1.6)
 ```
+
+**Debug rule:** If a pick is wrong, ask: did **retrieval** pick bad candidates, or did **reasoning** rank poorly?
+
+### `BacklogCandidate` (in-memory view — not a DB table)
+
+Built by `fetch_backlog_candidates()` in `app/memory_retrieve.py`:
+
+| Field | Source |
+|-------|--------|
+| `title`, `author`, `book_id` | `want_list` / `want_list_custom` |
+| `status` | `want_to_read` |
+| `added_at` | list row timestamp |
+| `want_note` | `want_note` column |
+| `friend_evidence` | `friend_recommendations` / whisper message (Phase 4) |
+| `catalog_blurb` | `llm_pitch_snippet` / genres when `book_id` known |
+| `read_memory_hooks` | loved/DNF titles + notes that match themes (SQL join, ≤5) |
+| `evidence_lines` | flattened bullets for prompt (D21.10) |
+
+This is the **user relationship** object — book + how the user relates to it — without a schema migration.
+
+### Organic catalog growth (long-term — not M1.7a)
+
+**Vision:** catalog grows from books users actually mention (read + want + whisper), not blind 5M ingest.
+
+**M1.7a v1:** use existing `books_ol` when matched; **custom title rows** when not; pass notes + title/author to LLM.
+
+**Deferred → M1.7c:** lazy enrichment queue — unknown title → fetch OL/metadata → store semantic profile. See § M1.7c below.
 
 ### Engineering rule
 
@@ -204,17 +263,25 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ### Phase 1 — Backlog-first recommend (core pivot)
 
-**Purpose:** Invert default rec path without deleting M1.6.
+**Purpose:** Invert default rec path without deleting M1.6. Implement **decision support** (D21.9–D21.12).
+
+**Research gates 🔬** ([research/RESEARCH_GATES.md](../research/RESEARCH_GATES.md)):
+
+- **Before step 1.1:** Run **G1** — `python research/scripts/run_e1_routing_eval.py --label baseline_pre_m17a` (saves `.json` + `.md`)
+- **Before Phase 2:** **G2** must pass — `post_phase1` E1 run with memory-source accuracy ≥ 85%
 
 | Step | Task | File(s) |
 |------|------|---------|
-| 1.1 | `fetch_backlog_candidates(user, limit=15)` — want list + custom want, join `want_note`, order by `added_at` DESC | `app/memory_retrieve.py` (new), `app/store.py` |
-| 1.2 | `infer_recommend_mode(msg, profile)` → `backlog` \| `catalog` \| `read_history` | `app/memory_retrieve.py` |
-| 1.3 | Heuristics: default `backlog` when want count ≥ 3 and msg is vague “what next”; `catalog` when “something new”, genre/trope ask, or backlog < 3 | `app/nodes/intake.py` |
-| 1.4 | `recommend_from_backlog_node` or branch in `recommend_node`: pass ≤10 candidates + notes to LLM; **no** `retrieve_node` | `app/nodes/recommend.py`, `app/prompts.py` |
-| 1.5 | Copy: “You have N unread books — here’s what I’d pick based on your notes and recent reads” | `app/formatting.py` |
-| 1.6 | Preserve M1.6 path for `recommend something vibe-wise like my reads`, query-led asks, cold start (empty backlog) | existing `retrieve_pipeline` |
-| 1.7 | Tests: backlog ≥3 → no retrieve call; explicit “new book” → retrieve | `tests/test_memory_recommend.py` |
+| 1.1 | `BacklogCandidate` dataclass + `fetch_backlog_candidates(user, limit=15)` — want + custom want, `want_note`, `added_at`, optional catalog blurb | `app/memory_retrieve.py` (new), `app/store.py` |
+| 1.2 | `build_evidence_bundle(candidate, user)` — flatten `want_note`, friend rec, loved/DNF hooks into `evidence_lines` | `app/memory_retrieve.py` |
+| 1.3 | `fetch_read_memory_context(user, limit=10)` — recent reads + notes + ratings for LLM contrast | `app/memory_retrieve.py` |
+| 1.4 | `infer_recommend_mode(msg, profile)` → `backlog` \| `catalog` \| `read_history` | `app/memory_retrieve.py` |
+| 1.5 | Heuristics: default `backlog` when want count ≥ 3 and vague “what next”; `catalog` when “something new”, genre/trope ask, or backlog < 3 | `app/nodes/intake.py` |
+| 1.6 | Branch in `recommend_node`: backlog path passes candidates + evidence + read memory + **current user message** to LLM; **no** `retrieve_node` | `app/nodes/recommend.py`, `app/prompts.py` |
+| 1.7 | Prompt: “Pick 1–3 for **today**; cite evidence bullets; say if note missing” | `app/prompts.py` |
+| 1.8 | Copy: “You have N unread — here’s what fits based on your notes and recent reads” | `app/formatting.py` |
+| 1.9 | Preserve M1.6 path for discovery / read-history / cold start | existing `retrieve_pipeline` |
+| 1.10 | Tests: backlog ≥3 → no retrieve; evidence in prompt; explicit “new book” → retrieve | `tests/test_memory_recommend.py` |
 
 **Routing matrix:**
 
@@ -229,8 +296,11 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 **Exit criteria:**
 
 - [ ] User with 10+ want titles gets picks **from want list**, not catalog strangers
+- [ ] Reply **cites evidence** from `want_note` / friend rec when present (not invented prose)
+- [ ] Mood in message (“exhausted”, “something light”) influences pick
 - [ ] Explicit “something new” still hits M1.6
 - [ ] TW-REG-107 manual gate passes on CLI
+- [ ] **G2:** `research/results/e1_post_phase1.json` — memory-source accuracy ≥ 85%
 
 ---
 
@@ -291,15 +361,16 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ---
 
-### Phase 5 — Abandoned shelf + mood-from-backlog (P1 stretch)
+### Phase 5 — Mood filters + abandoned shelf (P1 stretch)
 
 | Step | Task | File(s) |
 |------|------|---------|
 | 5.1 | `abandoned` event on DNF import/chat (Q8 rating=2) | import + `log_read` |
 | 5.2 | Query: “What books did I abandon?” | memory discuss |
-| 5.3 | “Which unread books fit my mood for something light?” — filter backlog by note keywords + LLM | backlog rec refinement |
+| 5.3 | **Structured pre-filter** before LLM: length, fiction/nonfiction, “no horror”, vacation/commute keywords in message | `memory_retrieve.py` |
+| 5.4 | “Which unread books fit my mood for something light?” — filter + evidence-aware rank | backlog rec |
 
-**Exit:** Optional for M1.7 playtest v1; include if time permits.
+**Exit:** Optional for M1.7 playtest v1; Phase 1 passes mood via LLM only; Phase 5 adds deterministic filters.
 
 ---
 
@@ -331,21 +402,30 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 **Priority order (D21.1):**
 
-1. **Existing backlog** (want list + notes)
-2. **Friend recommendations** (whisper / friend_recommendations)
-3. **Previous reading patterns** (read list tropes — light SQL, not full M1.6 unless thin)
+1. **Existing backlog** (want list + notes + evidence bundle)
+2. **Friend recommendations** (whisper / `friend_recommendations`)
+3. **Previous reading patterns** (read list + `read_note` + ratings — contrast, not full dump)
 4. **Catalog discovery** (M1.6 hybrid retrieve)
 
-**LLM responsibilities:**
+**Layer 1 (retrieval) responsibilities:**
 
-- Rank and explain ≤10 backlog candidates
-- Compare tradeoffs (“lighter read after heavy nonfiction”)
-- Summarize why user saved each book
+- SQL fetch want list (≤15 candidates)
+- Attach evidence per candidate (D21.10)
+- Optional lightweight pre-score (recency, has note, friend flag)
+- Never pass full 200-book history
+
+**Layer 2 (LLM) responsibilities:**
+
+- Rank 1–3 candidates **for the current turn** (D21.12)
+- Explain using **evidence lines** — organize, don’t invent
+- Compare tradeoffs (“lighter after dense nonfiction”)
+- Admit missing notes honestly
 
 **LLM must NOT:**
 
 - Be source of truth for what user read
-- Receive full 200-book history
+- Search the catalog on backlog path
+- Receive full read/want history
 
 ---
 
@@ -363,17 +443,18 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 - Running full recommend pipeline before every discuss turn
 - Discuss only anchored to last catalog rec when user asks about their backlog
 
-**Context assembly:**
+**Context assembly (evidence bundle example):**
 
 ```text
-Candidate 1: East of Eden — added 2026-06-18
-Reason: Fabio recommended after you finished Dune
-
-Candidate 2: Brothers Karamazov — added 2026-06-10
-Reason: You wanted a heavier classic
+Candidate: River of Doubt — want list, added 2026-06-18
+Evidence:
+  ✓ want_note: Fabio said it would scratch the same itch as Endurance
+  ✓ similar loved: Endurance (read, rating 5)
+  ✓ catalog: adventure nonfiction, Amazon expedition
+Current turn: "I'm mentally exhausted — something engaging but not dense"
 ```
 
-Pass to LLM: “Help user decide.”
+Pass to LLM: “Pick 1–3 for **today**; cite evidence.”
 
 ---
 
@@ -424,8 +505,30 @@ Pass to LLM: “Help user decide.”
 | M4 acquisition v2 | **Defer** |
 | M2 taste pillars in retrieve | **Defer** until memory retention proven |
 | Embedding / reranker tuning | **No new investment** |
+| **M1.7c lazy book enrichment** | **Defer** — post-playtest; see below |
+| Replace `books_ol` with user-only catalog | **No** — keep OL for discovery fallback + metadata |
 
 **Keep using M1.6 as fallback** — do not delete code.
+
+---
+
+## M1.7c — Lazy book enrichment (deferred, post–M1.7a)
+
+**Problem:** Custom / unknown titles on want list lack catalog blurbs and genres; backlog LLM relies on notes + title only.
+
+**Vision (aligned with organic catalog growth):**
+
+```
+User mentions unknown title
+  → saved to want_list (custom) or matched to books_ol
+  → if no catalog match / thin metadata:
+        enqueue enrichment (OL search, metadata, optional embed)
+  → store profile on book row for future evidence bundles
+```
+
+**Not in M1.7a** — playtest validates memory UX first. Trigger: retention signal or backlog rec quality blocked by missing metadata.
+
+**Effort:** Medium (1–2 sessions post-playtest).
 
 ---
 
@@ -439,12 +542,13 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 
 | Order | Milestone | Notes |
 |-------|-----------|-------|
-| 1 | **M1.68** ✅ (Phases 1–9) | Memory **capture** (messy paste + chat notes + welcome) |
-| 2 | **M1.67** Oracle deploy | 24/7 Telegram — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
-| 3 | **M1.7a** Phases 1–3 | Memory **retrieval** + backlog rec + discuss |
+| 1 | **M1.68** ✅ (Phases 1–9) | Memory **capture** |
+| 2 | **M1.7a** Phases 1–3 | Can start on **CLI before M1.67**; Telegram validation after deploy |
+| 3 | **M1.67** Oracle deploy | 24/7 Telegram — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
 | 4 | **M1.696** Whisper | Memory **input** from friends |
 | 5 | **M1.7** playtest | Memory hypothesis |
-| 6 | M1.65, M1.75d, M2 | Only after retention signal |
+| 6 | **M1.7c** lazy enrichment | Post-retention optional |
+| 7 | M1.65, M1.75d, M2 | Only after retention signal |
 
 **Effort estimate:** M1.7a Phases 1–3 ≈ **2–4 focused sessions**. Phase 4 ties to M1.696 (1–2 sessions). Phase 5 optional.
 
@@ -480,8 +584,9 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 |---|----------|---------|
 | Q1 | Show notes in list output? | **No** for v1 (store only); revisit if playtest asks |
 | Q2 | Merge `read_note` into `reading_events` only, or dual-write indefinitely? | **Dual-write** through M1.7 |
-| Q3 | Backlog rec uses catalog blurbs for want-list catalog matches? | **Yes** — fetch `llm_pitch_snippet` when `book_id` known |
+| Q3 | Backlog rec uses catalog blurbs for want-list catalog matches? | **Yes** — fetch `llm_pitch_snippet` when `book_id` known; custom titles use notes only until M1.7c |
 | Q4 | Phase 5 abandoned shelf in v1? | **Nice-to-have** — events only if time |
+| Q5 | Separate global “all users’ books” catalog? | **No for M1.7a** — per-user lists + shared `books_ol`; cross-user dedupe → M1.7c+ |
 
 ---
 

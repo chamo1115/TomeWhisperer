@@ -80,6 +80,18 @@ def find_book_enabled() -> bool:
     return purchase_links_enabled()
 
 
+def _link_intent_text(msg: str) -> str:
+    lines = [ln.strip() for ln in msg.strip().splitlines() if ln.strip()]
+    if len(lines) >= 2:
+        return lines[0].lower()
+    return msg.lower()
+
+
+def has_link_intent_on_first_line(msg: str) -> bool:
+    """Link intent scoped to the first line when the message is multiline."""
+    return _has_link_intent(_link_intent_text(msg))
+
+
 def _has_link_intent(msg: str) -> bool:
     lower = msg.lower()
     if re.match(r"^find book\s+", lower):
@@ -103,11 +115,15 @@ def looks_like_find_book_request(user_msg: str) -> bool:
     msg = user_msg.strip()
     if not msg:
         return False
+    from app.paste_import import looks_like_list_paste_for_routing
+
+    if looks_like_list_paste_for_routing(msg):
+        return False
     from app.discuss_utils import looks_like_discuss_pick_question
 
     if looks_like_discuss_pick_question(msg):
         return False
-    lower = msg.lower()
+    lower = _link_intent_text(msg)
     if not _has_link_intent(lower):
         return False
     from app.intent_utils import looks_like_new_rec_request
@@ -284,7 +300,39 @@ async def _match_last_recommendations(
 
 
 def _book_row_to_target(book: dict[str, Any], *, source: str = "") -> BookAcquisitionTarget:
-    return target_from_book_dict(book, in_catalog=True)
+    _ = source
+    book_id = book.get("id")
+    if book_id is not None and int(book_id) > 0:
+        return target_from_book_dict(book, in_catalog=True)
+    return BookAcquisitionTarget(
+        title=(book.get("title") or "").strip() or "Unknown title",
+        author=(book.get("author") or "").strip() or None,
+        in_catalog=False,
+        book_id=None,
+    )
+
+
+async def _ordinal_rec_target(
+    store: Store,
+    phone: str,
+    ordinal: int,
+) -> BookAcquisitionTarget | None:
+    from app.find_book_context import get_last_recommendation_books
+
+    rec_books = await get_last_recommendation_books(store, phone)
+    if rec_books:
+        idx = ordinal - 1
+        if 0 <= idx < len(rec_books):
+            return _book_row_to_target(rec_books[idx], source="ordinal_rec")
+
+    last_ids = await store.get_last_recommendations(phone)
+    if last_ids:
+        idx = ordinal - 1
+        if 0 <= idx < len(last_ids):
+            books = await store.get_books_by_ids([last_ids[idx]])
+            if books:
+                return _book_row_to_target(books[0], source="ordinal_rec")
+    return None
 
 
 async def resolve_find_book_target(
@@ -297,13 +345,9 @@ async def resolve_find_book_target(
     ordinal = parse_find_book_ordinal(user_msg, entities)
 
     if ordinal is not None:
-        last_ids = await store.get_last_recommendations(phone)
-        if last_ids:
-            idx = ordinal - 1
-            if 0 <= idx < len(last_ids):
-                books = await store.get_books_by_ids([last_ids[idx]])
-                if books:
-                    return _book_row_to_target(books[0], source="ordinal_rec")
+        target = await _ordinal_rec_target(store, phone, ordinal)
+        if target:
+            return target
 
     title = (entities.get("title") or "").strip()
     author = (entities.get("author") or "").strip() or None
@@ -340,9 +384,15 @@ async def resolve_find_book_target(
 
         for item in want:
             if title_matches_query(title, item.get("title") or ""):
-                full = await store.get_book_by_id(int(item["id"]))
-                if full:
-                    return _book_row_to_target(full, source="want_list")
+                if item.get("id"):
+                    full = await store.get_book_by_id(int(item["id"]))
+                    if full:
+                        return _book_row_to_target(full, source="want_list")
+                return BookAcquisitionTarget(
+                    title=item.get("title") or title,
+                    author=item.get("author"),
+                    in_catalog=False,
+                )
         read = await store.get_read_list(phone)
         for item in read:
             if title_matches_query(title, item.get("title") or ""):

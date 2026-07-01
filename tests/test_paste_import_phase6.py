@@ -459,3 +459,30 @@ def test_looks_like_paste_import_mixed_prose():
         "Need to read Hyperion."
     )
     assert looks_like_paste_import(msg)
+
+
+def test_title_dash_note_without_author():
+    """'Series Title - note mentioning by Someone' must not treat note as author."""
+    msg = (
+        "- [ ] The Genius Biographies - a series of many biographies by Walter Isaacson. "
+        "Includes Leonardo DaVincci\n"
+        "- [ ] Hyperion"
+    )
+    result = _read(msg)
+    by_title = {e.fragment: e for e in result.want_entries}
+    entry = by_title["The Genius Biographies"]
+    note = entry.want_note or entry.read_note or ""
+    assert "Walter Isaacson" in note
+    assert "Isaacson" not in entry.fragment
+
+
+def test_title_dash_note_custom_no_author():
+    msg = (
+        "- [ ] Material Wor Conway - bought it and waiting for the right time.\n"
+        "- [ ] Hyperion"
+    )
+    result = _read(msg)
+    by_title = {e.fragment: e for e in result.want_entries}
+    entry = by_title["Material Wor Conway"]
+    note = entry.want_note or entry.read_note or ""
+    assert "waiting for the right time" in note

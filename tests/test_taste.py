@@ -5,7 +5,7 @@ import pytest
 from app.list_utils import looks_like_list_request
 from app.nodes.intake import intake_node
 from app.onboarding import looks_like_paste_import
-from app.taste import wants_rec_from_reading_history
+from app.taste import mentions_want_backlog_for_rec, wants_rec_from_reading_history
 from app.actions import _prefer_recommend_over_list
 
 pytestmark = pytest.mark.usefixtures("bind_stores")
@@ -75,6 +75,12 @@ def test_plain_list_still_works():
 def test_discuss_about_recommendation_is_not_history_rec():
     msg = "Is this recommendation still applicable for Daoism and Buddhism?"
     assert not wants_rec_from_reading_history(msg)
+
+
+def test_want_list_rec_is_not_read_history():
+    msg = "can you recommend from my want list?"
+    assert not wants_rec_from_reading_history(msg)
+    assert mentions_want_backlog_for_rec(msg)
 
 
 def test_recommend_new_ones_triggers_rec_heuristic():

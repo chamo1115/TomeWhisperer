@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "description": "Synthetic profiles for E2 evidence-bundle ablation. Implement scoring after M1.7a memory_retrieve.py exists.",
+  "status": "draft",
+  "profiles": [
+    {
+      "profile_id": "P001",
+      "want_list": [
+        {"title": "River of Doubt", "author": "Candice Millard", "want_note": "Fabio said same itch as Endurance"},
+        {"title": "Endurance", "author": "Alfred Lansing", "want_note": ""},
+        {"title": "Project Hail Mary", "author": "Andy Weir", "want_note": "beach read backup"}
+      ],
+      "read_list": [
+        {"title": "The Martian", "rating": 5, "read_note": "loved the problem-solving"}
+      ],
+      "queries": [
+        {
+          "id": "B001",
+          "message": "What should I read next? I want adventure nonfiction.",
+          "gold_candidates": ["River of Doubt"],
+          "gold_evidence_keys": ["want_note", "read_memory_hooks"],
+          "mood": "engaged"
+        },
+        {
+          "id": "B002",
+          "message": "I'm tired — something lighter from my backlog.",
+          "gold_candidates": ["Project Hail Mary"],
+          "gold_evidence_keys": ["want_note"],
+          "mood": "low_energy"
+        }
+      ]
+    }
+  ],
+  "ablation_conditions": [
+    "titles_only",
+    "titles_plus_notes",
+    "full_evidence_bundle"
+  ],
+  "metrics": [
+    "evidence_citation_accuracy",
+    "gold_candidate_in_top3",
+    "hallucinated_evidence_rate"
+  ]
+}

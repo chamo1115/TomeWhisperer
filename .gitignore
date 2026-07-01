@@ -29,4 +29,10 @@ build/
 
 # Model cache (sentence-transformers downloads here)
 .cache/
+
+# Research experiment outputs (keep scenarios + scripts in git)
+research/results/*.json
+research/results/*.csv
+# Markdown snapshots optional to commit; compare reports are regenerable
+research/results/*.compare.md
 problem_discovery_questions.xlsx

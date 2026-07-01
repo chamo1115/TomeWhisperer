@@ -8,7 +8,9 @@ from typing import Any
 
 from app.formatting import (
     format_fallback_recommendations,
+    format_backlog_recommendations,
     format_recommendations,
+    stream_backlog_recommendations,
     stream_recommendations,
 )
 from app.list_display import format_paginated_list, list_page_profile_update, resolve_list_page
@@ -84,9 +86,22 @@ def _finished_book_entities(entities: dict[str, Any], user_msg: str) -> dict[str
         merged.setdefault("title", finished.get("title"))
         merged.setdefault("author", finished.get("author"))
     if not merged.get("title"):
-        inferred = infer_finished_title(user_msg)
-        if inferred:
-            merged["title"] = inferred
+        from app.compound_actions import extract_log_titles_for_compound
+        from app.book_match import parse_title_author
+        from app.read_log import infer_finished_title_and_author
+
+        titles = extract_log_titles_for_compound(user_msg, merged)
+        if len(titles) == 1:
+            title, author = parse_title_author(titles[0])
+            merged["title"] = title
+            if author:
+                merged["author"] = author
+        else:
+            title, author = infer_finished_title_and_author(user_msg)
+            if title:
+                merged["title"] = title
+            if author:
+                merged["author"] = author
     return merged
 
 
@@ -133,6 +148,8 @@ async def _persist_uncertain_imports(store: Store, phone: str, entities: dict[st
 
 
 async def _run_import_reads(state: AgentState, store: Store) -> str | None:
+    from app.paste_import_session import clear_pending_import_continuation
+
     entities = state.get("entities") or {}
     titles = entities.get("import_titles") or []
     truncated = bool(entities.get("import_truncated"))
@@ -182,10 +199,13 @@ async def _run_import_reads(state: AgentState, store: Store) -> str | None:
     )
     text += _import_uncertain_suffix(entities)
     await _persist_uncertain_imports(store, state["phone"], entities)
+    await clear_pending_import_continuation(store, state["phone"])
     return _emit(_stream(state), text)
 
 
 async def _run_import_wants(state: AgentState, store: Store) -> str | None:
+    from app.paste_import_session import clear_pending_import_continuation
+
     entities = state.get("entities") or {}
     titles = entities.get("import_titles") or []
     truncated = bool(entities.get("import_truncated"))
@@ -234,11 +254,14 @@ async def _run_import_wants(state: AgentState, store: Store) -> str | None:
     )
     text += _import_uncertain_suffix(entities)
     await _persist_uncertain_imports(store, state["phone"], entities)
+    await clear_pending_import_continuation(store, state["phone"])
     return _emit(_stream(state), text)
 
 
 async def _run_import_both(state: AgentState, store: Store) -> str | None:
     """Import read and want sections from a single combined Notes paste."""
+    from app.paste_import_session import clear_pending_import_continuation
+
     entities = state.get("entities") or {}
     read_raw = entities.get("import_read_entries") or []
     want_raw = entities.get("import_want_entries") or []
@@ -332,6 +355,7 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
         reply += "\n\n" + import_confirmation_follow_up()
     reply += _import_uncertain_suffix(entities)
     await _persist_uncertain_imports(store, state["phone"], entities)
+    await clear_pending_import_continuation(store, state["phone"])
     return _emit(_stream(state), reply)
 
 
@@ -340,9 +364,60 @@ async def _run_recommend(state: AgentState, store: Store) -> str | None:
     read_titles = [b["title"] for b in state.get("read_list", [])]
     phone = state["phone"]
     book_ids = state.get("book_ids_recommended") or []
+    from_want_list = state.get("recommend_mode") == "backlog"
     footer_lines = await recommendation_footer_lines_for_user(
-        store, phone, pick_count=len(book_ids)
+        store, phone, pick_count=len(book_ids), from_want_list=from_want_list
     )
+
+    if state.get("recommend_mode") == "backlog":
+        backlog_out = state.get("backlog_llm_out")
+        candidates = state.get("backlog_candidates") or []
+        if state.get("streamed_recommend"):
+            if stream.enabled:
+                footer = "\n".join(footer_lines)
+                if footer and footer not in (stream.full_reply or ""):
+                    stream.write("\n" + footer + "\n")
+                stream.end_reply()
+                return stream.full_reply
+            return stream.full_reply if stream.full_reply else ""
+
+        if backlog_out and candidates:
+            if stream.enabled:
+                return stream_backlog_recommendations(
+                    stream,
+                    backlog_out,
+                    candidates,
+                    backlog_size=len(candidates),
+                    footer_lines=footer_lines,
+                )
+            return format_backlog_recommendations(
+                backlog_out,
+                candidates,
+                backlog_size=len(candidates),
+                footer_lines=footer_lines,
+            )
+
+        if candidates:
+            from app.llm import build_backlog_fallback_out
+
+            fallback = build_backlog_fallback_out(
+                candidates,
+                pick_max=min(3, len(candidates)),
+                backlog_size=len(candidates),
+            )
+            return format_backlog_recommendations(
+                fallback,
+                candidates,
+                backlog_size=len(candidates),
+                footer_lines=footer_lines,
+            )
+
+        text = (
+            "Your want list looks empty — add a few titles first, "
+            "or ask me to recommend something new from the catalog."
+        )
+        return _emit(stream, text) if not stream.enabled else _stream_lines(stream, text)
+
     if book_ids:
         from app.find_book_context import record_recommendation_session
 
@@ -431,11 +506,20 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
     from app.purchase_links import is_purchase_link_primary_request
 
     if is_purchase_link_primary_request(state["user_msg"]):
-        return None, False
+        msg = await _run_find_book(state, store)
+        return msg, False
 
     phone = state["phone"]
-    last_rec_ids = await store.get_last_recommendations(phone)
-    books = await store.get_books_by_ids(last_rec_ids) if last_rec_ids else []
+    from app.discuss_utils import resolve_discuss_books
+    from app.find_book_context import get_last_recommendation_books
+
+    last_rec_books = await get_last_recommendation_books(store, phone)
+    books = await resolve_discuss_books(
+        store,
+        phone,
+        state["user_msg"],
+        last_rec_books=last_rec_books or None,
+    )
 
     if not books:
         return _emit(stream, "Ask me for recommendations first, then we can talk about them."), False
@@ -458,7 +542,9 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         from app.find_book_context import record_discuss_focus
 
         await record_discuss_focus(store, phone, books, state["user_msg"])
-        guarded, triggered = apply_discuss_guard(reply, books, read_list=read_books)
+        guarded, triggered = apply_discuss_guard(
+            reply, books, read_list=read_books, user_msg=state["user_msg"]
+        )
         if triggered:
             return guarded, True
         return reply, False
@@ -475,7 +561,9 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         from app.find_book_context import record_discuss_focus
 
         await record_discuss_focus(store, phone, books, state["user_msg"])
-        guarded, triggered = apply_discuss_guard(reply, books, read_list=read_books)
+        guarded, triggered = apply_discuss_guard(
+            reply, books, read_list=read_books, user_msg=state["user_msg"]
+        )
         return guarded, triggered
     return (
         "I'm having trouble answering that. Try asking about a specific title from the list.",
@@ -489,7 +577,7 @@ async def _run_find_book(state: AgentState, store: Store) -> str | None:
         return _emit(stream, links_unavailable_reply())
 
     from app.acquisition_links import format_find_book_reply
-    from app.find_book_context import record_find_book
+    from app.find_book_context import get_last_recommendation_books, load_find_book_session, record_find_book
     from app.find_book_utils import (
         find_book_prompt_reply,
         parse_find_book_ordinal,
@@ -500,7 +588,15 @@ async def _run_find_book(state: AgentState, store: Store) -> str | None:
     user_msg = state["user_msg"]
     entities = state.get("entities", {})
     from_ordinal = parse_find_book_ordinal(user_msg, entities)
-    rec_ids = await store.get_last_recommendations(phone)
+    session = await load_find_book_session(store, phone)
+    rec_books = await get_last_recommendation_books(store, phone)
+    rec_ids = [
+        int(b["id"])
+        for b in rec_books
+        if b.get("id") is not None and int(b["id"]) > 0
+    ]
+    if not rec_ids:
+        rec_ids = await store.get_last_recommendations(phone)
 
     target = await resolve_find_book_target(
         store,
@@ -520,7 +616,8 @@ async def _run_find_book(state: AgentState, store: Store) -> str | None:
     )
 
     next_hint = None
-    if from_ordinal is not None and rec_ids and from_ordinal < len(rec_ids):
+    pick_count = len(rec_books) if rec_books else len(rec_ids or [])
+    if from_ordinal is not None and pick_count > from_ordinal:
         next_hint = from_ordinal + 1
 
     text = format_find_book_reply(target, next_ordinal_hint=next_hint)
@@ -739,6 +836,7 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
         )
 
     only_log = action_plan == ["log_read"]
+    compound_turn = "recommend" in action_plan
 
     title = entities.get("title")
     author = entities.get("author")
@@ -753,6 +851,30 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
         entities,
         title=str(title),
     )
+
+    want_row = await store.find_want_list_row(phone, str(title), author)
+    if want_row:
+        added, removed_from_want, disp_title, disp_author = await store.promote_want_row_to_read(
+            phone,
+            want_row,
+            rating=rating,
+            read_note=read_note,
+        )
+        await clear_pending_log_read(store, phone)
+        return _emit(
+            _stream(state),
+            format_single_read_reply(
+                disp_title,
+                disp_author,
+                outcome=ReadLogOutcome(
+                    newly_added=added,
+                    already_on_read=not added,
+                    removed_from_want=removed_from_want,
+                    title=disp_title,
+                ),
+                only_log=only_log,
+            ),
+        )
 
     book = None
     if book_id := entities.get("book_id"):
@@ -781,21 +903,21 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
             )
 
         if book is None and len(matches) > 1 and not author:
-            if only_log:
-                await set_pending_log_read(store, phone, title, matches)
-                seen: set[tuple[str, str]] = set()
-                options: list[str] = []
-                for m in matches:
-                    key = (m["title"], m["author"])
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    options.append(f"{m['title']} ({m['author']})")
-                    if len(options) >= 3:
-                        break
+            if compound_turn:
+                await store.add_custom_read(
+                    phone, title, author, rating=rating, read_note=read_note
+                )
+                await clear_pending_log_read(store, phone)
                 return _emit(
                     _stream(state),
-                    f"I found a few matches: {', '.join(options)}. Which author?",
+                    f"I've noted *{title}* on your read list.",
+                )
+            if only_log:
+                await set_pending_log_read(store, phone, title, matches)
+                return _emit(
+                    _stream(state),
+                    f"I've got *{title}* — which author did you read? "
+                    "(Any name is fine, or say *unknown*.)",
                 )
             await store.add_custom_read(
                 phone, title, author, rating=rating, read_note=read_note

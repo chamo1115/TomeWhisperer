@@ -81,6 +81,9 @@ DISCUSS_QUESTION_SIGNALS = (
     "will it",
     "would it",
     "can it",
+    "can this",
+    "would this",
+    "would it",
     "tell me more",
     "dive into",
     "go deeper",
@@ -326,10 +329,9 @@ def looks_like_alternate_rec_request(user_msg: str) -> bool:
             return True
     if any(p in lower for p in NEW_TOPIC_REC_PHRASES):
         return True
-    if re.search(
-        r"\bbooks?\b.*\b(about|on|that (?:talk|discuss|cover|explore))\b",
-        lower,
-    ):
+    if re.search(r"\bbooks?\s+(?:about|on)\b", lower):
+        return True
+    if re.search(r"\bbooks?\s+that\s+(?:talk|discuss|cover|explore)\b", lower):
         return True
 
     if refers_to_prior_recommendation(user_msg):
@@ -407,10 +409,78 @@ def looks_like_discuss_pick_question(user_msg: str) -> bool:
     return any(s in lower for s in question_signals)
 
 
+def looks_like_discuss_continuation_question(user_msg: str) -> bool:
+    """Follow-up Q&A while a discuss thread is still open — not a fresh rec/import."""
+    import re
+
+    from app.find_book_utils import looks_like_find_book_request
+    from app.list_utils import looks_like_list_request
+
+    if looks_like_find_book_request(user_msg):
+        return False
+
+    if looks_like_alternate_rec_request(user_msg):
+        return False
+    if looks_like_refined_rec_request(user_msg):
+        return False
+    if looks_like_rec_refinement_request(user_msg):
+        return False
+    if looks_like_list_request(user_msg):
+        return False
+
+    lower = user_msg.strip().lower()
+    if not lower:
+        return False
+
+    continuation_signals = (
+        "can this",
+        "can it",
+        "would this",
+        "would it",
+        "does this",
+        "does it",
+        "is this",
+        "is it",
+        "will this",
+        "will it",
+        "which should i",
+        "which one should",
+        "which biography",
+        "which pick",
+        "should i choose",
+        "should i start",
+        "choose first",
+        "pick first",
+        "start with",
+        "teach me the most",
+        "what might i not like",
+        "hook me",
+        "engaging read",
+    )
+    if any(s in lower for s in continuation_signals):
+        return True
+
+    if "?" in user_msg and re.search(r"\(\s*e\.?\s*g\.?", user_msg, re.I):
+        if any(w in lower for w in ("which", "choose", "pick", "start", "should i")):
+            return True
+
+    if "?" in user_msg and any(
+        w in lower for w in ("this ", "it ", "that ", "the book", "the one")
+    ):
+        if not re.search(r"\b(?:help me find|where can i|where do i|links for)\b", lower):
+            return True
+
+    return False
+
+
 def looks_like_discuss_content(user_msg: str) -> bool:
     """Message reads like Q&A about an existing pick — without requiring conversation context."""
     from app.find_book_context import parse_discuss_pick_ordinal
+    from app.find_book_utils import looks_like_find_book_request
     from app.intent_utils import looks_like_rec_request
+
+    if looks_like_find_book_request(user_msg):
+        return False
 
     if looks_like_rec_request(user_msg):
         return False
@@ -438,6 +508,10 @@ def looks_like_discuss_content(user_msg: str) -> bool:
         return True
 
     if refers_to_prior_recommendation(user_msg):
+        from app.find_book_utils import _has_link_intent
+
+        if _has_link_intent(user_msg.lower()):
+            return False
         return True
 
     if any(s in lower for s in DISCUSS_QUESTION_SIGNALS):
@@ -476,13 +550,15 @@ async def should_route_to_discuss(
     Stay on discuss across multi-turn Q&A until the user explicitly asks for another route.
     """
     from app.find_book_context import load_find_book_session, parse_discuss_pick_ordinal
+    from app.find_book_utils import looks_like_find_book_request
     from app.intent_utils import looks_like_rec_request
     from app.list_utils import looks_like_list_request
+    from app.read_log import looks_like_chat_single_log_read
     from app.want_list_log import looks_like_batch_add_want
     from app.read_list_utils import looks_like_remove_read_request
     from app.want_list_utils import looks_like_remove_want_request
 
-    if looks_like_rec_request(user_msg):
+    if looks_like_find_book_request(user_msg):
         return False
 
     if looks_like_list_request(user_msg):
@@ -493,10 +569,24 @@ async def should_route_to_discuss(
         return False
     if looks_like_remove_want_request(user_msg):
         return False
+    if looks_like_chat_single_log_read(user_msg):
+        return False
+    if looks_like_rec_request(user_msg):
+        return False
+
     if looks_like_refined_rec_request(user_msg) or looks_like_rec_refinement_request(user_msg):
         return False
     if looks_like_alternate_rec_request(user_msg):
         return False
+
+    session = await load_find_book_session(store, phone)
+    discuss_open = bool(
+        session.get("discuss_thread_active")
+        or session.get("focus_title")
+        or session.get("focus_book_id")
+    )
+    if discuss_open and looks_like_discuss_continuation_question(user_msg):
+        return True
 
     if looks_like_justify_prior_pick(user_msg, conversation_context):
         return True
@@ -505,8 +595,7 @@ async def should_route_to_discuss(
     if looks_like_discuss_pick_question(user_msg):
         return True
 
-    session = await load_find_book_session(store, phone)
-    if session.get("focus_book_id") and looks_like_discuss_content(user_msg):
+    if discuss_open and looks_like_discuss_content(user_msg):
         return True
 
     if has_recent_recommendations_in_context(conversation_context) and looks_like_discuss_content(
@@ -519,7 +608,146 @@ async def should_route_to_discuss(
     ):
         return True
 
+    from app.memory_retrieve import looks_like_memory_discuss_query
+
+    if looks_like_memory_discuss_query(user_msg):
+        return True
+
+    want = await store.get_want_list(phone)
+    read = await store.get_read_list(phone)
+    if match_list_book_in_message(user_msg, want + read) and looks_like_list_book_discuss(
+        user_msg
+    ):
+        return True
+
     return False
+
+
+def extract_saved_book_from_memory_query(user_msg: str) -> str | None:
+    """Title embedded in why-saved / tell-me-about memory questions."""
+    import re
+
+    patterns = (
+        r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\s+(.+?)\??\s*$",
+        r"\bwhy\s+should\s+i\s+read\s+(.+?)\??\s*$",
+    )
+    for pat in patterns:
+        m = re.search(pat, user_msg.strip(), re.I)
+        if m:
+            title = m.group(1).strip(" .,;\"'")
+            if len(title) >= 3:
+                return title
+    return None
+
+
+def match_list_book_in_message(
+    user_msg: str,
+    list_rows: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Best matching read/want row when the user names a saved title."""
+    from app.list_match_utils import title_matches_query
+
+    if not user_msg or not list_rows:
+        return None
+
+    best: dict[str, Any] | None = None
+    best_len = 0
+    for row in list_rows:
+        title = (row.get("title") or "").strip()
+        if len(title) < 3:
+            continue
+        if title_matches_query(user_msg, title) and len(title) > best_len:
+            best = row
+            best_len = len(title)
+    if best:
+        return best
+
+    named = extract_named_book_for_search(user_msg) or extract_saved_book_from_memory_query(
+        user_msg
+    )
+    if named:
+        for row in list_rows:
+            if title_matches_query(named, row.get("title") or ""):
+                return row
+    return None
+
+
+async def list_row_to_discuss_book(store: Any, row: dict[str, Any]) -> dict[str, Any]:
+    """Build a discuss payload from a want/read list row."""
+    book_id = row.get("id")
+    note = (row.get("want_note") or row.get("read_note") or "").strip()
+
+    if book_id is not None and int(book_id) > 0:
+        full = await store.get_book_by_id(int(book_id))
+        if full:
+            desc = (full.get("description") or full.get("llm_pitch_snippet") or "")[:650]
+            if note:
+                desc = f"Your saved note: {note}\n\nCatalog: {desc}"
+            return {
+                "id": full["id"],
+                "title": full["title"],
+                "author": full.get("author") or row.get("author") or "Unknown",
+                "description": desc,
+                "genres": full.get("genres") or "",
+            }
+
+    desc = note or "Saved on your list — no catalog description yet."
+    return {
+        "id": book_id if book_id is not None else -1,
+        "title": row.get("title") or "Unknown",
+        "author": row.get("author") or "Unknown",
+        "description": desc,
+        "genres": "",
+    }
+
+
+async def resolve_discuss_books(
+    store: Any,
+    phone: str,
+    user_msg: str,
+    *,
+    last_rec_books: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Discuss context: last rec ordinals, or a named book from the user's lists."""
+    from app.find_book_context import parse_discuss_pick_ordinal
+
+    want = await store.get_want_list(phone)
+    read = await store.get_read_list(phone)
+    list_row = match_list_book_in_message(user_msg, want)
+    if list_row is None:
+        list_row = match_list_book_in_message(user_msg, read)
+
+    if parse_discuss_pick_ordinal(user_msg) and last_rec_books:
+        return last_rec_books
+
+    if list_row and looks_like_list_book_discuss(user_msg):
+        on_last_rec = last_rec_books and _title_in_allowed(
+            list_row.get("title") or "", last_rec_books
+        )
+        if not on_last_rec:
+            return [await list_row_to_discuss_book(store, list_row)]
+
+    if last_rec_books:
+        return last_rec_books
+
+    if list_row:
+        return [await list_row_to_discuss_book(store, list_row)]
+
+    return []
+
+
+def looks_like_list_book_discuss(user_msg: str) -> bool:
+    """Discuss a named title — not a fresh rec or list command."""
+    from app.intent_utils import looks_like_discuss_request
+    from app.memory_retrieve import looks_like_memory_discuss_query
+
+    if looks_like_memory_discuss_query(user_msg):
+        return True
+    if extract_named_book_for_search(user_msg):
+        return True
+    if looks_like_discuss_request(user_msg):
+        return True
+    return looks_like_discuss_content(user_msg)
 
 
 def _normalize_title_key(title: str) -> str:
@@ -603,6 +831,11 @@ def apply_discuss_override(
         from app.actions import prioritize_actions
 
         return prioritize_actions(list(merged))
+
+    from app.memory_retrieve import looks_like_memory_discuss_query
+
+    if looks_like_memory_discuss_query(user_msg):
+        return ["discuss"]
 
     if looks_like_list_request(user_msg):
         blocked = {

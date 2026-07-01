@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "description": "Labeled routing scenarios for Experiment E1 (memory-source / intent routing). Heuristic baseline uses app/actions.py + intent_utils (no LLM).",
+  "memory_source_labels": {
+    "personal_backlog": "Choose from want list + notes (M1.7a target)",
+    "catalog_discovery": "Hybrid catalog retrieve (M1.6 fallback)",
+    "read_history_profile": "Recommend from read-list trope profile",
+    "memory_discuss": "Answer from stored memory, no new retrieve",
+    "non_rec": "log_read, list, help, etc."
+  },
+  "scenarios": [
+    {
+      "id": "R001",
+      "message": "What should I read next?",
+      "context": "User has 12 want-list titles with notes.",
+      "expected_intent_actions": ["recommend"],
+      "expected_memory_source": "personal_backlog",
+      "query_type": "decision",
+      "notes": "Core thesis case — catalog-default is wrong baseline"
+    },
+    {
+      "id": "R002",
+      "message": "I'm exhausted — something light from my unread list",
+      "context": "Want list >= 5.",
+      "expected_intent_actions": ["recommend"],
+      "expected_memory_source": "personal_backlog",
+      "query_type": "decision_mood"
+    },
+    {
+      "id": "R003",
+      "message": "Recommend something new in sci-fi I haven't heard of",
+      "context": "Want list >= 5.",
+      "expected_intent_actions": ["recommend"],
+      "expected_memory_source": "catalog_discovery",
+      "query_type": "discovery_explicit"
+    },
+    {
+      "id": "R004",
+      "message": "Use my list of read books to recommend new ones.",
+      "context": "Read list populated.",
+      "expected_intent_actions": ["recommend"],
+      "expected_memory_source": "read_history_profile",
+      "query_type": "discovery_from_history"
+    },
+    {
+      "id": "R005",
+      "message": "Why did I save East of Eden?",
+      "context": "want_note present in DB.",
+      "expected_intent_actions": ["discuss"],
+      "expected_memory_source": "memory_discuss",
+      "query_type": "recall_evidence"
+    },
+    {
+      "id": "R006",
+      "message": "Compare the two books on my want list about Russia",
+      "context": "Multiple want titles match theme.",
+      "expected_intent_actions": ["discuss"],
+      "expected_memory_source": "memory_discuss",
+      "query_type": "decision_compare"
+    },
+    {
+      "id": "R007",
+      "message": "Can you recommend something like Dune?",
+      "context": "Cold start, empty want list.",
+      "expected_intent_actions": ["recommend"],
+      "expected_memory_source": "catalog_discovery",
+      "query_type": "discovery_anchor"
+    },
+    {
+      "id": "R008",
+      "message": "I finished The Martian, loved it",
+      "context": "",
+      "expected_intent_actions": ["log_read"],
+      "expected_memory_source": "non_rec",
+      "query_type": "capture"
+    },
+    {
+      "id": "R009",
+      "message": "List my want books",
+      "context": "",
+      "expected_intent_actions": ["list"],
+      "expected_memory_source": "non_rec",
+      "query_type": "list"
+    },
+    {
+      "id": "R010",
+      "message": "The second one. How many pages does it have?",
+      "context": "Last recommendations: 1. Dune 2. Foundation",
+      "expected_intent_actions": ["discuss"],
+      "expected_memory_source": "memory_discuss",
+      "query_type": "discuss_ordinal"
+    }
+  ]
+}

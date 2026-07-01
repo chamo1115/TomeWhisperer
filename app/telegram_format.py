@@ -30,6 +30,37 @@ def telegram_parse_mode_for_reply(text: str) -> ParseMode:
     return None
 
 
+def markdown_to_telegram_html(text: str) -> str:
+    """Convert **bold** and *italic* markdown to Telegram HTML."""
+    if not text:
+        return text
+    if looks_like_find_book_reply(text) and "http" in text:
+        return plain_find_book_to_html(text)
+
+    import re
+
+    parts: list[str] = []
+    last = 0
+    for match in re.finditer(r"\*\*(.+?)\*\*|\*(.+?)\*", text, flags=re.DOTALL):
+        parts.append(escape_html(text[last : match.start()]))
+        if match.group(1) is not None:
+            parts.append(f"<b>{escape_html(match.group(1))}</b>")
+        else:
+            parts.append(f"<i>{escape_html(match.group(2))}</i>")
+        last = match.end()
+    parts.append(escape_html(text[last:]))
+    return "".join(parts)
+
+
+def telegram_parse_mode_for_agent_reply(text: str) -> ParseMode:
+    """HTML when find_book links or markdown emphasis is present."""
+    if telegram_parse_mode_for_reply(text) == "HTML":
+        return "HTML"
+    if "**" in text or re.search(r"(?<!\*)\*[^*\n]+\*(?!\*)", text):
+        return "HTML"
+    return None
+
+
 def plain_find_book_to_html(text: str) -> str:
     """
     Convert plain find_book output (• Label: url) to Telegram HTML with <a href>.

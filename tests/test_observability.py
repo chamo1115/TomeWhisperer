@@ -103,7 +103,8 @@ def test_apply_discuss_guard_replaces():
     allowed = [{"title": "Homo Deus", "author": "Harari"}]
     out, triggered = apply_discuss_guard(reply, allowed)
     assert triggered is True
-    assert "catalog" in out.lower()
+    assert "recommend" in out.lower()
+    assert "library" in out.lower()
 
 
 def test_energy_followup_routes_recommend():

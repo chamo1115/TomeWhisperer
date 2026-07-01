@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from typing import Any
 
@@ -9,6 +10,22 @@ import numpy as np
 
 from app.read_list_catalog import resolve_catalog_books_for_read_list
 from app.store import Store, blob_to_embedding
+
+_WANT_BACKLOG_SIGNALS = (
+    re.compile(r"\bwant\s+list\b", re.I),
+    re.compile(r"\btbr\b", re.I),
+    re.compile(r"\bto-?read(?:\s+list)?\b", re.I),
+    re.compile(r"\bunread\s+list\b", re.I),
+    re.compile(r"\bmy\s+backlog\b", re.I),
+    re.compile(r"\bfrom my want\b", re.I),
+    re.compile(r"\bon my want\b", re.I),
+    re.compile(r"\bsaved\s+books\b", re.I),
+)
+
+
+def mentions_want_backlog_for_rec(user_msg: str) -> bool:
+    """User is asking about their TBR / want list — not read-history discovery."""
+    return any(p.search(user_msg) for p in _WANT_BACKLOG_SIGNALS)
 
 
 def wants_rec_from_reading_history(user_msg: str) -> bool:
@@ -25,6 +42,8 @@ def wants_rec_from_reading_history(user_msg: str) -> bool:
     if "this recommendation" in lower or "your recommendation" in lower:
         return False
     if lower.strip().startswith(("is this ", "is that ", "does this ", "does that ")):
+        return False
+    if mentions_want_backlog_for_rec(user_msg):
         return False
 
     history_signals = (
@@ -79,8 +98,21 @@ def wants_rec_from_reading_history(user_msg: str) -> bool:
     )
     if has_history and has_rec:
         return True
-    # Implicit: "what book should I read next based on my completed list" (no "recommend")
-    if has_rec and any(s in lower for s in ("based on", "from my", "completed", "read list")):
+    # Implicit read-history rec — must not steal want-list / TBR phrasing.
+    read_history_implicit = (
+        "based on my",
+        "based on what i",
+        "from my read",
+        "from my reading",
+        "from what i've read",
+        "from what i have read",
+        "completed list",
+        "my read list",
+        "read list",
+        "books i've read",
+        "books i have read",
+    )
+    if has_rec and any(s in lower for s in read_history_implicit):
         return True
     if "what book" in lower and "read" in lower and not _looks_like_list_display(lower):
         return True

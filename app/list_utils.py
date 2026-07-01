@@ -5,11 +5,16 @@ from __future__ import annotations
 
 def looks_like_list_request(user_msg: str) -> bool:
     """True when the user is clearly asking to see a saved list."""
+    from app.intent_utils import looks_like_rec_request
+    from app.memory_retrieve import looks_like_backlog_rec_request, looks_like_memory_discuss_query
     from app.paste_import import looks_like_import_intro_paste
     from app.taste import wants_rec_from_reading_history
 
     msg = user_msg.lower().strip()
     if msg in {"help", "?"}:
+        return False
+
+    if looks_like_rec_request(user_msg):
         return False
 
     # Multiline paste with read/want intro or title rows — import, not list.
@@ -33,9 +38,12 @@ def looks_like_list_request(user_msg: str) -> bool:
     ):
         return False
 
+    if msg in {"want list", "read list", "my want list", "my read list"}:
+        return True
+
     if re.search(r"\b(list|show|display)\s+(my\s+)?(read|want|saved)", msg):
         return True
-    if re.search(r"\b(?:next|more|continue)\s+(?:read|want|page)\b", msg):
+    if re.search(r"\b(?:next|more|continue)\s+(?:read|want)\s+(?:books|list|page)\b", msg):
         return True
     if re.search(r"\b(?:read|want)\s+list\s+page\s+\d+\b", msg):
         return True
@@ -57,29 +65,59 @@ def looks_like_list_request(user_msg: str) -> bool:
         "can you list books",
     )
     want_list_phrases = (
-        "want list",
-        "my want",
         "saved books",
         "books i want",
         "to-read list",
     )
-    if any(p in msg for p in read_list_phrases + want_list_phrases):
+    if re.search(r"\bunread\s+list\b", msg):
+        return False
+
+    for phrase in read_list_phrases + want_list_phrases:
+        if phrase == "read list" and re.search(r"\bunread\s+list\b", msg):
+            continue
+        if phrase not in msg:
+            continue
         return True
 
     show_verbs = ("show", "display", "tell me my", "what are my")
     if any(v in msg for v in show_verbs) and ("read" in msg or "want" in msg or "list" in msg):
         return True
 
+    # Memory discuss / backlog rec — not a list display (after explicit list phrases).
+    if looks_like_memory_discuss_query(user_msg):
+        return False
+    if looks_like_backlog_rec_request(user_msg):
+        return False
+
     return False
 
 
 def resolve_list_target(user_msg: str, entities: dict) -> str:
     """Return 'read', 'want', or 'both'."""
+    import re
+
     target = entities.get("list_target")
     if target in ("read", "want", "both"):
         return target
 
     msg = user_msg.lower()
+
+    # "want to read" / "want list" must win over bare "read" in the same phrase
+    if re.search(r"\bwant\b", msg) and re.search(r"\bto[\s-]?read\b", msg):
+        return "want"
+    if any(
+        s in msg
+        for s in (
+            "want list",
+            "to-read list",
+            "wish list",
+            "saved books",
+            "books i want",
+            "my want",
+        )
+    ):
+        return "want"
+
     read_signals = (
         "have read",
         "already read",
@@ -87,11 +125,9 @@ def resolve_list_target(user_msg: str, entities: dict) -> str:
         "books i've read",
         "previous read",
         "finished reading",
-        "finished",
         "completed",
         "recently read",
         "read list",
-        "read books",
     )
     want_signals = (
         "want list",
@@ -103,7 +139,7 @@ def resolve_list_target(user_msg: str, entities: dict) -> str:
         "queue",
     )
     read_hit = any(s in msg for s in read_signals) or (
-        "read" in msg and "want" not in msg and "to read" not in msg
+        "read" in msg and "want" not in msg and "to read" not in msg and "to-read" not in msg
     )
     want_hit = any(s in msg for s in want_signals)
 

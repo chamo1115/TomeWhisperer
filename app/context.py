@@ -10,8 +10,9 @@ async def build_conversation_context(store: Store, phone: str, *, limit: int = 6
     from app.pending import get_pending_log_read
 
     interactions = await store.get_recent_interactions(phone, limit=limit)
-    last_rec_ids = await store.get_last_recommendations(phone)
-    last_rec_books = await store.get_books_by_ids(last_rec_ids) if last_rec_ids else []
+    from app.find_book_context import get_last_recommendation_books
+
+    last_rec_books = await get_last_recommendation_books(store, phone)
     pending = await get_pending_log_read(store, phone)
 
     parts: list[str] = []

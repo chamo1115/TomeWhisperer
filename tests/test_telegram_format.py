@@ -2,7 +2,9 @@
 
 from app.telegram_format import (
     looks_like_find_book_reply,
+    markdown_to_telegram_html,
     plain_find_book_to_html,
+    telegram_parse_mode_for_agent_reply,
     telegram_parse_mode_for_reply,
 )
 
@@ -26,3 +28,14 @@ def test_parse_mode_for_find_book_only():
     text = "Here's where to look for X:\n\n• Libby: https://libbyapp.com\n"
     assert telegram_parse_mode_for_reply(text) == "HTML"
     assert telegram_parse_mode_for_reply("plain help text") is None
+
+
+def test_markdown_bold_to_html():
+    html = markdown_to_telegram_html("Hi — I'm **TomeWhisperer**, your book confidant.")
+    assert html == "Hi — I'm <b>TomeWhisperer</b>, your book confidant."
+    assert "**" not in html
+
+
+def test_parse_mode_for_welcome_markdown():
+    text = "• **Import** — paste lists"
+    assert telegram_parse_mode_for_agent_reply(text) == "HTML"

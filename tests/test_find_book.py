@@ -96,6 +96,20 @@ def test_looks_like_find_book():
     assert not looks_like_find_book_request("recommend sci-fi")
 
 
+def test_find_book_not_list_paste_with_linky_header():
+    msg = (
+        "where to get next:\n"
+        "- [ ] Hyperion by Dan Simmons\n"
+        "- [ ] Foundation by Isaac Asimov"
+    )
+    assert not looks_like_find_book_request(msg)
+
+
+def test_find_book_not_help_me_find_time_section():
+    msg = "help me find time for these:\nDune\nHyperion"
+    assert not looks_like_find_book_request(msg)
+
+
 @pytest.mark.asyncio
 async def test_resolve_find_book_named_title():
     from app.find_book_utils import resolve_find_book_target
@@ -126,6 +140,12 @@ async def test_resolve_find_book_ordinal():
     from app.find_book_utils import resolve_find_book_target
 
     class FakeStore:
+        async def get_or_create_user(self, phone):
+            return {"phone": phone, "profile_json": {}}
+
+        async def update_profile(self, phone, profile):
+            return None
+
         async def get_last_recommendations(self, phone):
             return [42]
 
@@ -152,6 +172,12 @@ async def test_resolve_find_book_number_ordinal():
     from app.find_book_utils import resolve_find_book_target
 
     class FakeStore:
+        async def get_or_create_user(self, phone):
+            return {"phone": phone, "profile_json": {}}
+
+        async def update_profile(self, phone, profile):
+            return None
+
         async def get_last_recommendations(self, phone):
             return [10, 20, 30]
 

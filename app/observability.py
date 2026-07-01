@@ -223,15 +223,25 @@ def discuss_reply_has_foreign_titles(
     """
     True if the reply mentions titles not in allowed_books (likely hallucinated).
     """
+    from app.list_match_utils import title_matches_query
+
     allowed_norm = {_normalize_title(b["title"]) for b in allowed_books}
     allowed_norm |= {n for t in allowed_norm for n in [t[:30]] if len(n) > 8}
+
+    def _is_allowed(title: str) -> bool:
+        norm = _normalize_title(title)
+        if len(norm) < 4:
+            return True
+        if any(norm in a or a in norm for a in allowed_norm):
+            return True
+        return any(title_matches_query(title, b.get("title") or "") for b in allowed_books)
 
     foreign: list[str] = []
     for raw in extract_mentioned_titles(reply):
         norm = _normalize_title(raw)
         if len(norm) < 4:
             continue
-        if any(norm in a or a in norm for a in allowed_norm):
+        if _is_allowed(raw):
             continue
         # Numbered list lines like "1. Title" without asterisks — skip short fragments
         if len(norm.split()) < 2 and len(norm) < 10:
@@ -242,7 +252,7 @@ def discuss_reply_has_foreign_titles(
 
 
 DISCUSS_GUARD_REPLY = (
-    "I can only discuss the books I already recommended from my catalog in this thread. "
+    "I can only discuss books from your last picks or your saved lists in this thread. "
     "For new topics, ask me to *recommend* books on that subject and I'll search the library."
 )
 
@@ -277,9 +287,39 @@ def apply_discuss_guard(
     allowed_books: list[dict[str, Any]],
     *,
     read_list: list[dict[str, Any]] | None = None,
+    user_msg: str = "",
 ) -> tuple[str, bool]:
     """Replace reply when discuss invented titles or behaved like a rec list."""
     read_list = read_list or []
+
+    from app.list_match_utils import title_matches_query
+    from app.memory_retrieve import looks_like_memory_discuss_query
+
+    skip_read_guard = looks_like_memory_discuss_query(user_msg)
+    skip_foreign_guard = skip_read_guard
+    if not skip_foreign_guard and user_msg.strip():
+        from app.discuss_utils import (
+            extract_named_book_for_search,
+            extract_saved_book_from_memory_query,
+            looks_like_list_book_discuss,
+        )
+
+        if looks_like_list_book_discuss(user_msg) and (
+            extract_named_book_for_search(user_msg)
+            or extract_saved_book_from_memory_query(user_msg)
+        ):
+            skip_foreign_guard = True
+
+    if not skip_read_guard and user_msg.strip():
+        lower = user_msg.lower()
+        for book in allowed_books:
+            title = (book.get("title") or "").strip()
+            if title and title.lower() in lower:
+                skip_read_guard = True
+                break
+            if title and title_matches_query(user_msg, title):
+                skip_read_guard = True
+                break
 
     if discuss_reply_looks_like_rec_list(reply):
         return (
@@ -289,7 +329,7 @@ def apply_discuss_guard(
             True,
         )
 
-    if discuss_reply_recommends_read_books(reply, read_list):
+    if not skip_read_guard and discuss_reply_recommends_read_books(reply, read_list):
         return (
             "Those are already on your read list — I won't suggest finished books again. "
             "Ask me to *recommend* something new in that vein and I'll search for unread picks.",
@@ -297,6 +337,6 @@ def apply_discuss_guard(
         )
 
     triggered, foreign = discuss_reply_has_foreign_titles(reply, allowed_books)
-    if not triggered:
+    if skip_foreign_guard or not triggered:
         return reply, False
     return DISCUSS_GUARD_REPLY, True

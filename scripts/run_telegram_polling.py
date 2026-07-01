@@ -40,8 +40,12 @@ async def main() -> None:
     print(f"TomeWhisperer ready — {count} books. Long-polling Telegram…")
     print("Press Ctrl+C to stop.\n")
 
-    await delete_webhook()
-    print("(Cleared any webhook — using getUpdates instead.)\n")
+    try:
+        await delete_webhook()
+        print("(Cleared any webhook — using getUpdates instead.)\n")
+    except Exception:
+        logger.warning("Could not clear webhook (will retry via polling loop)", exc_info=True)
+        print("(Webhook clear failed — will keep retrying getUpdates.)\n")
 
     offset = 0
     while True:

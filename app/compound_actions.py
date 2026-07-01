@@ -23,12 +23,37 @@ _REC_CLAUSE_MARKERS = (
     r"\bgive me my next\b",
     r"\bread next\b",
     r"\bnext book\b",
+    r"\bfor my next read\b",
     r"\bcan you recommend\b",
     r"\bcould you recommend\b",
     r"\bplease recommend\b",
+    r"\brecommendation list\b",
+    r"\brecommendation\b",
+    r"\bupdate.{0,40}\brecommend",
+    r"\bbased on this mood\b",
+    r"\bbased on my mood\b",
+    r"\brefresh.{0,30}\bpick",
+    r"\bsomething\s+(?:shorter|lighter|longer|easier|similar|different)\b",
+    r"\s+and\s+(?:i\s+)?(?:want(?:ed|s)?|need(?:ed|s)?)\s+(?:something|a\b)",
+    r"\bfor my next read\b",
     r"\brecommend\b",
     r"\bsuggest\b",
 )
+
+
+def _looks_like_implicit_rec_after_log(user_msg: str) -> bool:
+    """Finished-book message that also asks for next picks without explicit 'recommend'."""
+    lower = user_msg.lower()
+    if re.search(
+        r"\b(?:want(?:ed|s)?|need(?:ed|s)?|looking for)\s+(?:something|a\s+(?:book|read|novel))\b",
+        lower,
+    ):
+        return True
+    if re.search(r"\bsomething\s+(?:shorter|lighter|longer|easier|similar|different)\b", lower):
+        return True
+    if re.search(r"\bfor my next read\b", lower):
+        return True
+    return False
 
 
 def split_log_clause(user_msg: str) -> str:
@@ -100,7 +125,9 @@ def extract_log_titles_for_compound(
 
 def looks_like_compound_log_and_recommend(user_msg: str) -> bool:
     """User finished book(s) and asks for next picks in the same message."""
-    if not looks_like_rec_request(user_msg):
+    if not looks_like_rec_request(user_msg) and not _looks_like_implicit_rec_after_log(
+        user_msg
+    ):
         return False
     clause = split_log_clause(user_msg)
     if not _log_clause_mentions_read(clause):
@@ -129,10 +156,18 @@ def apply_compound_log_recommend(
         entities["book_titles"] = titles
         entities["multiple_books"] = True
     else:
-        entities["title"] = titles[0]
+        from app.book_match import parse_title_author
+        from app.read_log import infer_finished_title_and_author
+
+        title, author = infer_finished_title_and_author(user_msg)
+        if not title:
+            title, author = parse_title_author(titles[0])
+        entities["title"] = title
+        if author:
+            entities["author"] = author
         entities.setdefault(
             "finished_book",
-            {"title": titles[0], "author": entities.get("author")},
+            {"title": title, "author": author or entities.get("author")},
         )
 
     merged = set(action_plan or [])

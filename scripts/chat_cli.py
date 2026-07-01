@@ -7,6 +7,7 @@ import asyncio
 import os
 import select
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,6 +29,18 @@ def _streaming_enabled() -> bool:
     return os.getenv("STREAM", "1").lower() not in ("0", "false", "no", "off")
 
 
+def _use_prompt_toolkit() -> bool:
+    """Opt-in only — prompt_toolkit often breaks multiline paste in Cursor's terminal."""
+    return os.getenv("CHAT_PROMPT_TOOLKIT", "").lower() in ("1", "true", "yes")
+
+
+def _stdin_has_pending() -> bool:
+    if not sys.stdin.isatty():
+        return False
+    ready, _, _ = select.select([sys.stdin], [], [], 0)
+    return bool(ready)
+
+
 def _flush_pending_stdin() -> None:
     """Discard keystrokes pasted while models were loading (before first prompt)."""
     if not sys.stdin.isatty():
@@ -41,22 +54,72 @@ def _flush_pending_stdin() -> None:
             break
 
 
+def collect_message_from_lines(
+    first_line: str,
+    *,
+    has_pending: Callable[[], bool],
+    read_line: Callable[[], str],
+) -> str:
+    """
+    Build one user turn from the first line plus any lines already buffered (paste burst).
+
+    Single-line commands: one readline, no pending data → return immediately.
+    Multiline paste: terminal often fills stdin with many lines at once — drain them here
+    so prompt_toolkit / readline does not swallow or hide later lines.
+    """
+    lines: list[str] = []
+    if first_line.endswith("\n"):
+        first_line = first_line[:-1]
+    if first_line.strip():
+        lines.append(first_line)
+
+    while has_pending():
+        extra = read_line()
+        if extra == "":
+            break
+        if extra.endswith("\n"):
+            extra = extra[:-1]
+        lines.append(extra)
+
+    return "\n".join(lines).strip()
+
+
+def read_user_message_sync() -> str:
+    """TTY-safe reader for Cursor / VS Code integrated terminals."""
+    print("You: ", end="", flush=True)
+    try:
+        first = sys.stdin.readline()
+    except KeyboardInterrupt:
+        raise EOFError from None
+    if first == "":
+        raise EOFError
+    return collect_message_from_lines(
+        first,
+        has_pending=_stdin_has_pending,
+        read_line=sys.stdin.readline,
+    )
+
+
 async def _read_user_message() -> str:
     """
-    Read one user turn.
+    Read one user turn (single line or multiline paste).
 
-    Uses prompt_toolkit async API so multiline paste stays intact and we do not
-    nest asyncio.run() inside chat_cli's existing event loop.
+    Default: plain stdin with paste-burst draining (reliable in Cursor).
+    Set CHAT_PROMPT_TOOLKIT=1 for prompt_toolkit (multiline: paste, then Esc+Enter).
     """
     global _PROMPT_SESSION
 
     if not sys.stdin.isatty():
-        return sys.stdin.readline().strip()
+        return sys.stdin.read().strip()
+
+    if not _use_prompt_toolkit():
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, read_user_message_sync)
 
     if _PROMPT_SESSION is None:
         from prompt_toolkit import PromptSession
 
-        _PROMPT_SESSION = PromptSession()
+        _PROMPT_SESSION = PromptSession(multiline=True)
 
     return (await _PROMPT_SESSION.prompt_async("You: ")).strip()
 
@@ -82,7 +145,13 @@ async def main() -> None:
     _flush_pending_stdin()
     print("Ready.")
     print("Commands: quit | exit | Ctrl+C")
-    print("Tip: paste multiple titles (one per line), then press Enter once to send.\n")
+    if _use_prompt_toolkit():
+        print("Tip: multiline paste — paste all lines, then Esc+Enter to send.\n")
+    else:
+        print(
+            "Tip: paste your full book list in one go, then wait — "
+            "all lines are captured automatically.\n"
+        )
 
     while True:
         try:

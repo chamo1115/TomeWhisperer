@@ -12,10 +12,12 @@ SESSION_KEY = "find_book_session"
 def _empty_session() -> dict[str, Any]:
     return {
         "rec_book_ids": [],
+        "rec_pick_books": [],
         "found_ordinals": [],
         "last_title": None,
         "focus_book_id": None,
         "focus_title": None,
+        "discuss_thread_active": False,
     }
 
 
@@ -27,10 +29,12 @@ async def load_find_book_session(store: Any, phone: str) -> dict[str, Any]:
         return _empty_session()
     return {
         "rec_book_ids": list(session.get("rec_book_ids") or []),
+        "rec_pick_books": list(session.get("rec_pick_books") or []),
         "found_ordinals": list(session.get("found_ordinals") or []),
         "last_title": session.get("last_title"),
         "focus_book_id": session.get("focus_book_id"),
         "focus_title": session.get("focus_title"),
+        "discuss_thread_active": bool(session.get("discuss_thread_active")),
     }
 
 
@@ -43,21 +47,92 @@ async def _save_session(store: Any, phone: str, session: dict[str, Any]) -> None
 
 async def record_recommendation_session(store: Any, phone: str, book_ids: list[int]) -> None:
     """Track the active rec pick list; reset link lookups only when picks change."""
-    ids = [int(b) for b in book_ids if b is not None]
+    ids = [int(b) for b in book_ids if b is not None and int(b) > 0]
+    if not ids:
+        return
     session = await load_find_book_session(store, phone)
-    if ids and session.get("rec_book_ids") == ids:
+    if session.get("rec_book_ids") == ids:
         return
     await _save_session(
         store,
         phone,
         {
             "rec_book_ids": ids,
+            "rec_pick_books": [],
             "found_ordinals": [],
             "last_title": None,
             "focus_book_id": None,
             "focus_title": None,
+            "discuss_thread_active": False,
         },
     )
+
+
+def backlog_picks_to_discuss_books(picks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize backlog picks (catalog or custom) for discuss prompts."""
+    books: list[dict[str, Any]] = []
+    for i, pick in enumerate(picks, 1):
+        book_id = pick.get("book_id")
+        synthetic_id = int(book_id) if book_id is not None else -i
+        note = (pick.get("want_note") or "").strip()
+        blurb = (pick.get("catalog_blurb") or "").strip()
+        description = blurb or note or "Saved on your want list."
+        books.append(
+            {
+                "id": synthetic_id,
+                "title": pick.get("title") or "Unknown",
+                "author": pick.get("author") or "Unknown",
+                "description": description,
+                "genres": "",
+            }
+        )
+    return books
+
+
+async def record_backlog_recommendation_session(
+    store: Any,
+    phone: str,
+    picks: list[dict[str, Any]],
+) -> None:
+    """Track backlog rec picks (including custom want-list titles) for discuss/find_book."""
+    if not picks:
+        return
+    books = backlog_picks_to_discuss_books(picks)
+    catalog_ids = [int(b["id"]) for b in books if b["id"] > 0]
+    await _save_session(
+        store,
+        phone,
+        {
+            "rec_book_ids": catalog_ids,
+            "rec_pick_books": books,
+            "found_ordinals": [],
+            "last_title": None,
+            "focus_book_id": None,
+            "focus_title": None,
+            "discuss_thread_active": False,
+        },
+    )
+
+
+async def get_last_recommendation_books(store: Any, phone: str) -> list[dict[str, Any]]:
+    """Most recent recommendation picks — catalog or backlog session."""
+    session = await load_find_book_session(store, phone)
+    pick_books = session.get("rec_pick_books") or []
+    if pick_books:
+        return list(pick_books)
+    last_ids = await store.get_last_recommendations(phone)
+    if last_ids:
+        return await store.get_books_by_ids(last_ids)
+    return []
+
+
+async def pause_discuss_thread(store: Any, phone: str) -> None:
+    """User chose a non-discuss action — keep focus for pronouns, stop discuss hijacking."""
+    session = await load_find_book_session(store, phone)
+    if not session.get("discuss_thread_active"):
+        return
+    session["discuss_thread_active"] = False
+    await _save_session(store, phone, session)
 
 
 async def record_find_book(
@@ -71,15 +146,12 @@ async def record_find_book(
     session = await load_find_book_session(store, phone)
     current_rec = [int(b) for b in session.get("rec_book_ids") or []]
     incoming_rec = [int(b) for b in rec_book_ids if b is not None]
+    pick_books = list(session.get("rec_pick_books") or [])
 
-    if incoming_rec and incoming_rec != current_rec:
-        session = {
-            "rec_book_ids": incoming_rec,
-            "found_ordinals": [],
-            "last_title": None,
-            "focus_book_id": session.get("focus_book_id"),
-            "focus_title": session.get("focus_title"),
-        }
+    if incoming_rec and incoming_rec != current_rec and not pick_books:
+        session["rec_book_ids"] = incoming_rec
+        session["found_ordinals"] = []
+        session["last_title"] = None
 
     found = list(session.get("found_ordinals") or [])
     if from_ordinal is not None and from_ordinal not in found:
@@ -91,8 +163,11 @@ async def record_find_book(
     if target.book_id is not None:
         session["focus_book_id"] = int(target.book_id)
         session["focus_title"] = (target.title or "").strip() or None
-    if incoming_rec:
+    if incoming_rec and not pick_books:
         session["rec_book_ids"] = incoming_rec
+    if pick_books:
+        session["rec_pick_books"] = pick_books
+    session["discuss_thread_active"] = False
     await _save_session(store, phone, session)
 
 
@@ -160,11 +235,16 @@ async def _set_focus_book(
     phone: str,
     book: dict[str, Any],
 ) -> None:
-    if book.get("id") is None:
-        return
     session = await load_find_book_session(store, phone)
-    session["focus_book_id"] = int(book["id"])
-    session["focus_title"] = (book.get("title") or "").strip() or None
+    title = (book.get("title") or "").strip() or None
+    book_id = book.get("id")
+    if book_id is not None and int(book_id) > 0:
+        session["focus_book_id"] = int(book_id)
+        session["focus_title"] = title
+    else:
+        session.pop("focus_book_id", None)
+        session["focus_title"] = title
+    session["discuss_thread_active"] = True
     await _save_session(store, phone, session)
 
 
@@ -179,14 +259,11 @@ async def record_discuss_focus(
     from app.discuss_utils import extract_named_book_for_search
 
     ordinal = parse_discuss_pick_ordinal(user_msg)
-    if ordinal is not None:
-        last_ids = await _last_rec_book_ids(store, phone)
+    if ordinal is not None and books:
         idx = ordinal - 1
-        if last_ids and 0 <= idx < len(last_ids):
-            book = await store.get_book_by_id(int(last_ids[idx]))
-            if book:
-                await _set_focus_book(store, phone, book)
-                return
+        if 0 <= idx < len(books):
+            await _set_focus_book(store, phone, books[idx])
+            return
 
     if not books:
         return
@@ -213,7 +290,16 @@ async def record_discuss_focus(
             if topic:
                 matched = pick_best_match(topic, books)
 
-    if matched is None or matched.get("id") is None:
+    if matched is None:
+        from app.list_match_utils import title_matches_query
+
+        for book in books:
+            title = (book.get("title") or "").strip()
+            if title and title_matches_query(user_msg, title):
+                matched = book
+                break
+
+    if matched is None:
         return
 
     await _set_focus_book(store, phone, matched)

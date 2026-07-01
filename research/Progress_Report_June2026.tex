@@ -1,0 +1,606 @@
+% Progress Report — Master's Thesis Research Update
+% Author: Aurelio Miranda | Peking University, School of Computer Science
+% Compile on Overleaf: pdfLaTeX or XeLaTeX (no CJK required; English report)
+% Optional: add \usepackage{ctex} and Chinese title on cover if advisor requires bilingual header
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+}
+
+\title{%
+  \textbf{Evidence-Grounded Dual-Memory Routing\\for Conversational Decision Support Agents}\\[0.6em]
+  \large Master's Thesis --- Semester Progress Report
+}
+\author{%
+  Aurelio Miranda\\[0.3em]
+  \normalsize School of Computer Science\\
+  Peking University\\[0.3em]
+  \normalsize \textit{Advisor: [Advisor Name]}
+}
+\date{June 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Large language model (LLM) agents increasingly combine \emph{personal memory} with \emph{external retrieval}, yet prior work optimizes long-horizon recall (LoCoMo-style question answering) or catalog recommendation (conversational recommender systems), not \textbf{decision support over a user-owned candidate set} with \textbf{grounded explanations}.
+We propose a \textbf{dual-memory routing architecture}: deterministic retrieval of structured \emph{evidence bundles} from personal SQL memory, LLM ranking under evidence constraints, and hybrid catalog retrieval-augmented generation (RAG) as an explicit fallback tier.
+This report summarizes formative findings ($n \approx 11$), the reference implementation (\textsc{TomeWhisperer}), preliminary controlled experiments on routing and grounding, and the evaluation plan for the remainder of the thesis period.
+We report early results---including a routing accuracy improvement from 70\% to 100\% on an initial gold scenario set after implementing backlog-first routing---but emphasize that primary ablations and the user study remain in progress; no final thesis conclusions are claimed here.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%==============================================================================
+\section{Introduction}
+%==============================================================================
+
+\subsection{Motivation}
+
+Conversational agents for personal domains---reading life, task queues, media backlogs---must simultaneously:
+\begin{enumerate}[label=(\roman*)]
+  \item retrieve from \textbf{personal structured memory} (lists, notes, social inputs);
+  \item retrieve from \textbf{shared external corpora} when discovery is appropriate; and
+  \item \textbf{explain} choices without inventing user history.
+\end{enumerate}
+
+Current systems often collapse these requirements into a single vector-RAG pipeline or extracted memory facts, and evaluate on QA accuracy or catalog Hit@$k$.
+Less studied is the \textbf{decision task}: \emph{given items the user already knows about, which fits today, and why?}
+
+Formative interviews ($n \approx 11$) in our reading domain indicate that users already possess candidate sets; their pain is \textbf{overchoice}, \textbf{forgotten context} (why a title was saved), and difficulty choosing under mood constraints---not a lack of catalog breadth.
+
+\subsection{Research Objective}
+
+Design, implement, and empirically evaluate an agent architecture that:
+\begin{itemize}
+  \item \textbf{routes} queries to the correct memory source (personal backlog vs.\ catalog vs.\ discuss);
+  \item \textbf{grounds} LLM explanations in structured evidence bundles per candidate; and
+  \item \textbf{separates} deterministic retrieval from probabilistic reasoning (a retrieve-then-reason pattern).
+\end{itemize}
+
+Reading life serves as the \textbf{evaluation domain}; the contribution is architectural and empirical, not a commercial product specification.
+
+\subsection{Target Contributions}
+
+\begin{table}[h]
+  \centering
+  \caption{Planned thesis contributions.}
+  \label{tab:contributions}
+  \begin{tabular}{@{}cll@{}}
+    \toprule
+    \textbf{ID} & \textbf{Contribution} & \textbf{Type} \\
+    \midrule
+    C1 & Personal backlog decision support as distinct from memory QA and catalog CRS & Problem formulation \\
+    C2 & Dual-memory routing policy + evidence bundle schema & Systems method \\
+    C3 & Evaluation protocol (routing accuracy, ECA, retrieve-lock HTIR) & Methodology \\
+    C4 & Empirical comparison on reference platform + user study & Empirical (in progress) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+%==============================================================================
+\section{Problem Formulation}
+%==============================================================================
+
+Let user $u$ have personal memory $M_u = (R, W, E)$ where $R$ is read history (with optional notes and ratings), $W$ is a want/backlog set (with optional \texttt{want\_note}), and $E$ is an append-only evidence event log (friend recommendations, imports; planned).
+Let external catalog $C$ denote a shared corpus with hybrid sparse+dense retrieval.
+
+\paragraph{Decision query} $q$: natural language request to choose among items in $W$, possibly conditioned on mood in $q$.
+\paragraph{Discovery query} $q'$: request for new items from $C$ not necessarily in $W$.
+\paragraph{Agent output:} ranked subset $\hat{Y} \subseteq W$ (or $\hat{Y} \subseteq C$) plus explanation $\hat{e}$ citing evidence from $M_u$.
+
+\paragraph{Failure modes (to measure).}
+\begin{itemize}
+  \item \textbf{Source error} --- retrieves from $C$ when the task requires $W$;
+  \item \textbf{Evidence hallucination} --- $\hat{e}$ cites facts not present in $M_u$;
+  \item \textbf{Title hallucination} --- recommends books outside the retrieved candidate pool.
+\end{itemize}
+
+\subsection{Query Taxonomy (Formative Study)}
+
+\begin{table}[h]
+  \centering
+  \caption{Query taxonomy derived from formative interviews ($n \approx 11$).}
+  \label{tab:taxonomy}
+  \small
+  \begin{tabularx}{\textwidth}{@{}lXl@{}}
+    \toprule
+    \textbf{Type} & \textbf{Example} & \textbf{Expected source} \\
+    \midrule
+    decision & ``What should I read next?'' & Personal backlog \\
+    decision\_mood & ``Something light from my unread list'' & Backlog + mood filter \\
+    decision\_compare & ``Compare these two on my want list'' & Memory discuss \\
+    recall\_evidence & ``Why did I save \textit{X}?'' & Memory discuss \\
+    discovery\_explicit & ``Something new in sci-fi'' & Catalog \\
+    discovery\_anchor & ``Like \textit{Dune} but shorter'' & Catalog (+ decompose) \\
+    discovery\_from\_history & ``From my reads, recommend new ones'' & Read profile $\rightarrow$ catalog \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+%==============================================================================
+\section{Related Work}
+%==============================================================================
+
+We position this work at the intersection of agent memory, RAG, and conversational recommendation.
+
+\paragraph{Long-horizon agent memory.}
+MemGPT~\cite{packer2023memgpt} treats LLMs as operating systems with tiered memory; Mem0~\cite{chhikara2025mem0} targets production-ready scalable long-term memory; recent surveys~\cite{memorysurvey2026} and systems such as TiMem (ACL 2026) and AdaMem (2026) optimize multi-session \emph{recall} on benchmarks like LoCoMo.
+\textbf{Gap:} these works do not evaluate \emph{choice among owned backlog items} with per-candidate evidence.
+
+\paragraph{Memory-store routing.}
+MemRouter~\cite{memrouter2026} studies cost-sensitive routing across memory stores.
+\textbf{Gap:} routing for \emph{decision task types}, not only token efficiency.
+
+\paragraph{Agentic and self-correcting RAG.}
+Self-RAG~\cite{asai2024selfrag} and Corrective RAG (CRAG)~\cite{yan2024crag} improve document retrieval via reflection; Lewis et al.~\cite{lewis2020rag} established retrieval-augmented generation for knowledge-intensive tasks.
+\textbf{Gap:} personal \emph{structured} evidence (SQL rows, notes), not web passages.
+
+\paragraph{Retrieve-then-reason.}
+PlanRAG~\cite{planrag2024} and Search-o1 (EMNLP 2025) separate retrieval from reasoning over documents.
+\textbf{Gap:} the retrieval object is \emph{user-relationship evidence}, not long-context spans.
+
+\paragraph{Conversational recommendation.}
+Collaborative RAG for LLM-based CRS~\cite{zhu2025cragcrs} and user-centric CRS (RecSys 2023) recommend from catalog + collaborative filtering.
+\textbf{Gap:} default source is not the user's owned backlog.
+
+\paragraph{Positioning.}
+Prior work advances memory recall, store routing, and catalog RAG independently.
+We study \textbf{joint routing and evidence-grounded reasoning} for personal decision support, with metrics beyond QA accuracy and catalog Hit@$k$.
+
+%==============================================================================
+\section{Proposed Method}
+%==============================================================================
+
+\subsection{Architecture Overview}
+
+Figure~\ref{fig:arch} shows the dual-memory router $\pi(q, M_u)$ selecting among personal backlog $W$, catalog $C$, and discuss mode $D$.
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[
+    node distance=0.55cm and 0.8cm,
+    box/.style={draw, rounded corners, align=center, minimum width=2.6cm, minimum height=0.75cm, font=\small},
+    layer/.style={draw, dashed, rounded corners, inner sep=0.35cm},
+    arr/.style={-{Stealth[length=2mm]}, thick}
+  ]
+    \node[box, fill=blue!8] (input) {User message $q$};
+    \node[box, fill=orange!12, below=of input] (router) {Router $\pi(q, M_u)$};
+    \node[box, fill=green!10, below left=1.1cm and 0.2cm of router] (backlog) {Personal $W$\\SQL + evidence};
+    \node[box, fill=green!10, below=1.1cm of router] (catalog) {Catalog $C$\\hybrid RAG};
+    \node[box, fill=green!10, below right=1.1cm and 0.2cm of router] (discuss) {Discuss $D$\\memory Q\&A};
+    \node[box, fill=purple!10, below=1.3cm of catalog] (llm) {LLM rank / explain\\(cite evidence only)};
+    \draw[arr] (input) -- (router);
+    \draw[arr] (router) -- (backlog);
+    \draw[arr] (router) -- (catalog);
+    \draw[arr] (router) -- (discuss);
+    \draw[arr] (backlog) -- (llm);
+    \draw[arr] (catalog) -- (llm);
+    \draw[arr] (discuss) -- (llm);
+    \node[layer, fit=(backlog) (llm), label={[font=\footnotesize]above:Layer 1: deterministic retrieve}] {};
+  \end{tikzpicture}
+  \caption{Dual-memory routing architecture. Personal path uses SQL-first candidate fetch with evidence bundles; catalog path uses hybrid retrieve with rerank lock; discuss answers from stored memory without new retrieval.}
+  \label{fig:arch}
+\end{figure}
+
+\subsection{Two-Layer Personal Path}
+
+\textbf{Layer 1 (deterministic):} SQL fetch and light scoring produce candidates $\{c_i\}$, each with evidence bundle $b_i$.
+\textbf{Layer 2 (LLM):} rank 1--3 picks for \emph{today's context} using $\{(c_i, b_i)\}$ only---no catalog search on the default path.
+
+\subsection{Evidence Bundle Schema}
+
+For each backlog candidate $c$:
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+  \toprule
+  \textbf{Field} & \textbf{Role} \\
+  \midrule
+  \texttt{title}, \texttt{author}, \texttt{book\_id} & Identity \\
+  \texttt{want\_note} & User-provided reason for saving \\
+  \texttt{friend\_evidence} & Social recommendation text (planned) \\
+  \texttt{read\_memory\_hooks} & Similar loved/DNF reads ($\leq 5$) \\
+  \texttt{catalog\_blurb} & Optional metadata when matched in $C$ \\
+  \texttt{evidence\_lines[]} & Flattened bullets passed to LLM \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Hypothesis H2:} explanations conditioned on \texttt{evidence\_lines} yield lower hallucination rate than titles-only or unstructured memory dumps.
+
+\subsection{Routing Policy}
+
+Function $\pi(q, |W|, \text{type}(q))$ (research specification; implemented in \texttt{app/memory\_retrieve.py}):
+
+\begin{table}[h]
+  \centering
+  \small
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    \textbf{Condition} & \textbf{Route} \\
+    \midrule
+    decision* types $\land\ |W| \geq \tau$ ($\tau{=}3$) & Personal backlog \\
+    discovery\_explicit or $|W| < \tau$ & Catalog \\
+    discovery\_from\_history & Read-profile $\rightarrow$ catalog \\
+    recall\_evidence, decision\_compare & Discuss (memory) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Experimental Baselines}
+
+\begin{table}[h]
+  \centering
+  \caption{Baselines for ablation studies.}
+  \label{tab:baselines}
+  \small
+  \begin{tabular}{@{}cl@{}}
+    \toprule
+    \textbf{ID} & \textbf{Description} \\
+    \midrule
+    B0 & Catalog-default: all recommend queries $\rightarrow$ hybrid RAG \\
+    B1 & Full-context: dump truncated $W$ into prompt \\
+    B2 & Vector memory: embed titles/notes, top-$k$ $\rightarrow$ LLM \\
+    B3 & Titles-only: SQL fetch without evidence bundle \\
+    B4 & \textbf{Proposed:} SQL + evidence bundle + constrained rank \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+%==============================================================================
+\section{Research Questions and Hypotheses}
+%==============================================================================
+
+\begin{table}[h]
+  \centering
+  \caption{Research questions, hypotheses, and primary experiments.}
+  \label{tab:rq}
+  \small
+  \begin{tabularx}{\textwidth}{@{}lXll@{}}
+    \toprule
+    \textbf{RQ} & \textbf{Question} & \textbf{Hypothesis} & \textbf{Exp.} \\
+    \midrule
+    RQ1 & Does dual-memory routing beat catalog-default on decision queries? & H1: $\uparrow$ routing accuracy \& user preference & E1, E6 \\
+    RQ2 & Do evidence bundles reduce hallucinated justifications? & H2: $\uparrow$ ECA vs.\ B3 & E2 \\
+    RQ3 & Is SQL$\rightarrow$LLM better than monolithic RAG for bounded $|W|$? & H3: B4 $\uparrow$ grounding, $\downarrow$ tokens & E2, E5 \\
+    RQ4 & Can query types predict required memory source? & H4: taxonomy $\geq 85\%$ accuracy & E1 \\
+    RQ5 & (Secondary) Catalog fallback when $|W|$ thin & H5: hybrid+rerank acceptable Hit@3 & E3 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+%==============================================================================
+\section{Formative Study}
+%==============================================================================
+
+\textbf{Method:} semi-structured interviews and problem-discovery survey, $n \approx 11$.
+\textbf{Role:} derive query taxonomy (Table~\ref{tab:taxonomy}) and motivate H1/H4---not validation.
+
+\textbf{Thematic findings:}
+\begin{enumerate}
+  \item Users already possess candidate sets; pain is overchoice and forgotten context.
+  \item \emph{Why saved} matters as much as \emph{what} to read.
+  \item Catalog discovery is secondary unless explicitly requested or backlog is thin.
+\end{enumerate}
+
+These findings motivated treating the personal backlog as a first-class retrieval source rather than a secondary filter on catalog search.
+
+%==============================================================================
+\section{Implementation Progress}
+%==============================================================================
+
+\textsc{TomeWhisperer} is the \textbf{reference research prototype} (LangGraph agent, SQLite personal memory, Open Library catalog $\sim$15k titles, local Ollama LLM).
+It is an engineering vehicle for controlled experiments, not the thesis contribution itself.
+
+\subsection{Completed Components (June 2026)}
+
+\begin{table}[h]
+  \centering
+  \caption{Implementation status vs.\ thesis experiments.}
+  \label{tab:impl}
+  \small
+  \begin{tabularx}{\textwidth}{@{}lXc@{}}
+    \toprule
+    \textbf{Component} & \textbf{Description} & \textbf{Supports} \\
+    \midrule
+    LangGraph agent + planner routing & Multi-turn intake, action plan & E1 \\
+    Hybrid catalog retrieve + rerank lock & BM25 + dense + cross-encoder; locked top-3 & E3, E4 \\
+    Retrieve-then-explain (catalog) & LLM explains fixed candidate IDs only & E4 \\
+    Paste import + structured lists/notes & Messy Notes $\rightarrow$ SQL memory & E2 setup \\
+    \textbf{Backlog-first router} & \texttt{infer\_recommend\_mode()} + intake branch & E1, E6 \\
+    \textbf{Evidence-aware backlog rec} & \texttt{fetch\_backlog\_candidates()}, mood-aware rank & E2 (partial) \\
+    Multi-turn discuss on backlog picks & Session focus + discuss thread persistence & E1, E6 \\
+    Engineering regression suite & 525+ pytest cases & Stability baseline \\
+    \midrule
+    \texttt{reading\_events} append-only log & Friend/whisper event layer & E2 (blocked) \\
+    E2 automated ablation script & ECA/HER scoring pipeline & E2 (blocked) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Phase 1 Milestone (Memory-First Routing)}
+
+Following research gate G1 (baseline snapshot) we implemented \textbf{Phase 1} of the memory-first architecture:
+\begin{itemize}
+  \item Default ``what should I read next?'' routes to \textbf{personal backlog} when $|W| \geq 3$;
+  \item Catalog hybrid RAG remains an explicit \textbf{fallback tier} for discovery queries;
+  \item Discuss operates on backlog recommendations, not only catalog session IDs;
+  \item Manual playtesting (CLI and Telegram) exposed edge cases in discuss persistence, ordinal \texttt{find\_book}, and list/rec disambiguation---addressed iteratively with regression tests.
+\end{itemize}
+
+Research gate \textbf{G2} requires memory-source accuracy $\geq 0.85$ on labeled scenarios after Phase~1; preliminary automated results are reported in Section~\ref{sec:prelim}.
+
+%==============================================================================
+\section{Evaluation Plan}
+%==============================================================================
+
+Table~\ref{tab:experiments} summarizes the experiment roadmap; full protocols live in \texttt{research/Experiment\_Roadmap.md}.
+
+\begin{table}[h]
+  \centering
+  \caption{Experiment status (June 2026).}
+  \label{tab:experiments}
+  \small
+  \begin{tabular}{@{}clcc@{}}
+    \toprule
+    \textbf{Exp} & \textbf{Name} & \textbf{RQ} & \textbf{Status} \\
+    \midrule
+    E1 & Routing accuracy on labeled scenarios & RQ1, RQ4 & Partial (script + Phase~1 router) \\
+    E2 & Evidence bundle ablation & RQ2, RQ3 & Not started (scoring TBD) \\
+    E3 & Catalog retrieval ablation & RQ5 & Script ready; baseline captured \\
+    E4 & Retrieve-lock hallucination audit & RQ3 & Partial (pytest proxy) \\
+    E5 & Two-layer vs.\ monolithic comparison & RQ3 & Not started \\
+    E6 & User study ($n{=}20$--$30$) & RQ1 & Not started \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Research gates (product $\leftrightarrow$ thesis alignment).}
+G1: baseline E1 before Phase~1 coding;
+G2: post-Phase~1 E1 $\geq 85\%$ memory-source accuracy;
+G3: evidence bundle ablation before Phase~3 discuss polish;
+G4: user study before formal playtest publication.
+
+\paragraph{Metrics.}
+\begin{itemize}
+  \item \textbf{Routing accuracy} --- intent-action and memory-source match on \texttt{routing\_gold.json};
+  \item \textbf{ECA} (evidence citation accuracy) --- cited claims match gold evidence keys;
+  \item \textbf{HER} (hallucinated evidence rate) --- citations not in bundle;
+  \item \textbf{HTIR} (hallucinated title rate) --- recommended titles $\not\subseteq$ retrieved pool;
+  \item \textbf{Hit@$k$, MRR} --- catalog fallback tier (E3).
+\end{itemize}
+
+%==============================================================================
+\section{Preliminary Results}
+\label{sec:prelim}
+%==============================================================================
+
+We emphasize: \textbf{these are early signals, not thesis conclusions}.
+Sample sizes are small; human audits and expanded scenario sets are pending.
+
+\subsection{E1 --- Routing Accuracy (Automated)}
+
+We evaluated heuristic routing on $n{=}10$ expert-labeled scenarios (\texttt{research/scenarios/routing\_gold.json}) using \texttt{run\_e1\_routing\_eval.py}.
+
+\begin{table}[h]
+  \centering
+  \caption{E1 routing accuracy: pre- vs.\ post-Phase~1 (June 28, 2026).}
+  \label{tab:e1}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    \textbf{Snapshot} & \textbf{Intent acc.} & \textbf{Memory-source acc.} & \textbf{Correct / scored} \\
+    \midrule
+    baseline\_pre\_m17a & 0.70 & 0.70 & 7 / 10 \\
+    post\_phase1 & \textbf{1.00} & \textbf{1.00} & 10 / 10 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Scenarios fixed by Phase~1 routing: R001 (decision), R002 (decision\_mood), R006 (decision\_compare).
+This confirms the \textbf{catalog-default baseline failure mode} hypothesized in H1/H4 on core decision queries.
+\textbf{Limitation:} $n{=}10$; target expansion to 50--100 scenarios including empty-backlog and compound-action edge cases.
+
+\subsection{E4 --- Retrieve-Lock Grounding (Catalog Path)}
+
+Automated pytest audit (\texttt{run\_e4\_retrieve\_lock\_audit.py}): 12 tests passed; proxy hallucinated-title rate $= 0$ under rerank-lock invariants.
+This supports the catalog-tier retrieve-then-explain design (RQ3, catalog arm) but does not yet include live LLM audits over 20+ discovery queries.
+
+\subsection{E3 --- Catalog Ablation Baseline}
+
+Initial baseline on four anchor queries recorded Hit@1 = Hit@3 = MRR $= 0$ across dense, hybrid-RRF, and hybrid-rerank configurations.
+We treat this as a \textbf{measurement setup issue} (anchor labeling / catalog coverage) to resolve before freezing the fallback tier; it does not invalidate the personal-backlog thesis spine.
+
+\subsection{Manual Playtest Observations (Informal)}
+
+Structured CLI/Telegram sessions with a populated user profile ($\sim$12 want-list titles, $\sim$48 read-list entries) validated:
+\begin{itemize}
+  \item backlog-first recommendations citing \texttt{want\_note} context;
+  \item multi-turn discuss on backlog picks;
+  \item catalog fallback on explicit discovery requests;
+  \item ongoing hardening of discuss $\leftrightarrow$ find\_book $\leftrightarrow$ list routing disambiguation.
+\end{itemize}
+These sessions inform regression tests but are \textbf{not} substitutes for E6.
+
+%==============================================================================
+\section{Work Completed This Semester}
+%==============================================================================
+
+\begin{enumerate}
+  \item \textbf{Problem formulation} --- decision-support task, failure modes, query taxonomy from formative study.
+  \item \textbf{Architecture specification} --- dual-memory router, evidence bundles, two-layer personal path, baselines B0--B4.
+  \item \textbf{Evaluation infrastructure} --- gold scenario files, reproducible scripts (E1/E3/E4), research gates, JSON+Markdown result snapshots.
+  \item \textbf{Reference prototype} --- end-to-end agent with import, lists, catalog RAG, backlog-first Phase~1, discuss, find\_book; 525+ automated tests.
+  \item \textbf{Preliminary E1/E4 results} --- routing improvement on core scenarios; retrieve-lock invariants verified.
+  \item \textbf{Literature positioning} --- gap analysis across agent memory, RAG, and conversational recommendation.
+\end{enumerate}
+
+%==============================================================================
+\section{Planned Work (Upcoming Months)}
+%==============================================================================
+
+\begin{table}[h]
+  \centering
+  \caption{Thesis timeline (June 2026 -- defense).}
+  \label{tab:timeline}
+  \small
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    \textbf{Period} & \textbf{Deliverable} \\
+    \midrule
+    Jun 2026 & Progress report; expand E1 scenarios to 50--100 \\
+    Jul 2026 & Complete evidence bundle pipeline; \texttt{reading\_events}; E2 runnable \\
+    Aug 2026 & E2 + E5 ablation tables; E3 anchor fix; human audit pilot ($n{=}3$ raters) \\
+    Sep--Oct 2026 & E6 user study ($n{=}20$--$30$); hosted Telegram deployment \\
+    Nov 2026 -- defense & Thesis writing (Chapters 4--6); final figures and statistical analysis \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Immediate next steps (July 2026).}
+\begin{enumerate}
+  \item Implement \texttt{run\_e2\_evidence\_ablation.py} and automatic ECA/HER scoring on \texttt{backlog\_decision\_gold.json}.
+  \item Expand \texttt{routing\_gold.json} and re-run E1; report per-class F1 and confusion matrices.
+  \item Live E4 audit: 20 discovery queries, HTIR with vs.\ without rerank lock.
+  \item Prepare IRB/consent materials for E6 (department policy).
+\end{enumerate}
+
+%==============================================================================
+\section{Risks and Limitations}
+%==============================================================================
+
+\begin{itemize}
+  \item \textbf{Domain specificity} --- reading domain; generalizability to other personal queues discussed in thesis limitations chapter.
+  \item \textbf{Small formative $n$} --- characterization only; E6 provides behavioral validation.
+  \item \textbf{Local LLM (Ollama)} --- reproducibility vs.\ API models; we will report model/version pins.
+  \item \textbf{Scenario scale} --- E1 currently $n{=}10$; conclusions require expanded labeled set.
+  \item \textbf{Implementation--research coupling} --- E2/E6 depend on evidence event log and scoring scripts not yet complete.
+\end{itemize}
+
+%==============================================================================
+\section{Conclusion}
+%==============================================================================
+
+This semester we formulated the \textbf{personal backlog decision support} problem, proposed a \textbf{dual-memory routing architecture} with evidence-grounded two-layer reasoning, and built a reference agent with reproducible evaluation infrastructure.
+Early routing experiments show that catalog-default routing fails core decision queries and that backlog-first Phase~1 routing resolves these cases on an initial gold set.
+The thesis spine (RQ1--RQ4) remains \textbf{in progress}: evidence ablations, expanded scenario evaluation, and a formal user study will determine whether hypotheses H1--H4 hold at thesis scale.
+
+%==============================================================================
+\section*{Acknowledgments}
+%==============================================================================
+
+The author thanks [Advisor Name] and interview participants for formative feedback.
+Experiment artifacts are maintained in the project \texttt{research/} directory.
+
+%==============================================================================
+\begin{thebibliography}{99}
+%==============================================================================
+
+\bibitem{lewis2020rag}
+P.~Lewis et al.,
+``Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks,''
+in \textit{Proc.\ NeurIPS}, 2020.
+
+\bibitem{packer2023memgpt}
+C.~Packer et al.,
+``MemGPT: Towards LLMs as Operating Systems,''
+arXiv:2310.08560, 2023.
+
+\bibitem{chhikara2025mem0}
+``Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory,''
+arXiv:2504.19413, 2025.
+
+\bibitem{asai2024selfrag}
+A.~Asai et al.,
+``Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection,''
+in \textit{Proc.\ ICLR}, 2024.
+
+\bibitem{yan2024crag}
+Y.~Yan et al.,
+``Corrective Retrieval Augmented Generation,''
+arXiv:2401.15884, 2024.
+
+\bibitem{memrouter2026}
+``Did You Check the Right Pocket? Cost-Sensitive Store Routing for Memory-Augmented Agents,''
+arXiv:2603.15658, 2026.
+
+\bibitem{planrag2024}
+``PlanRAG: A Plan-then-Retrieval Augmented Generation for LLMs as Decision Makers,''
+in \textit{Proc.\ NAACL}, 2024.
+
+\bibitem{zhu2025cragcrs}
+``Collaborative Retrieval for LLM-based Conversational Recommender Systems,''
+arXiv:2502.14137, 2025.
+
+\bibitem{memorysurvey2026}
+``Memory for Autonomous LLM Agents: Mechanisms, Evaluation, and Emerging Frontiers,''
+arXiv:2603.07670, 2026.
+
+\bibitem{gao2024ragsurvey}
+Y.~Gao et al.,
+``Retrieval-Augmented Generation for Large Language Models: A Survey,''
+arXiv:2312.10997, 2024.
+
+\bibitem{ji2023survey}
+Z.~Ji et al.,
+``Survey of Hallucination in Natural Language Generation,''
+\textit{ACM Computing Surveys}, vol.~55, no.~12, 2023.
+
+\bibitem{zhang2023recsys}
+``User-Centric Conversational Recommendation: A Survey,''
+in \textit{Proc.\ RecSys}, 2023.
+
+\bibitem{timem2026}
+``TiMem: Temporal-Hierarchical Memory Consolidation for Long-Horizon Agents,''
+in \textit{Proc.\ ACL}, 2026.
+
+\bibitem{adamem2026}
+``AdaMem: Adaptive Memory Management for LLM Agents,''
+arXiv preprint, 2026.
+
+\end{thebibliography}
+
+\appendix
+\section{Artifact Index}
+
+\begin{table}[h]
+  \centering
+  \small
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    \textbf{Path} & \textbf{Purpose} \\
+    \midrule
+    \texttt{research/Research\_Progress.md} & Narrative research memo \\
+    \texttt{research/Experiment\_Roadmap.md} & Full experiment protocols \\
+    \texttt{research/RESEARCH\_GATES.md} & Product--thesis gate criteria \\
+    \texttt{research/scenarios/routing\_gold.json} & E1 labeled routing set \\
+    \texttt{research/scenarios/backlog\_decision\_gold.json} & E2 synthetic profiles \\
+    \texttt{research/results/e1\_*.md} & E1 result snapshots \\
+    \texttt{research/scripts/run\_e1\_routing\_eval.py} & E1 automation \\
+    \texttt{app/memory\_retrieve.py} & Router + evidence fetch (prototype) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\end{document}

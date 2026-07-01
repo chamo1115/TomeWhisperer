@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.compound_actions import apply_compound_log_recommend, augment_read_list_for_pending_logs
+from app.compound_actions import (
+    apply_compound_log_recommend,
+    augment_read_list_for_pending_logs,
+    looks_like_compound_log_and_recommend,
+)
 from app.actions import primary_legacy_intent, prioritize_actions
 from app.llm import plan_turn
 from app.list_display import resolve_list_page
@@ -42,6 +46,27 @@ from app.store import Store
 store = Store()
 
 
+def _recommend_mode_for_turn(
+    user_msg: str,
+    action_plan: list[str],
+    conversation_context: str,
+    want_count: int,
+) -> str | None:
+    if "recommend" not in action_plan:
+        return None
+    from app.memory_retrieve import infer_recommend_mode, looks_like_explicit_catalog_request
+
+    mode = infer_recommend_mode(
+        user_msg,
+        conversation_context,
+        action_plan,
+        want_count=want_count,
+    )
+    if looks_like_explicit_catalog_request(user_msg) and mode != "read_history":
+        return "catalog"
+    return mode
+
+
 async def intake_node(state: AgentState) -> AgentState:
     phone = state["phone"]
     user_msg = state["user_msg"]
@@ -54,13 +79,14 @@ async def intake_node(state: AgentState) -> AgentState:
     from app.read_log import (
         apply_chat_log_read_routing,
         infer_finished_title,
+        infer_finished_title_and_author,
         looks_like_chat_single_log_read,
     )
 
     if looks_like_chat_single_log_read(user_msg):
-        title = infer_finished_title(user_msg)
+        title, author = infer_finished_title_and_author(user_msg)
         action_plan, entities, _ = apply_chat_log_read_routing(
-            user_msg, ["log_read"], {"title": title}
+            user_msg, ["log_read"], {"title": title, "author": author}
         )
         read_list = await store.get_read_list(phone)
         want_list = await store.get_want_list_ids(phone)
@@ -77,14 +103,65 @@ async def intake_node(state: AgentState) -> AgentState:
             "book_ids_recommended": [],
         }
 
+    if looks_like_compound_log_and_recommend(user_msg):
+        compound = apply_compound_log_recommend(user_msg, [], {})
+        if compound:
+            action_plan, entities = compound
+            entities = finalize_rec_entities(
+                user_msg, entities, has_recommend="recommend" in action_plan
+            )
+            read_list = await store.get_read_list(phone)
+            read_list = await augment_read_list_for_pending_logs(
+                store, read_list, entities
+            )
+            want_list = await store.get_want_list_ids(phone)
+            want_rows = await store.get_want_list(phone)
+            return {
+                **state,
+                "action_plan": action_plan,
+                "intent": "rec",
+                "entities": entities,
+                "read_list": read_list,
+                "want_list": want_list,
+                "recommend_mode": _recommend_mode_for_turn(
+                    user_msg, action_plan, state.get("conversation_context", ""), len(want_rows)
+                ),
+                "candidate_books": [],
+                "llm_out": None,
+                "parse_fail": False,
+                "book_ids_recommended": [],
+            }
+
     from app.onboarding import (
         import_entries_to_dicts,
         looks_like_paste_import,
         parse_combined_import,
     )
+    from app.paste_import_session import (
+        clear_pending_import_continuation,
+        get_pending_import_section,
+        looks_like_paste_continuation,
+        resolve_continuation_section,
+        save_pending_import_continuation,
+    )
 
-    if looks_like_paste_import(user_msg):
-        combined = parse_combined_import(user_msg)
+    pending_section = await get_pending_import_section(store, phone)
+    paste_continuation = (
+        pending_section is not None
+        and looks_like_paste_continuation(user_msg, pending_section)
+    )
+
+    if paste_continuation or looks_like_paste_import(user_msg):
+        section = (
+            resolve_continuation_section(pending_section, user_msg)
+            if paste_continuation and pending_section
+            else None
+        )
+        combined = parse_combined_import(
+            user_msg,
+            initial_section=section if paste_continuation else None,
+        )
+        await save_pending_import_continuation(store, phone, combined.final_section)
         read_list = await store.get_read_list(phone)
         want_list = await store.get_want_list_ids(phone)
         if combined.is_combined:
@@ -136,6 +213,53 @@ async def intake_node(state: AgentState) -> AgentState:
             "parse_fail": False,
             "book_ids_recommended": [],
         }
+
+    from app.find_book_utils import looks_like_find_book_request, normalize_find_book_message
+
+    if looks_like_find_book_request(user_msg):
+        from app.find_book_utils import extract_find_book_title
+
+        entities: dict[str, Any] = {}
+        normalized = normalize_find_book_message(user_msg)
+        title = extract_find_book_title(normalized)
+        if title:
+            entities["title"] = title
+        read_list = await store.get_read_list(phone)
+        want_list = await store.get_want_list_ids(phone)
+        return {
+            **state,
+            "action_plan": ["find_book"],
+            "intent": "find_book",
+            "entities": entities,
+            "read_list": read_list,
+            "want_list": want_list,
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+
+    conversation_context = state.get("conversation_context", "")
+
+    from app.discuss_utils import should_route_to_discuss
+
+    if await should_route_to_discuss(store, phone, user_msg, conversation_context):
+        read_list = await store.get_read_list(phone)
+        want_list = await store.get_want_list_ids(phone)
+        return {
+            **state,
+            "action_plan": ["discuss"],
+            "intent": "discuss",
+            "entities": {},
+            "read_list": read_list,
+            "want_list": want_list,
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+
+    await clear_pending_import_continuation(store, phone)
 
     if looks_like_list_request(user_msg):
         await clear_pending_log_read(store, phone)
@@ -209,51 +333,6 @@ async def intake_node(state: AgentState) -> AgentState:
                 "book_ids_recommended": [],
             }
 
-    from app.find_book_utils import looks_like_find_book_request, normalize_find_book_message
-
-    if looks_like_find_book_request(user_msg):
-        from app.find_book_utils import extract_find_book_title
-
-        entities: dict[str, Any] = {}
-        normalized = normalize_find_book_message(user_msg)
-        title = extract_find_book_title(normalized)
-        if title:
-            entities["title"] = title
-        read_list = await store.get_read_list(phone)
-        want_list = await store.get_want_list_ids(phone)
-        return {
-            **state,
-            "action_plan": ["find_book"],
-            "intent": "find_book",
-            "entities": entities,
-            "read_list": read_list,
-            "want_list": want_list,
-            "candidate_books": [],
-            "llm_out": None,
-            "parse_fail": False,
-            "book_ids_recommended": [],
-        }
-
-    conversation_context = state.get("conversation_context", "")
-
-    from app.discuss_utils import should_route_to_discuss
-
-    if await should_route_to_discuss(store, phone, user_msg, conversation_context):
-        read_list = await store.get_read_list(phone)
-        want_list = await store.get_want_list_ids(phone)
-        return {
-            **state,
-            "action_plan": ["discuss"],
-            "intent": "discuss",
-            "entities": {},
-            "read_list": read_list,
-            "want_list": want_list,
-            "candidate_books": [],
-            "llm_out": None,
-            "parse_fail": False,
-            "book_ids_recommended": [],
-        }
-
     from app.onboarding import resolve_welcome_routing
 
     welcome_variant = await resolve_welcome_routing(store, phone, user_msg)
@@ -325,6 +404,7 @@ async def intake_node(state: AgentState) -> AgentState:
         read_list = await store.get_read_list(phone)
         read_list = await augment_read_list_for_pending_logs(store, read_list, entities)
         want_list = await store.get_want_list_ids(phone)
+        want_rows = await store.get_want_list(phone)
         return {
             **state,
             "action_plan": action_plan,
@@ -332,6 +412,9 @@ async def intake_node(state: AgentState) -> AgentState:
             "entities": entities,
             "read_list": read_list,
             "want_list": want_list,
+            "recommend_mode": _recommend_mode_for_turn(
+                user_msg, action_plan, conversation_context, len(want_rows)
+            ),
             "candidate_books": [],
             "llm_out": None,
             "parse_fail": parse_fail,
@@ -388,7 +471,11 @@ async def intake_node(state: AgentState) -> AgentState:
         and not looks_like_discuss_followup(user_msg, conversation_context)
     ):
         last_ids = await store.get_last_recommendations(phone)
-        last_books = await store.get_books_by_ids(last_ids) if last_ids else []
+        from app.find_book_context import get_last_recommendation_books
+
+        last_books = await get_last_recommendation_books(store, phone)
+        if not last_books and last_ids:
+            last_books = await store.get_books_by_ids(last_ids)
         rec_topic = redirect_discuss_to_recommend_topic(user_msg, last_books)
         if rec_topic:
             action_plan = ["recommend"]
@@ -400,6 +487,7 @@ async def intake_node(state: AgentState) -> AgentState:
 
     read_list = await store.get_read_list(phone)
     want_list = await store.get_want_list_ids(phone)
+    want_rows = await store.get_want_list(phone)
 
     return {
         **state,
@@ -408,6 +496,9 @@ async def intake_node(state: AgentState) -> AgentState:
         "entities": entities,
         "read_list": read_list,
         "want_list": want_list,
+        "recommend_mode": _recommend_mode_for_turn(
+            user_msg, action_plan, conversation_context, len(want_rows)
+        ),
         "candidate_books": [],
         "llm_out": None,
         "parse_fail": parse_fail,

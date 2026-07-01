@@ -4,6 +4,7 @@ from app.actions import infer_actions_from_message
 from app.discuss_utils import (
     looks_like_alternate_rec_request,
     looks_like_discuss_content,
+    looks_like_discuss_continuation_question,
     looks_like_discuss_followup,
 )
 from app.intent_utils import looks_like_new_rec_request
@@ -102,3 +103,32 @@ def test_tell_me_more_about_book_ordinal_is_discuss_not_recommend():
     assert not redirect_discuss_to_recommend_topic(msg, [{"title": "The Greek Myths"}])
     actions = infer_actions_from_message(msg, {}, conversation_context=CTX_WITH_RECS)
     assert actions == ["discuss"]
+
+
+def test_light_inspiring_followup_not_new_rec():
+    msg = (
+        "I'm hoping that the book will be light but also inspiring enough "
+        "to motivate me to embark on another heavy read. Can this do that?"
+    )
+    assert not looks_like_alternate_rec_request(msg)
+    assert not looks_like_new_rec_request(msg)
+    assert looks_like_discuss_content(msg)
+
+
+def test_biography_choice_question_not_paste_import():
+    from app.paste_import import looks_like_paste_import
+
+    msg = (
+        "Which biography should I choose first? I want the individual that you think "
+        "will teach me the most (e.g. Leonardo Davincci, Steve Jobs, Benjamin Franklin, etc)"
+    )
+    assert looks_like_discuss_continuation_question(msg)
+    assert not looks_like_paste_import(msg)
+
+
+def test_help_me_find_ordinal_not_discuss():
+    from app.find_book_utils import looks_like_find_book_request
+
+    msg = "help me find #1"
+    assert looks_like_find_book_request(msg)
+    assert not looks_like_discuss_content(msg)

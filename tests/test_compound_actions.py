@@ -87,3 +87,37 @@ def test_compound_jurassic_park_next_best_read():
     result = apply_compound_log_recommend(msg, ["recommend"], {})
     assert result is not None
     assert result[0] == ["recommend", "log_read"]
+
+
+def test_compound_karamazov_and_wanted_something_shorter():
+    msg = "I finished brothers karamazov and wanted something shorter"
+    assert looks_like_compound_log_and_recommend(msg)
+    assert split_log_clause(msg) == "I finished brothers karamazov"
+    titles = extract_log_titles_for_compound(msg)
+    assert titles == ["brothers karamazov"]
+    result = apply_compound_log_recommend(msg, [], {})
+    assert result is not None
+    assert result[0] == ["recommend", "log_read"]
+    assert result[1].get("title") == "brothers karamazov"
+
+
+def test_compound_karamazov_and_i_want_something_shorter():
+    msg = "I finished Brothers Karamazov and I want something shorter"
+    assert looks_like_compound_log_and_recommend(msg)
+    titles = extract_log_titles_for_compound(msg)
+    assert titles == ["Brothers Karamazov"]
+    from app.read_log import infer_finished_title
+
+    assert infer_finished_title(msg) == "Brothers Karamazov"
+
+
+def test_compound_to_kill_a_mockingbird_by_author():
+    msg = "I finished To Kill a Mockingbird by Harper Lee. What should I read next?"
+    assert looks_like_compound_log_and_recommend(msg)
+    titles = extract_log_titles_for_compound(msg)
+    assert titles == ["To Kill a Mockingbird"]
+    result = apply_compound_log_recommend(msg, [], {})
+    assert result is not None
+    assert result[1].get("title") == "To Kill a Mockingbird"
+    assert result[1].get("author") == "Harper Lee"
+    assert result[1]["finished_book"]["author"] == "Harper Lee"

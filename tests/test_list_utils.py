@@ -1,0 +1,29 @@
+"""Tests for list intent helpers."""
+
+from app.list_utils import looks_like_list_request, resolve_list_target
+
+
+def test_want_to_read_books_resolves_want_not_both():
+    assert resolve_list_target("List my want to read books", {}) == "want"
+
+
+def test_read_list_still_resolves_read():
+    assert resolve_list_target("list my read books", {}) == "read"
+
+
+def test_list_my_want_list_is_list_not_backlog_rec():
+    assert looks_like_list_request("list my want list")
+
+
+def test_pick_from_want_list_is_not_list_display():
+    assert not looks_like_list_request("pick something from my want list")
+
+
+def test_recommend_my_next_read_is_not_list():
+    assert not looks_like_list_request("Please recommend my next read.")
+    assert not looks_like_list_request("recommend my next read")
+
+
+def test_next_read_books_pagination_still_list():
+    assert looks_like_list_request("next read books")
+    assert looks_like_list_request("more read list")
