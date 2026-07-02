@@ -106,6 +106,18 @@ CREATE TABLE IF NOT EXISTS interactions (
     parse_fail BOOL DEFAULT 0,
     affiliate_clicked BOOL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS reading_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_phone TEXT NOT NULL,
+    book_id INTEGER,
+    custom_title TEXT,
+    custom_author TEXT,
+    event_type TEXT NOT NULL,
+    event_text TEXT,
+    metadata_json TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 BOOKS_OL_SCHEMA = """
@@ -203,7 +215,45 @@ class Store:
             await self._migrate_list_tables_drop_book_fk(conn)
             await self._migrate_want_note(conn)
             await self._migrate_books_ol_enrichment(conn)
+            await self._migrate_reading_events(conn)
             await conn.commit()
+
+    async def _migrate_reading_events(self, conn: aiosqlite.Connection) -> None:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='reading_events'"
+        )
+        if await cur.fetchone():
+            return
+        await conn.execute(
+            """
+            CREATE TABLE reading_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_phone TEXT NOT NULL,
+                book_id INTEGER,
+                custom_title TEXT,
+                custom_author TEXT,
+                event_type TEXT NOT NULL,
+                event_text TEXT,
+                metadata_json TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_reading_events_user ON reading_events (user_phone)"
+        )
+        await conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_reading_events_user_book
+            ON reading_events (user_phone, book_id)
+            """
+        )
+        await conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_reading_events_user_title
+            ON reading_events (user_phone, custom_title)
+            """
+        )
 
     async def _migrate_books_ol_enrichment(self, conn: aiosqlite.Connection) -> None:
         from app.books_ol_enrichment import ENRICHMENT_DB_COLUMNS
@@ -807,6 +857,88 @@ class Store:
             )
             await conn.commit()
         return "added"
+
+    async def append_reading_event(
+        self,
+        phone: str,
+        *,
+        event_type: str,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+        custom_author: str | None = None,
+        event_text: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        created_at: str | None = None,
+    ) -> int:
+        note = event_text.strip() if event_text and event_text.strip() else None
+        meta_json = json.dumps(metadata) if metadata else None
+        ts = created_at or datetime.utcnow().isoformat()
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO reading_events (
+                    user_phone, book_id, custom_title, custom_author,
+                    event_type, event_text, metadata_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    phone,
+                    book_id,
+                    custom_title,
+                    custom_author,
+                    event_type,
+                    note,
+                    meta_json,
+                    ts,
+                ),
+            )
+            await conn.commit()
+            return int(cur.lastrowid)
+
+    async def count_reading_events(self, phone: str) -> int:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT COUNT(*) AS n FROM reading_events WHERE user_phone = ?",
+                (phone,),
+            )
+            row = await cur.fetchone()
+            return int(row["n"]) if row else 0
+
+    async def get_reading_events(
+        self,
+        phone: str,
+        *,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses = ["user_phone = ?"]
+        params: list[Any] = [phone]
+        if book_id is not None:
+            clauses.append("book_id = ?")
+            params.append(book_id)
+        if custom_title is not None:
+            clauses.append("LOWER(custom_title) = LOWER(?)")
+            params.append(custom_title)
+        params.append(limit)
+        sql = f"""
+            SELECT *
+            FROM reading_events
+            WHERE {' AND '.join(clauses)}
+            ORDER BY id ASC
+            LIMIT ?
+        """
+        async with self.connection() as conn:
+            cur = await conn.execute(sql, params)
+            rows = await cur.fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            raw_meta = item.get("metadata_json")
+            item["metadata"] = json.loads(raw_meta) if raw_meta else {}
+            out.append(item)
+        return out
 
     async def remove_from_want_list(self, phone: str, book_id: int) -> bool:
         async with self.connection() as conn:

@@ -8,6 +8,20 @@ from typing import Any
 from app.book_match import pick_best_match
 from app.store import Store
 
+_UNICODE_APOSTROPHE = str.maketrans(
+    {
+        "\u2019": "'",
+        "\u2018": "'",
+        "\u2032": "'",
+    }
+)
+
+
+def normalize_read_log_text(text: str) -> str:
+    """Normalize curly quotes/apostrophes so DNF/finished patterns match mobile keyboards."""
+    return (text or "").translate(_UNICODE_APOSTROPHE)
+
+
 READ_SIGNALS = (
     "recently read",
     "just read",
@@ -53,17 +67,28 @@ _FINISHED_TITLE_STOP = (
 
 _LOVED_TITLE_STOP = r"(?:\s+because\b|\s+for\b|[.,;—–-]|$)"
 
+# Comma suffixes that express rating, not a second book ("finished X, I loved it").
+_READ_SENTIMENT_COMMA_TAIL = re.compile(
+    r",\s*(?:"
+    r"(?:i\s+)?(?:really\s+)?(?:loved|liked|enjoyed|hated)\s+it"
+    r"|(?:i\s+)?(?:really\s+)?(?:loved|liked|enjoyed|hated)"
+    r"|it\s+was\s+(?:great|good|amazing|okay|fine)"
+    r")\s*\.?$",
+    re.I,
+)
+
 FINISHED_TITLE_PATTERNS = (
     rf"(?:recently|just)\s+read(?:ing)?\s+(.+?){_FINISHED_TITLE_STOP}",
     rf"(?:i\s+)?(?:just\s+)?finished\s+reading\s+(.+?){_FINISHED_TITLE_STOP}",
     rf"(?:i\s+)?finished\s+reading\s+(.+?){_FINISHED_TITLE_STOP}",
     rf"(?:i\s+)?finished\s+(.+?){_FINISHED_TITLE_STOP}",
-    rf"i(?:'ve|\s+have)?\s+(?:also\s+)?read\s+(.+?){_FINISHED_TITLE_STOP}",
+    rf"(?<![a-z])i(?:'ve|\s+have)?\s+(?:also\s+)?read\s+(.+?){_FINISHED_TITLE_STOP}",
     r"(?:i\s+)?(?:have\s+)?also\s+read\s+(.+?)(?:[.,]|$)",
     rf"^(?:i\s+)?loved\s+(.+?){_LOVED_TITLE_STOP}",
     rf"^(?:i\s+)?(?:really\s+)?(?:didn'?t|did not)\s+(?:like|enjoy|love)\s+(.+?){_LOVED_TITLE_STOP}",
-    rf"^(?:i\s+)?(?:didn'?t|did not)\s+finish\s+(.+?)(?:\s*,|\s+because\b|[.;—–-]|$)",
-    r"^dnf['']?d?\s+(.+?)(?:\s*,|\s+because\b|[.,;—–-]|$)",
+    rf"^(?:i\s+)?(?:didn'?t|did not)\s+finish(?:\s+reading)?\s+(.+?)(?:\s*,|\s+because\b|[.;—–-]|$)",
+    rf"^dnf['']?d?\s+(.+?)(?:\s*,|\s+because\b|\s+(?:was|is|felt|got)\s+|[.;—–-]|$)",
+    rf"\bdnf['']?d?\s+(.+?)(?:\s*,|\s+because\b|\s+(?:was|is|felt|got)\s+|[.;—–-]|$)",
     rf"^hated\s+(.+?){_LOVED_TITLE_STOP}",
 )
 
@@ -90,17 +115,43 @@ def truncate_read_clause_preference_tail(clause: str) -> str:
     return clause[:cut].strip().rstrip(".,;—–-?! ")
 
 
+def strip_read_log_sentiment_tail(clause: str) -> str:
+    """Drop trailing comma sentiment ('finished X, I loved it') — not a second title."""
+    return _READ_SENTIMENT_COMMA_TAIL.sub("", (clause or "").strip()).strip()
+
+
+def _looks_like_discuss_read_question(user_msg: str) -> bool:
+    """Questions about saved or recommended books — not read-log statements."""
+    lower = normalize_read_log_text(user_msg).lower()
+    if re.search(r"\bwhy\s+(?:should\s+i\s+read|do\s+you\s+think)\b", lower):
+        return True
+    if re.search(r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\b", lower):
+        return True
+    if re.search(r"\b(?:tell me more|what did .+ recommend)\b", lower):
+        return True
+    return False
+
+
 def message_mentions_read_log(user_msg: str) -> bool:
     """True when the user is logging a finished/read book (not asking for recs)."""
-    lower = user_msg.lower()
+    msg = normalize_read_log_text(user_msg)
+    lower = msg.lower()
     if re.search(
         r"\b(what book should i read|what should i read|read next|recommend|suggest)\b",
         lower,
     ):
         return False
-    if any(signal in lower for signal in READ_SIGNALS):
+    if _looks_like_discuss_read_question(msg):
+        return False
+    if re.search(r"\b(?:recently|just)\s+read(?:ing)?\b", lower):
         return True
-    stripped = user_msg.strip()
+    if re.search(r"\b(?:also\s+read|have\s+also\s+read|already\s+read)\b", lower):
+        return True
+    if re.search(r"\bfinished(?:\s+reading)?\b", lower):
+        return True
+    if re.search(r"(?<![a-z])i(?:'ve|\s+have)?\s+(?:also\s+)?read\b", lower):
+        return True
+    stripped = msg.strip()
     return any(pat.search(stripped) for pat in _READ_LOG_OPENERS)
 
 
@@ -137,10 +188,11 @@ def infer_finished_title_and_author(user_msg: str) -> tuple[str | None, str | No
 
 
 def _extract_finished_title_raw(user_msg: str) -> str | None:
+    msg = strip_read_log_sentiment_tail(normalize_read_log_text(user_msg))
     for pattern in FINISHED_TITLE_PATTERNS:
-        match = re.search(pattern, user_msg, re.IGNORECASE)
+        match = re.search(pattern, msg, re.IGNORECASE)
         if match:
-            title = match.group(1).strip().rstrip(".,;")
+            title = match.group(1).strip().rstrip(".,;?")
             if len(title) > 2:
                 return title
     return None
@@ -152,7 +204,7 @@ def _planner_title_looks_like_whole_message(title: str, user_msg: str) -> bool:
 
 def looks_like_chat_single_log_read(user_msg: str) -> bool:
     """Single-book, single-line chat log_read (not a multiline/comma-list paste)."""
-    from app.intent_utils import looks_like_rec_request
+    from app.intent_utils import looks_like_add_want_request, looks_like_rec_request
 
     text = (user_msg or "").strip()
     if not text or "\n" in text:
@@ -162,6 +214,10 @@ def looks_like_chat_single_log_read(user_msg: str) -> bool:
     if looks_like_compound_log_and_recommend(text):
         return False
     if looks_like_rec_request(text):
+        return False
+    if looks_like_add_want_request(text):
+        return False
+    if _looks_like_discuss_read_question(text):
         return False
     if not message_mentions_read_log(text):
         return False
@@ -178,10 +234,14 @@ def apply_chat_log_read_routing(
 
     Returns (action_plan, entities, applied) where applied=True when log_read was forced.
     """
-    from app.intent_utils import looks_like_rec_request
+    from app.intent_utils import looks_like_add_want_request, looks_like_rec_request
 
     entities = dict(entities or {})
     if looks_like_rec_request(user_msg):
+        return action_plan, entities, False
+    if looks_like_add_want_request(user_msg):
+        return action_plan, entities, False
+    if _looks_like_discuss_read_question(user_msg):
         return action_plan, entities, False
     if not message_mentions_read_log(user_msg):
         return action_plan, entities, False
@@ -261,6 +321,7 @@ def extract_read_note_from_message(user_msg: str, *, title: str | None = None) -
     Handles because-clauses, em-dash tails, DNF comma reasons, and comma suffixes after title.
     """
     msg = truncate_read_clause_preference_tail((user_msg or "").strip())
+    msg = strip_read_log_sentiment_tail(msg)
     if not msg:
         return None
 
@@ -346,21 +407,19 @@ async def try_log_finished_book(
         return None
 
     matches = await store.search_books_by_title_author(title, author, limit=8)
+    rating, read_note = resolve_log_read_metadata(user_msg, entities, title=title)
     if not matches:
-        await store.add_custom_read(phone, title, author)
-        return (
-            f"I've noted that you finished *{title}* — it's not in my catalog yet, "
-            "but I'll remember it for your read list and future recommendations."
-        )
+        await store.add_custom_read(phone, title, author, rating=rating, read_note=read_note)
+        from app.list_sync import format_custom_read_reply
+
+        return format_custom_read_reply(title, author=author, rating=rating)
 
     book = pick_best_match(title, matches, author)
     if book is None:
-        await store.add_custom_read(phone, title, author)
-        return (
-            f"I've noted that you finished *{title}*"
-            + (f" by {author}" if author else "")
-            + " — I couldn't find a confident catalog match, so I've saved it on your read list."
-        )
+        await store.add_custom_read(phone, title, author, rating=rating, read_note=read_note)
+        from app.list_sync import format_custom_read_reply
+
+        return format_custom_read_reply(title, author=author, rating=rating)
 
     if await store.is_on_read_list(phone, book["id"]):
         return f"*{book['title']}* is already on your read list."
@@ -369,9 +428,16 @@ async def try_log_finished_book(
     _added, removed_from_want = await store.add_to_read_list(
         phone, book["id"], rating=rating, read_note=read_note
     )
-    if removed_from_want:
-        return (
-            f"Since you finished *{book['title']}*, I've added it to your read list "
-            "and removed it from your want list."
-        )
-    return f"I've added *{book['title']}* by {book['author']} to your read list."
+    from app.list_sync import ReadLogOutcome, format_single_read_reply
+
+    return format_single_read_reply(
+        book["title"],
+        book["author"],
+        outcome=ReadLogOutcome(
+            newly_added=True,
+            removed_from_want=removed_from_want,
+            dnf=rating == 2,
+        ),
+        only_log=True,
+        rating=rating,
+    )

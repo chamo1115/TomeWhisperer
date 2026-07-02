@@ -132,10 +132,28 @@ def looks_like_backlog_rec_request(user_msg: str) -> bool:
 
 def looks_like_memory_discuss_query(user_msg: str) -> bool:
     """Memory Q&A from stored notes — not list display or new catalog rec."""
+    from app.find_book_context import parse_discuss_pick_ordinal
+    from app.discuss_utils import PRIOR_REC_REFERENCE_PHRASES
+
     lower = user_msg.lower().strip()
     if not lower:
         return False
+    if parse_discuss_pick_ordinal(user_msg) or any(
+        p in lower for p in PRIOR_REC_REFERENCE_PHRASES
+    ):
+        return False
+    if looks_like_compare_backlog_query(user_msg):
+        return True
     if re.search(r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\b", lower):
+        return True
+    if re.search(
+        r"\bwhy\s+did\s+i\s+(?:even\s+)?(?:start|read|pick|choose|bother|try|stop|quit)\b",
+        lower,
+    ):
+        return True
+    if re.search(r"\bwhy\s+did\s+i\s+stop\s+reading\b", lower):
+        return True
+    if re.search(r"\bwhy\s+(?:didn't|did not|couldn't|could not)\s+(?:i\s+)?(?:finish|finish reading)\b", lower):
         return True
     if re.search(r"\bwhy\s+(?:do you think|should i read|did you pick|would you pick)\b", lower):
         return True
@@ -143,13 +161,217 @@ def looks_like_memory_discuss_query(user_msg: str) -> bool:
         r"\b(?:fits?|fit my|for my mood|from my want|from my backlog|from my tbr)\b", lower
     ):
         return True
-    if re.search(r"\bcompare\b", lower) and re.search(
-        r"\b(?:want\s+list|my\s+want|backlog|unread|tbr)\b", lower
-    ):
-        return True
     if re.search(r"\bwhat\s+did\s+\w+\s+recommend\b", lower):
         return True
     return False
+
+
+def looks_like_compare_backlog_query(user_msg: str) -> bool:
+    """Compare two or more saved want/read titles using the user's notes."""
+    lower = user_msg.lower().strip()
+    if not lower or "compare" not in lower:
+        return False
+    if extract_compare_backlog_segment(user_msg):
+        return True
+    return bool(
+        re.search(r"\b(?:want\s+list|my\s+want|backlog|unread|tbr)\b", lower)
+    )
+
+
+def split_compare_title_segments(segment: str) -> list[str]:
+    """Split 'East of Eden to Material World' or 'A and B' into title fragments."""
+    segment = (segment or "").strip()
+    if not segment:
+        return []
+    for pat in (r"\s+to\s+", r"\s+versus\s+", r"\s+vs\.?\s+", r"\s+with\s+"):
+        if re.search(pat, segment, re.I):
+            return [p.strip(" .,;\"'") for p in re.split(pat, segment, flags=re.I) if p.strip()]
+    from app.title_list_parse import split_title_segments
+
+    return split_title_segments(segment)
+
+
+def extract_compare_backlog_segment(user_msg: str) -> str | None:
+    """Title fragment(s) in a compare query."""
+    m = re.search(
+        r"\bcompare\s+(.+?)\s+from\s+my\s+(?:want(?:\s+list)?|backlog|tbr|unread)\b",
+        user_msg.strip(),
+        re.I,
+    )
+    if m:
+        return m.group(1).strip(" .,;\"'")
+    m = re.search(r"\bcompare\s+(.+?)\??\s*$", user_msg.strip(), re.I)
+    if not m:
+        return None
+    body = m.group(1).strip(" .,;\"'")
+    if re.search(r"\b(?:to|versus|vs\.?|with|and)\b", body, re.I):
+        return body
+    return None
+
+
+async def get_want_note_for_title(
+    store: Store,
+    phone: str,
+    title: str,
+) -> str | None:
+    """Return want_note for a catalog or custom want row matching title."""
+    from app.list_match_utils import title_matches_query
+
+    for row in await store.get_want_list(phone):
+        if title_matches_query(title, row.get("title") or ""):
+            note = (row.get("want_note") or "").strip()
+            return note or None
+    return None
+
+
+async def get_events_for_book(
+    store: Store,
+    phone: str,
+    *,
+    title: str | None = None,
+    book_id: int | None = None,
+    limit: int = 12,
+) -> list[dict[str, Any]]:
+    """Reading events for one book (catalog id or custom title)."""
+    if book_id is not None:
+        return await store.get_reading_events(phone, book_id=int(book_id), limit=limit)
+    if title:
+        return await store.get_reading_events(phone, custom_title=title, limit=limit)
+    return []
+
+
+def format_events_for_prompt(events: list[dict[str, Any]]) -> str:
+    """Compact event history for discuss prompts."""
+    if not events:
+        return ""
+    lines: list[str] = []
+    for ev in events[-8:]:
+        etype = ev.get("event_type") or "event"
+        text = (ev.get("event_text") or "").strip()
+        meta = ev.get("metadata") or {}
+        rating = meta.get("rating")
+        chunk = f"- {etype}"
+        if rating is not None:
+            chunk += f" (rating {rating})"
+        if text:
+            chunk += f": {text[:200]}"
+        lines.append(chunk)
+    return "\n".join(lines)
+
+
+async def build_memory_context_for_book(
+    store: Store,
+    phone: str,
+    row: dict[str, Any],
+) -> str:
+    """Flatten want/read notes + reading_events for one list row."""
+    parts: list[str] = []
+    want_note = (row.get("want_note") or "").strip()
+    read_note = (row.get("read_note") or "").strip()
+    rating = row.get("rating")
+    if want_note:
+        parts.append(f"Want-list note: {want_note}")
+    if read_note:
+        parts.append(f"Read note: {read_note}")
+    if rating is not None:
+        parts.append(f"Rating: {rating}/5")
+
+    book_id = row.get("id")
+    title = row.get("title")
+    events = await get_events_for_book(
+        store,
+        phone,
+        book_id=int(book_id) if book_id is not None else None,
+        title=title if book_id is None else None,
+    )
+    event_text = format_events_for_prompt(events)
+    if event_text:
+        parts.append(f"Event history:\n{event_text}")
+    return "\n".join(parts)
+
+
+async def resolve_compare_backlog_rows(
+    store: Store,
+    phone: str,
+    user_msg: str,
+) -> list[dict[str, Any]]:
+    """Match want/read list rows named in a compare query."""
+    from app.list_match_utils import title_matches_query
+
+    segment = extract_compare_backlog_segment(user_msg)
+    if not segment:
+        return []
+
+    want_rows = await store.get_want_list(phone)
+    read_rows = await store.get_read_list(phone)
+    saved_rows = want_rows + read_rows
+    if not saved_rows:
+        return []
+
+    fragments = split_compare_title_segments(segment)
+    matched: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for fragment in fragments:
+        frag = fragment.strip()
+        if len(frag) < 3:
+            continue
+        for row in saved_rows:
+            title = (row.get("title") or "").strip()
+            if not title:
+                continue
+            key = title.lower()
+            if key in seen:
+                continue
+            if title_matches_query(frag, title) or title_matches_query(title, frag):
+                matched.append(row)
+                seen.add(key)
+                break
+    return matched[:4]
+
+
+async def resolve_memory_discuss_row(
+    store: Store,
+    phone: str,
+    user_msg: str,
+) -> dict[str, Any] | None:
+    """Resolve pronoun / reflection questions to a saved read or want row."""
+    from app.find_book_context import load_find_book_session
+    from app.list_match_utils import title_matches_query
+
+    lower = user_msg.lower().strip()
+    if not lower:
+        return None
+
+    reflect = bool(
+        re.search(
+            r"\bwhy\s+did\s+i\s+(?:even\s+)?(?:start|read|pick|choose|bother|try|stop|quit)\b",
+            lower,
+        )
+        or re.search(r"\bwhy\s+did\s+i\s+stop\s+reading\b", lower)
+        or re.search(r"\bwhy\s+(?:didn't|did not|couldn't|could not)\s+(?:i\s+)?(?:finish|finish reading)\b", lower)
+        or re.search(r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\b", lower)
+        or re.search(r"\bwhy\s+should\s+i\s+read\b", lower)
+    )
+    has_pronoun = bool(re.search(r"\b(?:it|this|that|the book|the one)\b", lower))
+    if not reflect and not has_pronoun:
+        return None
+
+    read_rows = await store.get_read_list(phone)
+    want_rows = await store.get_want_list(phone)
+    saved_rows = read_rows + want_rows
+
+    session = await load_find_book_session(store, phone)
+    focus = (session.get("focus_title") or "").strip()
+    if focus:
+        for row in saved_rows:
+            if title_matches_query(focus, row.get("title") or ""):
+                return row
+
+    if read_rows:
+        return read_rows[0]
+    if want_rows:
+        return want_rows[0]
+    return None
 
 
 def _parse_want_count_from_context(context: str) -> int | None:

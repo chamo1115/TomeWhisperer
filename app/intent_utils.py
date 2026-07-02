@@ -133,7 +133,11 @@ def looks_like_add_want_request(user_msg: str) -> bool:
     if any(p in msg for p in ADD_WANT_PHRASES):
         return True
     if re.search(r"\b(add|save)\b", msg) and re.search(
-        r"\b(want|wants|to-read|to read|saved)\b", msg
+        r"\b(want|wants|to-read|to read|saved|tbr|wishlist)\b", msg
+    ):
+        return True
+    if re.search(r"\b(?:add|save|put)\b", msg) and re.search(
+        r"\b(?:want\s+list|want\s+to\s+read|to[\s-]?read\s+list|tbr|wishlist)\b", msg
     ):
         return True
     if re.search(r"\b(?:add|save)\s+(?:the\s+book\s+)?", msg):

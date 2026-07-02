@@ -2,7 +2,7 @@
 
 Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite only; Ollama `qwen2.5:14b` for planner and recommend/discuss.
 
-**Last updated:** 2026-06-28 — **M1.68 ✅** · **M1.7a Phase 1 🟡 playtest hardening on CLI** (backlog-first rec + discuss shipped; routing fixes in progress) → **M1.696 Whisper** → **M1.7 friend playtest**. **M1.67** Oracle deploy in parallel (Telegram 24/7 — not blocking CLI MVP validation).
+**Last updated:** 2026-07-02 — **M1.68 ✅** · **M1.7a Phases 1–3 ✅** (paused — Phase 4 via M1.696) · **M1.696 Whisper** ← **active** (LangGraph route; local polling) → **M1.67** Oracle *(optional)* → **M1.7** playtest.
 
 ---
 
@@ -46,7 +46,7 @@ Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite 
 
 | Phase | Goal | Ship when |
 |-------|------|-----------|
-| **1 — Prove memory retention** | Users entrust memory; backlog decisions work | **Now:** M1.68 ✅ → M1.7a Phase 1 → M1.696 → M1.7 playtest |
+| **1 — Prove memory retention** | Users entrust memory; backlog decisions work | **Now:** M1.68 ✅ → M1.7a Phases 1–3 ✅ → **M1.696** → M1.67 *(optional)* → M1.7 playtest |
 | **2 — Easier memory input** | Lower friction to build memory | **After retention signal:** M1.68b CSV, M1.9 photo, M1.7c lazy enrichment |
 | **3 — Smarter decisions + UI** | Richer ranking and surfaces | **After Phase 2:** M2 taste, M2b franchise, M1.7b cards/Mini App, M4 acquisition v2 |
 
@@ -108,9 +108,9 @@ Hard stop until playtest shows users would be upset if memory disappeared:
 → ✅ M1.68  reading memory ingestion  (Phases 1–9 ✅ — capture + notes + welcome)
 → M1.68b Goodreads CSV import      (**deferred** — post-retention convenience)
 → M1.69  find_book route + acquisition links v0  ✅ **frozen** — sufficient for beta
-→ M1.67  Oracle Cloud deploy        (24/7 Telegram — **in progress** — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md))
-→ M1.7a  reading memory first       (**Phase 1 🟡 CLI playtest** — backlog rec + discuss; Telegram after M1.67)
-→ M1.696 Whisper (Telegram social share + memory events)  (Benny → Brandon — requires live bot)
+→ M1.7a  reading memory first       (**Phases 1–3 ✅ paused** — Phase 4 ships with M1.696)
+→ M1.696 Whisper (Telegram social share + memory events)  ← **active** (local polling OK)
+→ M1.67  Oracle Cloud deploy        (**optional** — 24/7 hosting before playtest if desired)
 → M1.7   friend playtest           (validate **reading memory** hypothesis — 20–50 users)
 → M1.7b  backlog decision surface  (**post-playtest** — Telegram cards/buttons; Mini App later)
 → M1.7c  lazy book enrichment       (**post–M1.7a** — organic catalog growth from user titles)
@@ -144,7 +144,7 @@ Hard stop until playtest shows users would be upset if memory disappeared:
 |---|--------|---------------|
 | 1 | **Paste → decide** | Messy import → “what should I read next?” uses *their* notes, mood, and want list — not catalog strangers |
 | 2 | **Why saved** | “Why did I save this?” / compare two on list → answer from memory, not invented catalog pitch |
-| 3 | **Friend memory** | Whisper in → later “what did [friend] recommend?” (M1.696; after deploy) |
+| 3 | **Friend memory** | Whisper in → later “what did [friend] recommend?” (**M1.696** — any-time route from read/want/rec) |
 
 **Ideal customer profile (M1.7 playtest recruitment):**
 
@@ -252,7 +252,7 @@ Items **done in repo** with pytest/regression coverage. See `tests/REGRESSION_CA
 | List import (messy paste) | **✅ Shipped** (M1.68 Phases 4–6) |
 | Chat log_read notes | **✅ Shipped** (M1.68 Phase 7) |
 | Goodreads CSV import | **Deferred** → **M1.68b** |
-| **24/7 Telegram hosting** | **In progress** → **M1.67** ([M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md)) — Oracle Always Free ARM; blocks Whisper + playtest |
+| **24/7 Telegram hosting** | **Optional** → **M1.67** ([M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md)) — only if playtest needs always-on bot; **local polling + coordinated sessions OK for M1.696 build** |
 | **`find_book` route + acquisition links** | **✅ Shipped** (M1.69) — on-demand only; `ENABLE_FIND_BOOK=0` to disable |
 | **Why user liked a book** (per-read reasons → retrieval) | **Open** → **M2** (D17) + **M2.5** |
 | **Cold-start retrieval polish** (blank-slate ≤3 seeds) | **Open** → **M1.6 validation backlog** — see § M1.6 validation backlog |
@@ -415,7 +415,7 @@ See **§ M1.65 — Zero-result catalog fallback**. Implement **after M1.7 playte
 
 **Out of scope:** `user_books` table; lazy enrichment queue (**→ M1.7c**); schema rip-and-replace; new agents; M1.6 / catalog optimization.
 
-**Depends on:** **M1.68** import + notes. **Can implement Phases 1–3 on CLI before M1.67.** **Blocks M1.7** playtest.
+**Depends on:** **M1.68** import + notes. **Phases 1–3 ✅ shipped** (Telegram + CLI). **Paused** — Phase 4 resumes via **M1.696**. **Blocks M1.7** playtest (with M1.696).
 
 **Full spec:** [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md).
 
@@ -545,12 +545,12 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | **M1.65 — Catalog miss fallback** | **Deferred (post–M1.7)** | **P1.8** zero-result pipeline: title match → Qwen destructure → trope hybrid search + transition UX | Custom/missing reads power vibe recs (Elisa job) | Named missing title → recs + `missing_books` log |
 | **M1.68 — Reading memory ingestion** | **✅ Complete** | **P1.9** Phases 1–9: welcome, messy paste, chat notes, whisper API | Paste messy lists; notes in DB | [M1_68_ONBOARDING.md](./M1_68_ONBOARDING.md) |
 | **M1.68b — Goodreads CSV** | **Deferred** | Convenience import for minority cohort | CSV export → read/want + reviews | [M1_68b_GOODREADS_IMPORT.md](./M1_68b_GOODREADS_IMPORT.md); post-M1.7 or on demand |
-| **M1.67 — Oracle Cloud deploy** | **In progress** | Always Free ARM VM: Ollama + polling + systemd; sync `.env` + `tomewhisperer.db` | 24/7 Telegram when dev laptop blocks `api.telegram.org` | [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
-| **M1.7a — Reading memory first** | **Phase 1 🟡 CLI playtest** | **D21** — backlog-first rec + evidence bundles + discuss on picks shipped on CLI; Phases 2–3 (events, full memory discuss) next | “What next?” from **your backlog**, cites notes; mood-aware; catalog fallback on explicit discovery | [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md); [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md) |
+| **M1.67 — Oracle Cloud deploy** | **Optional (pre-playtest)** | Always Free ARM VM: Ollama + polling + systemd; sync `.env` + `tomewhisperer.db` | 24/7 Telegram when dev laptop off — **or** coordinate polling windows on Mac | [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
+| **M1.7a — Reading memory first** | **Phases 1–3 ✅ paused** | **D21** — backlog-first rec, `reading_events`, memory discuss shipped on Telegram | “What next?” from **your backlog**, cites notes; DNF/compare discuss | [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md); Phase 4 resumes via **M1.696** |
 | **M1.7c — Lazy book enrichment** | **Deferred (post–M1.7a)** | Unknown/custom titles → OL metadata queue → catalog profile for future evidence | Custom want titles get blurbs over time | Retention signal or metadata gap blocks backlog quality |
 | **M1.69 — `find_book` + acquisition v0** | **✅ Shipped (frozen)** | **P2.1a** + **D20** — on-demand deep links only | “Help me find *X*” → Libby + Kindle + … | No new investment unless users request |
-| **M1.696 — Whisper (Telegram social share)** | Planned (**after M1.7a Phases 1–3**, can overlap Phase 4) | Native Telegram share + **memory event** (`friend_recommendations` + `reading_events`) | Friend rec stored with reason; “what did X recommend?” | See [M1_696_WHISPER.md](./M1_696_WHISPER.md); **requires M1.67** |
-| **M1.7 — Friend playtest** | Planned (**after M1.68 + M1.67 + M1.7a + M1.696**) | Cloud-hosted Telegram, 20–50 users; **memory hypothesis** interview script | Import → backlog decision → memory discuss → whisper | “Would you be upset if history disappeared?” majority yes |
+| **M1.696 — Whisper (Telegram social share)** | **Active** | **LangGraph route** — whisper any book from read/want list or last rec + native Telegram share + **memory event** | Friend rec stored with reason; “what did X recommend?” | [M1_696_WHISPER.md](./M1_696_WHISPER.md); **local polling OK** — M1.67 optional |
+| **M1.7 — Friend playtest** | Planned (**after M1.68 + M1.7a 1–3 + M1.696**; M1.67 optional) | Telegram (polling on Mac or VM), 20–50 users; **memory hypothesis** interview script | Import → backlog decision → memory discuss → whisper | “Would you be upset if history disappeared?” majority yes |
 | **M1.7b — Backlog decision surface** | **Deferred (post–M1.7)** | Structured backlog UX: Telegram formatted cards + inline buttons; optional Mini App / web board later | “You have N unread — pick one” with tap-to-choose; compare top 3 | Playtest asks for visual backlog; builds on M1.7a engine only |
 | **M1.9 — Bookshelf photo import** | **Deferred (P2 onboarding)** | Photo → vision/OCR → title match → user confirm → same import path as paste | “Scan my bookshelf” → import 40+ books in one flow | Post-retention OR cohort won’t paste; **not** before M1.7 playtest |
 | **M2 — Taste pillars** | Planned (after M1.7 or parallel late playtest) | **P1.1** + P3 taste job wiring + **structured user profile** for retrieve (preferred/avoid tropes & elements, pacing, profile query blob for open-ended rec) | “I hate horror” remembered; “next read” works without a crisp query | Pillar dislikes filter before top-k; profile blob drives M1.6 when user has history |
@@ -574,11 +574,9 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | 2 | ~~M1.75f + M1.6f core~~ ✅ Shipped | M1.75f / M1.6f |
 | 3 | ~~M1.68~~ ✅ Phases 1–9 complete | M1.68 |
 | 4 | ~~M1.69~~ — `find_book` ✅ **frozen** | M1.69 |
-| 5 | **M1.67** — Oracle Cloud deploy (24/7 Telegram) | **M1.67** ← parallel; not blocking CLI Phase 1 exit |
-| 5b | **M1.7a Phase 1** — backlog + evidence bundles + discuss on picks | **M1.7a** ← **🟡 playtest hardening now** |
-| 6 | **M1.7a Phases 2–3** — `reading_events` + full memory discuss fetchers | M1.7a |
-| 7 | **M1.696** — Whisper + friend recommendation memory | M1.696 |
-| 8 | **M1.7** — friend playtest (20–50) — **memory hypothesis** | M1.7 |
+| 5 | **M1.696** — Whisper + friend recommendation memory | **M1.696** ← **active** (local Telegram polling) |
+| 6 | **M1.67** — Oracle Cloud deploy *(optional)* | M1.67 — only if 24/7 needed before/during playtest |
+| 7 | **M1.7** — friend playtest (20–50) — **memory hypothesis** | M1.7 |
 | 9 | **M1.7b** — backlog decision surface (Telegram UX) — **if playtest retention** | M1.7b |
 | 10 | **M1.65** — catalog miss fallback — **post-playtest, deprioritized** | M1.65 |
 | — | ~~M1.6 validation backlog~~ — **frozen** until retention | M1.6 |
@@ -743,10 +741,10 @@ python scripts/init_db_ol.py --append
 - [x] **M1.68** — Phases 1–9 ✅ (capture, notes, welcome, whisper API)
 - [ ] **M1.68b** Goodreads CSV — **deferred** ([M1_68b_GOODREADS_IMPORT.md](./M1_68b_GOODREADS_IMPORT.md))
 - [x] **M1.69** `find_book` route + acquisition links v0 (`ENABLE_PURCHASE_LINKS=1`) — **frozen**
-- [ ] **M1.67** Oracle Cloud deploy — 24/7 Telegram (**in progress** — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md))
-- [ ] **M1.7a** reading memory first — backlog rec, `reading_events`, memory discuss ([M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md))
-- [ ] **M1.696** Whisper — Telegram social share + friend recommendation memory
-- [ ] M1.7 friend playtest — **after M1.68 + M1.67 + M1.7a + M1.696** (memory hypothesis)
+- [ ] **M1.696** Whisper — Telegram social share + friend recommendation memory ← **active**
+- [ ] **M1.67** Oracle Cloud deploy — 24/7 Telegram (**optional** — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md))
+- [x] **M1.7a** reading memory first Phases 1–3 — backlog rec, `reading_events`, memory discuss ([M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md)) — **paused**; Phase 4 via M1.696
+- [ ] M1.7 friend playtest — **after M1.68 + M1.7a 1–3 + M1.696** (M1.67 optional)
 - [ ] **M1.7b** backlog decision surface — **post–M1.7**, if retention validates
 - [ ] **M1.9** bookshelf photo import — **P2**, post-retention (before or instead of M1.68b per cohort)
 - [ ] M1.65 catalog miss fallback (P1.8) — **post-playtest, deprioritized**
@@ -861,7 +859,7 @@ User message
 
 ### M1.6 validation backlog (**frozen** until M1.7 retention signal)
 
-**Principle:** Rec pipeline remains **fallback tier** for discovery asks. **Do not block M1.68 → M1.67 → M1.7a → M1.696 → M1.7** on golden-query polish. Resume only if playtest shows users want more catalog discovery after memory features land.
+**Principle:** Rec pipeline remains **fallback tier** for discovery asks. **Do not block M1.68 → M1.7a → M1.696 → M1.67 (optional) → M1.7** on golden-query polish. Resume only if playtest shows users want more catalog discovery after memory features land.
 
 | Item | Problem | Target |
 |------|---------|--------|
@@ -1041,11 +1039,13 @@ Items surfaced in CLI playtest that **M1.6** (or adjacent work) should complete:
 | Telegram streaming for rec/list (not only CLI) | **M5** | `telegram_handlers` incremental send |
 | Intake fast path; `keep_alive`; pool tuning | **M5** | After M1.6 quality baseline locked |
 
-## M1.67 — Oracle Cloud deploy (24/7 Telegram) — **in progress**
+## M1.67 — Oracle Cloud deploy (24/7 Telegram) — **optional (pre-playtest)**
 
-**Problem:** Dev laptops on corporate networks often **cannot reach `api.telegram.org`** (TCP 443 timeout). Telegram is the real user surface for import, Whisper, and playtest — CLI is dev-only.
+**Problem:** Dev laptops cannot run polling 24/7. Friends need the bot only when you're not coordinating sessions — or when corporate networks block `api.telegram.org`.
 
-**Goal:** Run `run_telegram_polling.py` + Ollama on an **Oracle Cloud Always Free** ARM VM (~24 GB RAM) so the bot is up 24/7 for beta users.
+**Goal:** Run `run_telegram_polling.py` + Ollama on an **Oracle Cloud Always Free** ARM VM (~24 GB RAM) so the bot is up without your Mac.
+
+**Default for now:** Build and test **M1.696** + memory features on **local Telegram polling**; coordinate playtest windows with users. Deploy Oracle only if you want hands-off 24/7 before or during M1.7.
 
 **Implementation plan:** **[M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md)** (phased checklist — same style as M1.68).
 
@@ -1061,9 +1061,9 @@ Items surfaced in CLI playtest that **M1.6** (or adjacent work) should complete:
 
 **Out of scope (v1):** Auto-deploy on push; multi-VM scale; managed LLM API swap.
 
-**Depends on:** M1.68 ✅ complete.
+**Depends on:** M1.68 ✅ complete. **Does not block:** M1.696, M1.7a Phases 1–3.
 
-**Blocks:** **M1.696 Whisper** (deep links + callbacks need live bot), **M1.7a**, **M1.7 playtest** (20–50 users cannot rely on dev laptop).
+**Use when:** 24/7 friend cohort without laptop babysitting — **or** dev network cannot reach Telegram API.
 
 **Exit criteria:**
 
@@ -1192,73 +1192,73 @@ User: "help me find The Martian" / "where can I get #2?"
 
 ## M1.696 — Whisper (Telegram social share)
 
-**Implementation plan:** [M1_696_WHISPER.md](./M1_696_WHISPER.md) — phased build; **start after M1.68**.
+**Implementation plan:** [M1_696_WHISPER.md](./M1_696_WHISPER.md) — phased build; **start after M1.68 + M1.7a Phases 1–3**.
 
 **Problem:** Survey job #5 — trusted network effect (Benny → Brandon). Users want to send a **personalized** book pick to a friend, not a generic link dump. Copy-paste acquisition snippets (M1.695) do not capture the “why you’ll love this” social moment.
 
-**Goal:** Let User A wrap a rec pick + one-sentence personal note and send via **native Telegram share** (`t.me/share/url` contact picker). User B opens a deep link, sees a **whisper card**, one-taps **Add to TBR**, then sees the **M1.68 welcome + next steps** (discuss this book, find it, recommend similar) so the social moment leads into ongoing use — not a dead end.
+**Goal:** At **any time**, User A picks a book from their **read list**, **want list**, or **last catalog rec**, adds a one-sentence personal note, and sends via **native Telegram share** (`t.me/share/url`). User B opens a deep link, sees a **whisper card**, one-taps **Add to TBR**, then sees **M1.68 welcome + next steps** — not a dead end.
+
+**Product constraint (v0):** Whisper is a **first-class LangGraph route** (like `find_book` / `discuss`) — **not** a post-recommend-only footer action.
 
 **Architecture (fits existing stack):**
 
 | Layer | Approach |
 |-------|----------|
-| **Storage** | `book_whispers` table via `Store.init_schema()` — `whisper_token`, `sender_user_id` (`tg:{chat_id}`), `sender_display_name`, `book_id` (FK), `sender_note`, `created_at`, `expires_at`, optional `redeemed_at` |
-| **Book resolution** | Last rec session + ordinals (`get_last_recommendations`) — same as `add first` |
+| **Routing** | Intake early-return → `action_plan: ["whisper"]` → `_run_whisper` in `action_runner.py` |
+| **Storage** | `book_whispers` — token, sender, `book_id` and/or `custom_title`/`custom_author`, `source`, note, expiry |
+| **Book resolution** | `resolve_whisper_target()` — want list · read list · last rec ordinal · list ordinal · conversation focus (mirrors `find_book`) |
 | **Multi-turn note** | `profile_json.pending_whisper` — same pattern as `pending_log_read` |
-| **Telegram** | Pre-router in `telegram_handlers` (not LangGraph) for `/start whisper_{token}` + `callback_query`; extend `telegram_client` with inline keyboards, `answerCallbackQuery`, `editMessageText`; add `callback_query` to `allowed_updates` |
-| **Share URL** | `https://t.me/share/url?url={encoded_deep_link}&text={encoded_preview}` → deep link `https://t.me/{bot}?start=whisper_{token}` |
-| **TBR save** | `store.add_to_want_list(recipient_user_id, book_id)` |
+| **Telegram (recipient)** | Pre-router in `telegram_handlers` for `/start whisper_{token}` + `callback_query`; extend `telegram_client` with inline keyboards |
+| **Share URL** | `https://t.me/share/url?url={encoded_deep_link}&text={encoded_preview}` → `https://t.me/{bot}?start=whisper_{token}` |
+| **TBR save** | `add_to_want_list` (catalog id or custom row) |
+| **Memory (M1.7a Phase 4)** | On redeem: `friend_recommendations` + `reading_events` (`recommended_by_friend`) |
 
 **Scope (v0 — playtest-safe):**
 
-- Trigger: rule-based `whisper first/second/third to a friend` (alias: `send … to a friend`; no LLM routing required)
-- Pending note collection (≥3 words validation)
-- Whisper create + inline **“Share whisper”** button
-- `/start whisper_{token}` → formatted whisper card
-- **Add to TBR** callback → want list → **M1.68 welcome + whisper CTAs** (discuss / find / recommend similar)
-- Token expiry (e.g. 30 days)
-- Basic whisper logging (table + optional `interactions` metadata)
-- **Telegram-only** for v0 (CLI playtesters skip this feature)
+- **Triggers (rule-based intake):** `whisper {title} to a friend` · `whisper second to a friend` · `whisper #N from my want list` · `whisper this to a friend` (conversation focus); alias `send … to a friend`
+- Multi-source resolution: **read list**, **want list** (incl. custom import rows), **last rec ordinals** — no fresh rec required
+- Pending note collection (≥3 words) → whisper row → inline **Share whisper** button
+- `/start whisper_{token}` → whisper card → **Add to TBR** → M1.68 welcome + whisper CTAs
+- Token expiry (30 days); basic logging
+- **Telegram-only** for v0 (CLI playtesters skip share UI)
 
 **Out of scope (v0 — track for later):**
 
 | Item | Target |
 |------|--------|
-| **“Say Thanks”** relay to sender | v0.2 (needs sender `chat_id` stored on whisper row) |
-| LLM-routed “whisper this book to my friend” in intake | Post-playtest |
+| **“Say Thanks”** relay to sender | v0.2 |
+| LLM-paraphrase routing (“tell my friend about that sci-fi one”) | Post-playtest |
+| Title with **no** list/rec/catalog match | v0.2 — clarifier + suggest list |
+| Auto-popup whisper after every recommend | Rejected — optional footer hint only |
+| CLI / SMS / iMessage share | **M1.695** (deferred) |
 | Whisper analytics dashboard | Post-playtest |
-| CLI / SMS / iMessage share path | **M1.695** (deferred) or never |
-| Custom / non-catalog books in whispers | Post **M1.65** polish |
-| Auto-suggest whisper after every recommend | Rejected — footer hint only |
-| Whispers for arbitrary titled books (not last rec) | v0.2 — resolve via `find_book` title machinery |
-| Affiliate / share tracking | **M4** |
-| python-telegram-bot SDK | Rejected — extend existing httpx client |
-| Storing recipient `@username` as primary key | Rejected — use `tg:{chat_id}`; username optional for display only |
+| python-telegram-bot SDK | Rejected — extend httpx client |
 | Separate sync `sqlite3` whisper script | Rejected — use async `Store` |
 
-**Depends on:** Rec + want list ✅; Telegram bot running (`TELEGRAM_BOT_TOKEN`, **`@TomeWhispererBot`**). **Requires M1.68** — recipient welcome after TBR redeem (see [M1_696_WHISPER.md](./M1_696_WHISPER.md)).
+**Depends on:** M1.68 ✅ · M1.7a Phases 1–3 ✅ · Telegram bot via **local polling or VM**. **Does not require M1.67.**
 
-**Does not depend on:** M1.69 `find_book`, M1.65 catalog miss, M2 taste pillars.
+**Does not depend on:** M1.65 catalog miss, M2 taste pillars.
 
 **Exit criteria:**
 
-- Sender: `whisper second to a friend` → note → share button → native picker opens.
-- Recipient: tap link → whisper card → **Add to TBR** → book on want list → **welcome + next-step CTAs**.
-- Invalid/expired token → friendly error (not help wall).
-- pytest: whisper create, lookup, TBR callback, expiry.
-- Manual Telegram end-to-end pass on two test accounts.
+- **Want list:** `whisper {title} to a friend` (no prior rec in session) → note → share → native picker.
+- **Read list:** `whisper {title} to a friend` → same flow.
+- **Last rec:** `whisper second to a friend` → same flow.
+- Recipient: link → whisper card → **Add to TBR** → want list → **welcome + next-step CTAs**.
+- Invalid/expired token → friendly error.
+- pytest: CRUD, multi-source resolution, TBR callback, expiry.
+- Manual Telegram E2E on two test accounts.
 
-**Playtest demo script (optional step 7 — § M1.7):**
+**Playtest demo script (§ M1.7 — steps 6–7):**
 
 | Step | User action | Expected behavior |
 |------|-------------|-------------------|
-| 7 | “whisper second to a friend” → one-sentence note → share button | Friend opens link, sees whisper card, adds to want list |
+| 6 | `whisper Code of Capital to a friend` → note → share *(Telegram)* | From **want list** — no catalog rec required in session |
+| 7 | Friend opens link → Add to TBR; sender asks “what did [name] recommend?” | Memory stored; **M1.7a** friend-rec query works |
 
-**Effort:** 1–2 focused sessions.
+**Effort:** 2–3 focused sessions (Phases 1–5 per [M1_696_WHISPER.md](./M1_696_WHISPER.md)).
 
-**Not blocking M1.7** if time-constrained — but high demo value for Telegram cohort (survey job #4 — memory events).
-
-**M1.7a alignment:** Whisper must write `friend_recommendations` + `reading_events` so recipients can ask “what did [friend] recommend?” See [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) Phase 4.
+**M1.7a alignment:** Whisper redeem completes **M1.7a Phase 4** — `friend_recommendations` + `reading_events`. See [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md).
 
 ---
 
@@ -1293,7 +1293,7 @@ User message (+ mood) → memory_retrieve (SQL, ≤15 BacklogCandidate + evidenc
 - New LangGraph nodes or vector DB
 - Catalog expansion (M1.75d), M1.6 optimization, find_book v2
 
-**Depends on:** **M1.68** (import + `read_note` / `want_note`). **Phases 1–3 testable on CLI without M1.67.** **M1.67** recommended before Telegram validation.
+**Depends on:** **M1.68** (import + `read_note` / `want_note`). **Phases 1–3 ✅** shipped on Telegram. **Paused** — Phase 4 (whisper memory) ships with **M1.696**.
 
 **Blocks:** **M1.7** playtest — must validate memory hypothesis, not catalog rec quality.
 
@@ -1441,7 +1441,7 @@ User sends photo(s) of bookshelf (vertical spines)
 
 **Setup:**
 
-- Run bot on Oracle VM (M1.67); watch logs live.
+- Run bot via **local Telegram polling** (`python scripts/run_telegram_polling.py`) — coordinate sessions with friends; **or** Oracle VM (M1.67) if 24/7 needed.
 - `CATALOG_SOURCE=openlibrary`; onboarding + backlog rec + memory discuss + Whisper live.
 - `ENABLE_PURCHASE_LINKS=1` for find_book demo only.
 - Collect: import depth, backlog rec usage, memory discuss queries, whisper sends, **7-day return**; secondary: misfires, missing titles (→ M1.65 / M1.75d backlog if retention proven).
@@ -1455,7 +1455,7 @@ User sends photo(s) of bookshelf (vertical spines)
 | 3 | “What should I read next?” | **M1.7a** — picks from **want backlog**, cites notes — not catalog strangers |
 | 4 | “Why did I save [title]?” | **M1.7a** memory discuss — answer from `want_note` / events |
 | 5 | “Recommend something completely new in [genre]” | **M1.6 fallback** — catalog retrieve demo |
-| 6 | “send second to a friend” → reason → share *(Telegram)* | **M1.696** — friend TBR + reason stored as memory |
+| 6 | `whisper Code of Capital to a friend` → reason → share *(Telegram)* | **M1.696** — from **want list**; friend TBR + reason stored as memory |
 | 7 | Friend: “What did [name] recommend?” | **M1.7a** — friend recommendation query |
 | 8 | “help me find #1” | **M1.69** `find_book` (unchanged, optional) |
 
@@ -1508,7 +1508,7 @@ User sends photo(s) of bookshelf (vertical spines)
 
 ## M5 — Latency-only fixes (quality-first track)
 
-**Principle:** Quality stack first (**M1.75 → M1.6 → M1.68 → M1.7a → M1.67 → M1.696 → M1.7 playtest**), then whole-turn speed **without degrading memory UX**. Catalog retrieve is fallback tier only.
+**Principle:** Quality stack first (**M1.75 → M1.6 → M1.68 → M1.7a → M1.696 → M1.67 (optional) → M1.7 playtest**), then whole-turn speed **without degrading memory UX**. Catalog retrieve is fallback tier only.
 
 **Scope (latency only — do not duplicate M1.6):**
 
@@ -1586,7 +1586,7 @@ User sends photo(s) of bookshelf (vertical spines)
 - Goodreads profile scrape or OAuth (**M1.68b** CSV only, deferred)
 - Auto-append acquisition links on every recommend reply (D20 — use `find_book` instead)
 - Promising exact edition/format during recommendation (D9 — channel links are search pages, not edition picks)
-- **M1.696 Whisper** v0 items: “Say Thanks”, LLM whisper routing, CLI share, whisper analytics, arbitrary-title whispers (see § M1.696 out-of-scope table)
+- **M1.696 Whisper** v0 deferrals: “Say Thanks”, LLM paraphrase routing, CLI share, whisper analytics, unmatched free-form titles (see § M1.696 out-of-scope table)
 - **M1.695** `share_book` SMS/iMessage copy-paste snippet — deferred until post-**M4** or explicit cohort ask
 
 ---
@@ -1624,21 +1624,20 @@ User sends photo(s) of bookshelf (vertical spines)
 
 ## Next step (start here)
 
-**Immediate:** **M1.67** deploy (when capacity available) **∥ M1.7a Phase 1 on CLI** → **M1.696** → **M1.7** playtest.
+**Immediate:** **M1.696 Whisper** (local Telegram polling) → **M1.67** *(optional, pre-playtest)* → **M1.7** playtest.
 
-1. **M1.67:** Oracle deploy — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) · quick ref [DEPLOY_ORACLE.md](./DEPLOY_ORACLE.md)
-2. **M1.7a:** decision support (evidence bundles + backlog rec) — [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) — **Phase 1 can start now**
-3. **M1.696:** Whisper + friend memory events — [M1_696_WHISPER.md](./M1_696_WHISPER.md)
-4. **M1.7:** friend playtest — [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md)
-5. **Post-playtest:** M1.7b (if retention), M1.9 or M1.68b (per cohort), M1.65, M1.75d — only if retention validates
+1. **M1.696:** Whisper + friend memory events — [M1_696_WHISPER.md](./M1_696_WHISPER.md) ← **active**
+2. **M1.67:** Oracle deploy *(optional)* — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) · quick ref [DEPLOY_ORACLE.md](./DEPLOY_ORACLE.md)
+3. **M1.7:** friend playtest — [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md)
+4. **Post-playtest:** M1.7b (if retention), M1.9 or M1.68b (per cohort), M1.65, M1.75d — only if retention validates
 
 ---
 
 ## Handoff for new chat
 
-> **Where we are (2026-06-18):** M1 + M1.5 + M1.75 + **M1.6** + **M1.75f** + **M1.6f** + **M1.69** + **M1.68** ✅. **Product refocus:** reading memory / **decision support** (D21).
+> **Where we are (2026-07-02):** M1 + M1.5 + M1.75 + **M1.6** + **M1.75f** + **M1.6f** + **M1.69** + **M1.68** ✅ + **M1.7a Phases 1–3** ✅. **Product refocus:** reading memory / **decision support** (D21).
 >
-> **You are here:** **M1.67** Oracle deploy ([M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md), capacity-blocked) **∥ M1.7a Phase 1 on CLI** → **M1.696** → **M1.7** playtest.
+> **You are here:** **M1.696 Whisper** ([M1_696_WHISPER.md](./M1_696_WHISPER.md)) — build on **local Telegram polling** → **M1.67** *(optional)* → **M1.7** playtest.
 >
 > **Key files:** `app/onboarding.py`, `app/memory_retrieve.py` (new), `app/paste_import.py`, `scripts/verify_m168_phase89.py`, `docs/M1_67_ORACLE_DEPLOY.md`, `docs/M1_7a_MEMORY_FIRST.md`.
 >

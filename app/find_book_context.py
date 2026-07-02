@@ -135,6 +135,27 @@ async def pause_discuss_thread(store: Any, phone: str) -> None:
     await _save_session(store, phone, session)
 
 
+async def set_list_discuss_focus(
+    store: Any,
+    phone: str,
+    *,
+    title: str,
+    book_id: int | None = None,
+) -> None:
+    """Remember a saved list title for follow-up memory discuss (it/this/that)."""
+    session = await load_find_book_session(store, phone)
+    clean_title = (title or "").strip()
+    if not clean_title:
+        return
+    if book_id is not None and int(book_id) > 0:
+        session["focus_book_id"] = int(book_id)
+    else:
+        session.pop("focus_book_id", None)
+    session["focus_title"] = clean_title
+    session["discuss_thread_active"] = True
+    await _save_session(store, phone, session)
+
+
 async def record_find_book(
     store: Any,
     phone: str,
@@ -202,6 +223,7 @@ def parse_discuss_pick_ordinal(user_msg: str) -> int | None:
         r"\brecommendation\s+#?\s*(\d)\b",
         r"\bnumber\s+(\d)\b",
         r"\babout\s+#(\d)\b",
+        r"(?<!\w)#(\d)\b",
     ):
         m = re.search(pat, msg)
         if m:

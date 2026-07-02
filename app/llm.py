@@ -327,6 +327,7 @@ async def discuss_recommendations(
     recommended_books: list[dict[str, Any]],
     *,
     read_books: list[dict[str, Any]] | None = None,
+    discuss_intent: str | None = None,
 ) -> tuple[DiscussOut | None, bool]:
     if not recommended_books:
         return None, True
@@ -336,8 +337,9 @@ async def discuss_recommendations(
         conversation_context,
         recommended_books,
         read_books=read_books,
+        discuss_intent=discuss_intent,
     )
-    return await parse_with_retry(get_discuss_system(), prompt, DiscussOut)
+    return await parse_with_retry(get_discuss_system(discuss_intent), prompt, DiscussOut)
 
 
 def _discuss_books_prompt(
@@ -346,11 +348,12 @@ def _discuss_books_prompt(
     recommended_books: list[dict[str, Any]],
     *,
     read_books: list[dict[str, Any]] | None = None,
+    discuss_intent: str | None = None,
 ) -> str:
     books_text = "\n".join(
         f"- id={b['id']}: {b['title']} by {b['author']}\n"
         f"  Genres: {b.get('genres', '') or 'unknown'}\n"
-        f"  Description: {(b.get('description') or 'No description in catalog.')[:650]}"
+        f"  Description: {(b.get('description') or 'No description in catalog.')[:900]}"
         for b in recommended_books
     )
     read_section = ""
@@ -362,10 +365,23 @@ def _discuss_books_prompt(
             "\n\nBooks they've read (use to explain fit — do not recommend new titles):\n"
             + "\n".join(read_lines)
         )
+    memory_section = ""
+    if discuss_intent in ("memory_query", "compare_backlog"):
+        memory_section = (
+            "\n\nMEMORY MODE: The user is asking about their saved reading memory — NOT fresh picks. "
+            "Use want-list notes, read notes, ratings, and event history embedded in each description. "
+            "Quote or paraphrase their saved notes when explaining why they saved a title. "
+            "If a note is missing, say so honestly. Do NOT recommend new catalog books."
+        )
+    if discuss_intent == "compare_backlog":
+        memory_section += (
+            "\nCompare the listed want-list titles side by side using their notes and catalog blurbs."
+        )
     return (
         f"{conversation_context}\n\n"
         f"Recommended books:\n{books_text}"
-        f"{read_section}\n\n"
+        f"{read_section}"
+        f"{memory_section}\n\n"
         f"---\nCurrent user message:\n{user_msg}"
     )
 
@@ -376,6 +392,7 @@ async def discuss_recommendations_stream(
     recommended_books: list[dict[str, Any]],
     *,
     read_books: list[dict[str, Any]] | None = None,
+    discuss_intent: str | None = None,
 ) -> AsyncIterator[str]:
     """Stream a plain-text discuss reply (for CLI)."""
     if not recommended_books:
@@ -387,9 +404,10 @@ async def discuss_recommendations_stream(
         conversation_context,
         recommended_books,
         read_books=read_books,
+        discuss_intent=discuss_intent,
     )
     async for token in stream_ollama_tokens(
-        get_discuss_stream_system(),
+        get_discuss_stream_system(discuss_intent),
         prompt,
         model=OLLAMA_MODEL,
         json_format=False,
@@ -916,7 +934,7 @@ async def recommend_backlog_books_stream(
 def build_backlog_fallback_out(
     candidates: list[dict[str, Any]],
     *,
-    pick_max: int = 2,
+    pick_max: int = 3,
     backlog_size: int | None = None,
 ) -> BacklogRecommendOut:
     from app.formatting import default_backlog_recommendation_intro

@@ -124,3 +124,22 @@ async def test_read_removes_want_by_title_not_only_id(test_store):
     assert added is True
     assert removed is True
     assert await test_store.get_want_list(phone) == []
+
+
+def test_single_read_reply_dnf_only_log():
+    msg = format_single_read_reply(
+        "Angela's Ashes",
+        "Frank McCourt",
+        outcome=ReadLogOutcome(newly_added=True, dnf=True),
+        only_log=True,
+        rating=2,
+    )
+    assert "didn't finish" in msg.lower()
+
+
+def test_custom_read_reply_dnf():
+    from app.list_sync import format_custom_read_reply
+
+    msg = format_custom_read_reply("Angela's Ashes", rating=2)
+    assert "didn't finish" in msg.lower()
+    assert "Angela's Ashes" in msg

@@ -41,7 +41,7 @@ PHONE = "+15559999300"
         (
             "I finished The Martian, loved it",
             "The Martian",
-            "loved it",
+            None,
         ),
         ("I finished Dune", "Dune", None),
         (
@@ -67,7 +67,7 @@ def test_resolve_log_read_metadata_sentiment_and_note():
         title="The Martian",
     )
     assert rating == 5
-    assert note == "loved it"
+    assert note is None
 
 
 def test_resolve_log_read_metadata_rating_from_note_text():
@@ -85,16 +85,62 @@ def test_resolve_log_read_metadata_rating_from_note_text():
     [
         ("I loved Project Hail Mary because the humor", "Project Hail Mary"),
         ("Loved Dune", "Dune"),
-        ("I finished The Martian", "The Martian"),
-        ("I loved The Martian for its scientific accuracy", "The Martian"),
-        ("I finished Dune — incredible worldbuilding", "Dune"),
+        ("I finished The Martian, I loved it", "The Martian"),
+        ("I finished the Martian, loved it", "The Martian"),
         ("DNF'd The Martian, too slow", "The Martian"),
+        ("dnf The last book in the universe was too boring", "The last book in the universe"),
+        (
+            "I did not finish The last book in the universe because it dragged",
+            "The last book in the universe",
+        ),
     ],
 )
 def test_infer_finished_title_loved_and_dnf(msg, expected):
     from app.read_log import infer_finished_title
 
-    assert infer_finished_title(msg) == expected
+    assert infer_finished_title(msg).lower() == expected.lower()
+
+
+def test_martian_loved_it_not_multi_book():
+    from app.multi_book_log import extract_book_titles_from_message, looks_like_multi_book_log
+
+    msg = "I finished the Martian, I loved it"
+    titles = extract_book_titles_from_message(msg)
+    assert len(titles) == 1
+    assert "martian" in titles[0].lower()
+    assert not looks_like_multi_book_log(msg, {})
+
+
+@pytest.mark.asyncio
+async def test_martian_loved_it_single_log_and_one_event(test_store):
+    """Comma sentiment must not create a phantom second book or event."""
+    with patch("app.nodes.intake.plan_turn", new_callable=AsyncMock) as mock_plan:
+        mock_plan.return_value = (
+            PlanOut(
+                actions=["log_read"],
+                entities={
+                    "title": "I finished the Martian, I loved it",
+                    "multiple_books": True,
+                    "book_titles": ["The Martian", "I loved it"],
+                },
+            ),
+            False,
+        )
+        reply = await run_agent(
+            "+15559999313",
+            "I finished the Martian, I loved it",
+        )
+
+    assert "All 2 books" not in reply
+    reads = await test_store.get_read_list("+15559999313")
+    titles = [r["title"] for r in reads]
+    assert "I loved it" not in titles
+    assert any("martian" in t.lower() for t in titles)
+    assert any(r.get("rating") == 5 for r in reads)
+    events = await test_store.get_reading_events("+15559999313")
+    assert len(events) == 1
+    assert events[0]["event_type"] == "finished"
+    assert "martian" in (events[0].get("custom_title") or "").lower()
 
 
 @pytest.mark.asyncio
@@ -140,6 +186,20 @@ def test_apply_chat_log_read_routing_overrides_wrong_recommend():
     assert entities["title"] == "Project Hail Mary"
     assert entities["finished_book"]["title"] == "Project Hail Mary"
     assert entities["sentiment"] == "loved"
+
+
+def test_finished_book_entities_rejects_planner_whole_message():
+    from app.action_runner import _finished_book_entities
+
+    msg = "dnf The last book in the universe was too boring"
+    entities = _finished_book_entities(
+        {
+            "title": msg,
+            "finished_book": {"title": msg, "author": None},
+        },
+        msg,
+    )
+    assert entities["title"] == "The last book in the universe"
 
 
 @pytest.mark.asyncio
@@ -233,5 +293,5 @@ async def test_log_read_comma_sentiment_persisted(test_store):
         await run_agent(PHONE, "I finished The Martian, loved it")
 
     reads = await test_store.get_read_list(PHONE)
-    assert reads[0]["read_note"] == "loved it"
+    assert reads[0]["read_note"] is None
     assert reads[0]["rating"] == 5

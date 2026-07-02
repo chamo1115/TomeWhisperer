@@ -72,9 +72,17 @@ def looks_like_list_request(user_msg: str) -> bool:
     if re.search(r"\bunread\s+list\b", msg):
         return False
 
+    if re.search(r"\b(add|save|put)\b", msg) and re.search(
+        r"\b(want|wants|to-read|to read|saved|tbr|wishlist)\b", msg
+    ):
+        return False
+
     for phrase in read_list_phrases + want_list_phrases:
-        if phrase == "read list" and re.search(r"\bunread\s+list\b", msg):
-            continue
+        if phrase == "read list":
+            if re.search(r"\bwant\b.{0,24}\b(?:to[\s-]?read|list)\b", msg):
+                continue
+            if re.search(r"\b(?:add|save|put)\b", msg):
+                continue
         if phrase not in msg:
             continue
         return True

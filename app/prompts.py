@@ -342,12 +342,36 @@ Rules:
 - Start positively for taste-based asks — no apology openers."""
 
 
-def get_discuss_system() -> str:
-    return DISCUSS_SYSTEM.replace("{capabilities}", bot_capabilities_block())
+MEMORY_DISCUSS_ADDENDUM = """
+MEMORY MODE (when the user asks about saved notes / want list / their backlog):
+- Use ONLY the saved notes, ratings, and event history in each book's description block.
+- Quote or paraphrase their notes when answering "why did I save…" — never invent reasons.
+- If no note exists, say you don't have one on file.
+- Do NOT recommend new catalog books — this is memory Q&A, not discovery.
+"""
+
+MEMORY_COMPARE_ADDENDUM = """
+COMPARE MODE: The user wants a side-by-side comparison of want-list titles using their notes and catalog blurbs.
+Highlight differences in tone, length, subject, and what their notes reveal about why each is saved.
+"""
 
 
-def get_discuss_stream_system() -> str:
-    return DISCUSS_STREAM_SYSTEM.replace("{capabilities}", bot_capabilities_block())
+def get_discuss_system(discuss_intent: str | None = None) -> str:
+    base = DISCUSS_SYSTEM.replace("{capabilities}", bot_capabilities_block())
+    if discuss_intent == "memory_query":
+        return base + MEMORY_DISCUSS_ADDENDUM
+    if discuss_intent == "compare_backlog":
+        return base + MEMORY_DISCUSS_ADDENDUM + MEMORY_COMPARE_ADDENDUM
+    return base
+
+
+def get_discuss_stream_system(discuss_intent: str | None = None) -> str:
+    base = DISCUSS_STREAM_SYSTEM.replace("{capabilities}", bot_capabilities_block())
+    if discuss_intent == "memory_query":
+        return base + MEMORY_DISCUSS_ADDENDUM
+    if discuss_intent == "compare_backlog":
+        return base + MEMORY_DISCUSS_ADDENDUM + MEMORY_COMPARE_ADDENDUM
+    return base
 
 
 def get_recommend_system() -> str:
@@ -468,7 +492,8 @@ BACKLOG_RECOMMEND_SYSTEM = f"""You are TomeWhisperer — a warm book confidant h
 {CHAT_VOICE}
 {{capabilities}}
 {{follow_up_rules}}
-Pick 1-3 books ONLY from the backlog candidate list below for what fits TODAY.
+Pick exactly 3 books when 3 or more candidates are available; otherwise pick all available.
+Use ONLY the backlog candidate list below for what fits TODAY.
 Use the user's current message — especially mood words (exhausted, light, short, cozy) — to rank picks.
 
 Evidence rules (critical):
@@ -492,14 +517,15 @@ Return ONLY valid JSON:
   "follow_up": "one short friendly question — NEVER ask to add to want list (already saved)"
 }}
 
-pick_keys must be copied exactly from candidate keys. 1-3 picks only."""
+pick_keys must be copied exactly from candidate keys. Return 3 picks when 3+ candidates exist."""
 
 
 BACKLOG_RECOMMEND_STREAM_SYSTEM = f"""You are TomeWhisperer — a warm book confidant helping someone choose from books they ALREADY saved.
 {CHAT_VOICE}
 {{capabilities}}
 {{follow_up_rules}}
-Pick 1-3 books ONLY from the backlog list below for what fits TODAY.
+Pick exactly 3 books when 3 or more candidates are available; otherwise pick all available.
+Use ONLY the backlog list below for what fits TODAY.
 Use mood words in their message (exhausted, light, short, cozy) to rank picks.
 
 Evidence rules:

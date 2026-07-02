@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass, field
 
 from app.book_match import parse_title_author, pick_best_match, pick_exact_title_match
 from app.intent_utils import looks_like_add_want_request
+from app.reading_events import ReadSource, append_want_event
 from app.store import Store
 from app.title_list_parse import (
     split_title_segments,
@@ -119,10 +121,12 @@ async def batch_add_wants(
     entries: list[BatchWantEntry] | None = None,
     max_entries: int | None = None,
     prefer_exact_title: bool = False,
+    source: ReadSource = "chat",
 ) -> BatchWantResult:
     from app.list_match_utils import title_matches_query
 
     cap = max_entries if max_entries is not None else MAX_BATCH_WANT
+    import_batch_id = str(uuid.uuid4()) if source == "import" else None
     if entries is not None:
         work = entries[:cap]
     elif titles is not None:
@@ -156,6 +160,15 @@ async def batch_add_wants(
             result.added.append(search_title)
             if want_note and want_note.strip():
                 result.notes_saved += 1
+            await append_want_event(
+                store,
+                phone,
+                source=source,
+                custom_title=search_title,
+                custom_author=author,
+                want_note=want_note,
+                import_batch_id=import_batch_id,
+            )
             continue
         book = None
         if prefer_exact_title:
@@ -174,6 +187,15 @@ async def batch_add_wants(
             result.added.append(search_title)
             if want_note and want_note.strip():
                 result.notes_saved += 1
+            await append_want_event(
+                store,
+                phone,
+                source=source,
+                custom_title=search_title,
+                custom_author=author,
+                want_note=want_note,
+                import_batch_id=import_batch_id,
+            )
             continue
         status = await store.add_to_want_list(phone, book["id"], want_note=want_note)
         if status == "on_read_list":
@@ -185,6 +207,14 @@ async def batch_add_wants(
         result.added.append(book["title"])
         if want_note and want_note.strip():
             result.notes_saved += 1
+        await append_want_event(
+            store,
+            phone,
+            source=source,
+            book_id=int(book["id"]),
+            want_note=want_note,
+            import_batch_id=import_batch_id,
+        )
     return result
 
 
@@ -222,6 +252,12 @@ async def batch_add_wants_by_ordinals(
             result.already_on_list.append(book["title"])
             continue
         result.added.append(book["title"])
+        await append_want_event(
+            store,
+            phone,
+            source="chat",
+            book_id=book_id,
+        )
     return result
 
 

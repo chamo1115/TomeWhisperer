@@ -1,12 +1,12 @@
 # M1.67 — Oracle Cloud deploy (24/7 Telegram) — implementation plan
 
-**Last updated:** 2026-06-18
+**Last updated:** 2026-07-02
 
-**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.67; [DEPLOY_ORACLE.md](./DEPLOY_ORACLE.md) (quick reference). **Blocks:** **M1.7a** Telegram validation, **M1.696** Whisper, **M1.7** playtest.
+**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.67; [DEPLOY_ORACLE.md](./DEPLOY_ORACLE.md) (quick reference). **Optional** before M1.7 playtest — local Telegram polling is sufficient for building M1.696.
 
-**Status:** **Not started** — M1.68 ✅ complete; user provisioning Oracle account + VM is **Phase 0** (owner: you).
+**Status:** **Deferred (optional)** — build features on Mac polling first; deploy when 24/7 hosting is needed.
 
-**Product thesis:** Friends and playtesters use **Telegram**, not `chat_cli.py`. The bot must run 24/7 somewhere that can reach `api.telegram.org` with Ollama + catalog DB co-located.
+**Product thesis:** Friends and playtesters use **Telegram**, not `chat_cli.py`. For development and coordinated sessions, **local polling on your Mac** works. Oracle VM is for **always-on** playtest without babysitting the laptop.
 
 ---
 

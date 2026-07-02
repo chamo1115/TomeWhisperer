@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,12 +14,14 @@ from app.read_log import (
     _message_mentions_finished_book,
     infer_finished_title,
     rating_from_sentiment,
+    strip_read_log_sentiment_tail,
     truncate_read_clause_preference_tail,
 )
 from app.list_sync import BatchReadOutcome
 from app.list_match_utils import title_matches_query
+from app.reading_events import ReadSource, append_read_event
 from app.store import Store
-from app.title_list_parse import clean_title_fragment, split_title_segments
+from app.title_list_parse import clean_title_fragment, split_title_segments, looks_like_read_sentiment_fragment
 
 MAX_BATCH_LOG = 8
 
@@ -58,7 +61,7 @@ def extract_book_titles_from_clause(clause: str) -> list[str]:
     if looks_like_add_want_request(clause):
         return []
 
-    clause = truncate_read_clause_preference_tail(clause.strip())
+    clause = strip_read_log_sentiment_tail(truncate_read_clause_preference_tail(clause.strip()))
     segment = clause
     lower = segment.lower()
 
@@ -89,6 +92,8 @@ def extract_book_titles_from_clause(clause: str) -> list[str]:
     titles: list[str] = []
     seen: set[str] = set()
     for part in parts:
+        if looks_like_read_sentiment_fragment(part):
+            continue
         raw = _clean_title(part)
         if not raw:
             continue
@@ -130,10 +135,12 @@ def resolve_book_titles(user_msg: str, entities: dict[str, Any]) -> list[str]:
     raw = entities.get("book_titles")
     if isinstance(raw, list):
         titles = [_clean_title(str(t)) for t in raw]
-        titles = [t for t in titles if t]
+        titles = [t for t in titles if t and not looks_like_read_sentiment_fragment(t)]
         if len(titles) >= 2:
             return titles[:MAX_BATCH_LOG]
-    return extract_book_titles_from_message(user_msg)
+    parsed = extract_book_titles_from_message(user_msg)
+    parsed = [t for t in parsed if not looks_like_read_sentiment_fragment(t)]
+    return parsed[:MAX_BATCH_LOG]
 
 
 @dataclass
@@ -171,10 +178,12 @@ async def batch_log_reads(
     entries: list[BatchReadEntry] | None = None,
     sentiment: str | None = None,
     max_entries: int | None = None,
+    source: ReadSource = "chat",
 ) -> BatchLogResult:
     """Log multiple reads. Pass ``entries`` for per-book note/rating, or ``titles`` for legacy batch."""
     cap = max_entries if max_entries is not None else MAX_BATCH_LOG
     default_rating = rating_from_sentiment(sentiment)
+    import_batch_id = str(uuid.uuid4()) if source == "import" else None
     if entries is not None:
         work: list[BatchReadEntry] = entries[:cap]
     elif titles is not None:
@@ -225,6 +234,16 @@ async def batch_log_reads(
             result.logged_custom.append(search_title)
             if read_note and read_note.strip():
                 result.notes_saved += 1
+            await append_read_event(
+                store,
+                phone,
+                source=source,
+                custom_title=search_title,
+                custom_author=author,
+                read_note=read_note,
+                rating=rating,
+                import_batch_id=import_batch_id,
+            )
             continue
 
         book = pick_best_match(search_title, matches, author)
@@ -243,6 +262,16 @@ async def batch_log_reads(
                 result.logged_custom.append(search_title)
                 if read_note and read_note.strip():
                     result.notes_saved += 1
+                await append_read_event(
+                    store,
+                    phone,
+                    source=source,
+                    custom_title=search_title,
+                    custom_author=author,
+                    read_note=read_note,
+                    rating=rating,
+                    import_batch_id=import_batch_id,
+                )
                 continue
             result.ambiguous.append(search_title)
             added_new = await store.add_custom_read(
@@ -255,6 +284,16 @@ async def batch_log_reads(
             result.logged_custom.append(f"{search_title} (custom — tell me author to link catalog)")
             if read_note and read_note.strip():
                 result.notes_saved += 1
+            await append_read_event(
+                store,
+                phone,
+                source=source,
+                custom_title=search_title,
+                custom_author=author,
+                read_note=read_note,
+                rating=rating,
+                import_batch_id=import_batch_id,
+            )
             continue
 
         if await store.is_on_read_list(phone, book["id"]):
@@ -269,6 +308,15 @@ async def batch_log_reads(
         result.logged_catalog.append(book["title"])
         if read_note and read_note.strip():
             result.notes_saved += 1
+        await append_read_event(
+            store,
+            phone,
+            source=source,
+            book_id=int(book["id"]),
+            read_note=read_note,
+            rating=rating,
+            import_batch_id=import_batch_id,
+        )
     return result
 
 

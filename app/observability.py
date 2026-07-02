@@ -288,6 +288,7 @@ def apply_discuss_guard(
     *,
     read_list: list[dict[str, Any]] | None = None,
     user_msg: str = "",
+    discuss_intent: str = "",
 ) -> tuple[str, bool]:
     """Replace reply when discuss invented titles or behaved like a rec list."""
     read_list = read_list or []
@@ -295,8 +296,32 @@ def apply_discuss_guard(
     from app.list_match_utils import title_matches_query
     from app.memory_retrieve import looks_like_memory_discuss_query
 
+    if discuss_intent in ("memory_query", "compare_backlog"):
+        return reply, False
+
     skip_read_guard = looks_like_memory_discuss_query(user_msg)
     skip_foreign_guard = skip_read_guard
+    if user_msg.strip():
+        from app.find_book_context import parse_discuss_pick_ordinal
+        from app.discuss_utils import (
+            looks_like_discuss_pick_question,
+            refers_to_prior_recommendation,
+        )
+
+        if parse_discuss_pick_ordinal(user_msg):
+            skip_read_guard = True
+            skip_foreign_guard = True
+        elif looks_like_discuss_pick_question(user_msg):
+            skip_read_guard = True
+            skip_foreign_guard = True
+        elif refers_to_prior_recommendation(user_msg):
+            skip_read_guard = True
+            skip_foreign_guard = True
+        elif re.search(r"\btell me more\b", user_msg, re.I) and parse_discuss_pick_ordinal(
+            user_msg
+        ):
+            skip_read_guard = True
+            skip_foreign_guard = True
     if not skip_foreign_guard and user_msg.strip():
         from app.discuss_utils import (
             extract_named_book_for_search,
@@ -309,16 +334,16 @@ def apply_discuss_guard(
             or extract_saved_book_from_memory_query(user_msg)
         ):
             skip_foreign_guard = True
+            skip_read_guard = True
 
-    if not skip_read_guard and user_msg.strip():
-        lower = user_msg.lower()
+    if not skip_read_guard and allowed_books and user_msg.strip():
         for book in allowed_books:
             title = (book.get("title") or "").strip()
-            if title and title.lower() in lower:
+            if not title:
+                continue
+            if title_matches_query(user_msg, title) or title.lower() in user_msg.lower():
                 skip_read_guard = True
-                break
-            if title and title_matches_query(user_msg, title):
-                skip_read_guard = True
+                skip_foreign_guard = True
                 break
 
     if discuss_reply_looks_like_rec_list(reply):

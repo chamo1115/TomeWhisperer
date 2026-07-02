@@ -42,6 +42,11 @@ _REJECT_EXACT = frozenset(
         "liked",
         "loved it",
         "liked it",
+        "i loved it",
+        "i liked it",
+        "i enjoyed it",
+        "really loved it",
+        "really liked it",
         "crime",
         "punishment",
     }
@@ -186,6 +191,23 @@ def split_title_segments(segment: str) -> list[str]:
     return _split_on_and_between_books(segment)
 
 
+def looks_like_read_sentiment_fragment(fragment: str) -> bool:
+    """True when a list segment is rating prose, not a book title."""
+    lower = re.sub(r"\s+", " ", fragment.strip().lower())
+    if not lower:
+        return True
+    if lower in _REJECT_EXACT:
+        return True
+    if re.match(
+        r"^(?:i\s+)?(?:really\s+)?(?:loved|liked|enjoyed|hated)(?:\s+it)?\.?$",
+        lower,
+    ):
+        return True
+    if re.match(r"^it\s+was\s+(?:great|good|amazing|okay|fine)\.?$", lower):
+        return True
+    return False
+
+
 def looks_like_preference_fragment(fragment: str) -> bool:
     """True when text is rec constraints, not a book title."""
     lower = fragment.strip().lower()
@@ -205,6 +227,8 @@ def looks_like_preference_fragment(fragment: str) -> bool:
 
 def clean_title_fragment(fragment: str) -> str | None:
     """Return a book title only — no sentence tail or conversational prefix."""
+    if looks_like_read_sentiment_fragment(fragment):
+        return None
     if looks_like_preference_fragment(fragment):
         return None
     title = fragment.strip()

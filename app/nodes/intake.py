@@ -82,8 +82,12 @@ async def intake_node(state: AgentState) -> AgentState:
         infer_finished_title_and_author,
         looks_like_chat_single_log_read,
     )
+    from app.intent_utils import looks_like_add_want_request
 
-    if looks_like_chat_single_log_read(user_msg):
+    if (
+        looks_like_chat_single_log_read(user_msg)
+        and not looks_like_add_want_request(user_msg)
+    ):
         title, author = infer_finished_title_and_author(user_msg)
         action_plan, entities, _ = apply_chat_log_read_routing(
             user_msg, ["log_read"], {"title": title, "author": author}

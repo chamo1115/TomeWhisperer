@@ -1,10 +1,12 @@
 # M1.7a — Reading Memory First — implementation plan
 
-**Last updated:** 2026-06-18 — Decision-support architecture (two-layer retrieve + reason, evidence bundles, user relationship view). Post–interview synthesis; pivot before **M1.7** friend playtest.
+**Last updated:** 2026-07-02 — Phases 1–3 ✅ shipped and playtest-validated on Telegram. **⏸ PAUSED** — remaining work (Phase 4+) ships via **M1.696**; resume Phase 5–6 after Whisper.
 
-**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.7a (D21); builds on **M1.68** (import + notes); informs **M1.696** Whisper; reframes **M1.7** playtest hypothesis.
+**Status:** ⏸ **Temporarily paused** while **M1.696 Whisper** is the active milestone. Phases 1–3 are complete; do not start new M1.7a-only work until M1.696 Phase 4 lands.
 
-**Prerequisite milestones:** M1.68 ✅ · **M1.67** (24/7 Telegram — in progress) · M1.696 Whisper (can overlap Phase 4).
+**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.7a (D21); builds on **M1.68** (import + notes); Phase 4 continues in **M1.696**; reframes **M1.7** playtest hypothesis.
+
+**Prerequisite milestones:** M1.68 ✅ · **M1.696 Whisper** ← active (local Telegram polling) · **M1.67** (24/7 Telegram — optional, pre-playtest).
 
 ---
 
@@ -261,7 +263,9 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ---
 
-### Phase 1 — Backlog-first recommend (core pivot)
+### Phase 1 — Backlog-first recommend (core pivot) ✅
+
+> **Status:** ✅ **Complete** (2026-07-02) — backlog rec, evidence bundles, mood-aware ranking shipped; Telegram playtest validated.
 
 **Purpose:** Invert default rec path without deleting M1.6. Implement **decision support** (D21.9–D21.12).
 
@@ -295,16 +299,18 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 **Exit criteria:**
 
-- [ ] User with 10+ want titles gets picks **from want list**, not catalog strangers
-- [ ] Reply **cites evidence** from `want_note` / friend rec when present (not invented prose)
-- [ ] Mood in message (“exhausted”, “something light”) influences pick
-- [ ] Explicit “something new” still hits M1.6
-- [ ] TW-REG-107 manual gate passes on CLI
-- [ ] **G2:** `research/results/e1_post_phase1.json` — memory-source accuracy ≥ 85%
+- [x] User with 10+ want titles gets picks **from want list**, not catalog strangers
+- [x] Reply **cites evidence** from `want_note` / friend rec when present (not invented prose)
+- [x] Mood in message (“exhausted”, “something light”) influences pick
+- [x] Explicit “something new” still hits M1.6
+- [x] TW-REG-107 manual gate passes on CLI
+- [ ] **G2:** `research/results/e1_post_phase1.json` — memory-source accuracy ≥ 85% *(deferred — not blocking M1.696)*
 
 ---
 
-### Phase 2 — `reading_events` table + writers
+### Phase 2 — `reading_events` table + writers ✅
+
+> **Status:** ✅ **Complete** (2026-07-02) — events written on import, log, add_want.
 
 | Step | Task | File(s) |
 |------|------|---------|
@@ -317,12 +323,14 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 **Exit criteria:**
 
-- [ ] Import 5 books → 5+ events in DB
-- [ ] Events queryable by user + book
+- [x] Import 5 books → 5+ events in DB
+- [x] Events queryable by user + book
 
 ---
 
-### Phase 3 — Memory-aware discuss
+### Phase 3 — Memory-aware discuss ✅
+
+> **Status:** ✅ **Complete** (2026-07-02) — why-saved, compare backlog, DNF discuss, ordinal discuss; Suite 9E validated on Telegram.
 
 | Step | Task | File(s) |
 |------|------|---------|
@@ -342,12 +350,14 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 **Exit criteria:**
 
-- [ ] Discuss answers from DB notes without new catalog rec
-- [ ] Ordinal discuss on last rec still works (TW-REG-070–072 regression)
+- [x] Discuss answers from DB notes without new catalog rec
+- [x] Ordinal discuss on last rec still works (TW-REG-070–072 regression)
 
 ---
 
-### Phase 4 — Whisper as memory (align M1.696)
+### Phase 4 — Whisper as memory (align M1.696) ⏸
+
+> **Status:** ⏸ **Paused — blocked on M1.696.** Implement in [M1_696_WHISPER.md](./M1_696_WHISPER.md) Phase 4 (redeem writes `friend_recommendations` + `reading_events`).
 
 | Step | Task | File(s) |
 |------|------|---------|
@@ -361,7 +371,9 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ---
 
-### Phase 5 — Mood filters + abandoned shelf (P1 stretch)
+### Phase 5 — Mood filters + abandoned shelf (P1 stretch) ⏸
+
+> **Status:** ⏸ **Paused** — optional stretch; resume after M1.696 if time before playtest.
 
 | Step | Task | File(s) |
 |------|------|---------|
@@ -374,7 +386,9 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ---
 
-### Phase 6 — Playtest gate + regression
+### Phase 6 — Playtest gate + regression ⏸
+
+> **Status:** ⏸ **Paused** — finalize after M1.696 Whisper lands (demo steps 6–7).
 
 | Step | Task |
 |------|------|
@@ -536,21 +550,21 @@ User mentions unknown title
 
 ```
 M1.68 ✅ (Phases 1–9 + polish)     ─┐
-M1.67 deploy (Oracle)              ─┼─► M1.7a Phases 1–3 ─► M1.696 (Phase 4) ─► M1.7 playtest
+M1.7a Phases 1–3 ✅                ─┼─► M1.696 (active) ─► M1.67 (optional) ─► M1.7 playtest
 M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user request
 ```
 
 | Order | Milestone | Notes |
 |-------|-----------|-------|
 | 1 | **M1.68** ✅ (Phases 1–9) | Memory **capture** |
-| 2 | **M1.7a** Phases 1–3 | Can start on **CLI before M1.67**; Telegram validation after deploy |
-| 3 | **M1.67** Oracle deploy | 24/7 Telegram — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
-| 4 | **M1.696** Whisper | Memory **input** from friends |
+| 2 | **M1.7a** Phases 1–3 ✅ | Backlog rec + events + memory discuss — **paused** |
+| 3 | **M1.696** Whisper ← **active** | Phase 4 completes M1.7a whisper memory; local polling OK |
+| 4 | **M1.67** Oracle deploy *(optional)* | 24/7 Telegram — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
 | 5 | **M1.7** playtest | Memory hypothesis |
 | 6 | **M1.7c** lazy enrichment | Post-retention optional |
 | 7 | M1.65, M1.75d, M2 | Only after retention signal |
 
-**Effort estimate:** M1.7a Phases 1–3 ≈ **2–4 focused sessions**. Phase 4 ties to M1.696 (1–2 sessions). Phase 5 optional.
+**Effort estimate:** M1.7a Phases 1–3 ✅ done. Phase 4 ties to **M1.696** (1–2 sessions). Phase 5 optional.
 
 ---
 
@@ -568,13 +582,14 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 
 ## Exit criteria (M1.7a done)
 
-- [ ] Default “what next” with ≥3 want books → backlog picks, no catalog retrieve
-- [ ] `reading_events` populated on import and log
-- [ ] “Why did I save X?” answered from stored notes
-- [ ] M1.6 path still works for explicit discovery asks
-- [ ] M1.7 demo script (revised) passes on CLI + Telegram
-- [ ] `pytest -q` green
-- [ ] Roadmap + REGRESSION_CASES updated
+- [x] Default “what next” with ≥3 want books → backlog picks, no catalog retrieve
+- [x] `reading_events` populated on import and log
+- [x] “Why did I save X?” answered from stored notes
+- [x] M1.6 path still works for explicit discovery asks
+- [ ] M1.7 demo script (revised) passes on CLI + Telegram *(after M1.696)*
+- [x] `pytest -q` green
+- [x] Roadmap + REGRESSION_CASES updated
+- [ ] Whisper friend-rec memory (`friend_recommendations`) — **M1.696 Phase 4**
 
 ---
 

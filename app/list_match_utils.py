@@ -9,6 +9,10 @@ def normalize_title_key(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
 
 
+def _strip_leading_article(title: str) -> str:
+    return re.sub(r"^(?:the|a|an)\s+", "", title.strip(), flags=re.I)
+
+
 def title_matches_query(query: str, catalog_title: str) -> bool:
     """
     True when query refers to the same book title (any casing/punctuation).
@@ -17,8 +21,8 @@ def title_matches_query(query: str, catalog_title: str) -> bool:
   Substring containment only applies when titles are nearly the same length —
   avoids 'Deep Learning' matching 'Understanding Deep Learning'.
     """
-    q = normalize_title_key(query)
-    t = normalize_title_key(catalog_title)
+    q = normalize_title_key(_strip_leading_article(query))
+    t = normalize_title_key(_strip_leading_article(catalog_title))
     if not q or not t:
         return False
     if q == t:

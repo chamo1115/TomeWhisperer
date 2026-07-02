@@ -161,9 +161,6 @@ async def _run_backlog_recommend(state: AgentState) -> AgentState:
 
     phone = state["phone"]
     entities = state.get("entities", {})
-    pick_min, pick_max = infer_requested_pick_count(state["user_msg"], entities)
-    pick_min = max(1, min(pick_min, pick_max))
-
     raw_candidates = await fetch_backlog_candidates(store, phone)
     if not raw_candidates:
         return {
@@ -176,6 +173,11 @@ async def _run_backlog_recommend(state: AgentState) -> AgentState:
             "book_ids_recommended": [],
             "parse_fail": True,
         }
+
+    pick_min, pick_max = infer_requested_pick_count(state["user_msg"], entities)
+    if len(raw_candidates) >= 3 and pick_min == 2 and pick_max == 3:
+        pick_min, pick_max = 3, 3
+    pick_min = max(1, min(pick_min, pick_max))
 
     candidate_dicts = [asdict(c) for c in raw_candidates]
     read_memory = await fetch_read_memory_context(store, phone)

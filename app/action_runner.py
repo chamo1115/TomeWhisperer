@@ -22,7 +22,12 @@ from app.purchase_links import (
     recommendation_footer_lines_for_user,
 )
 from app.book_match import pick_best_match, pick_exact_title_match
-from app.list_sync import ReadLogOutcome, format_batch_read_reply, format_single_read_reply
+from app.list_sync import (
+    ReadLogOutcome,
+    format_batch_read_reply,
+    format_custom_read_reply,
+    format_single_read_reply,
+)
 from app.multi_book_log import batch_log_reads, resolve_book_titles
 from app.onboarding import (
     MAX_IMPORT_TITLES,
@@ -38,6 +43,7 @@ from app.pending import (
     set_pending_log_read,
 )
 from app.read_log import infer_finished_title, resolve_log_read_metadata
+from app.reading_events import append_read_event, append_want_event
 from app.list_match_utils import title_matches_query
 from app.list_remove_utils import extract_remove_titles
 from app.want_list_log import (
@@ -80,28 +86,55 @@ def _stream(state: AgentState) -> ReplyStream:
 
 
 def _finished_book_entities(entities: dict[str, Any], user_msg: str) -> dict[str, Any]:
+    from app.book_match import parse_title_author
+    from app.compound_actions import extract_log_titles_for_compound
+    from app.read_log import (
+        _planner_title_looks_like_whole_message,
+        infer_finished_title_and_author,
+        message_mentions_read_log,
+    )
+
     merged = dict(entities or {})
+
+    if message_mentions_read_log(user_msg):
+        inferred_title, inferred_author = infer_finished_title_and_author(user_msg)
+        if inferred_title:
+            merged["title"] = inferred_title
+            if inferred_author:
+                merged["author"] = inferred_author
+            merged["finished_book"] = {
+                "title": inferred_title,
+                "author": inferred_author or merged.get("author"),
+            }
+            return merged
+
     finished = merged.get("finished_book")
     if isinstance(finished, dict) and finished.get("title"):
-        merged.setdefault("title", finished.get("title"))
-        merged.setdefault("author", finished.get("author"))
-    if not merged.get("title"):
-        from app.compound_actions import extract_log_titles_for_compound
-        from app.book_match import parse_title_author
-        from app.read_log import infer_finished_title_and_author
+        planner_title = str(finished.get("title")).strip()
+        if planner_title and not _planner_title_looks_like_whole_message(
+            planner_title, user_msg
+        ):
+            merged.setdefault("title", planner_title)
+            merged.setdefault("author", finished.get("author"))
 
+    title = merged.get("title")
+    if isinstance(title, str) and _planner_title_looks_like_whole_message(title, user_msg):
+        merged.pop("title", None)
+        title = None
+
+    if not merged.get("title"):
         titles = extract_log_titles_for_compound(user_msg, merged)
         if len(titles) == 1:
-            title, author = parse_title_author(titles[0])
-            merged["title"] = title
+            parsed_title, author = parse_title_author(titles[0])
+            merged["title"] = parsed_title
             if author:
                 merged["author"] = author
         else:
-            title, author = infer_finished_title_and_author(user_msg)
-            if title:
-                merged["title"] = title
-            if author:
-                merged["author"] = author
+            inferred_title, inferred_author = infer_finished_title_and_author(user_msg)
+            if inferred_title:
+                merged["title"] = inferred_title
+            if inferred_author:
+                merged["author"] = inferred_author
     return merged
 
 
@@ -180,6 +213,7 @@ async def _run_import_reads(state: AgentState, store: Store) -> str | None:
         titles=titles if entries is None else None,
         entries=entries,
         max_entries=MAX_IMPORT_TITLES,
+        source="import",
     )
     added = len(result.logged_catalog) + len(result.logged_custom)
     parsed_count = len(entries) if entries else len(titles)
@@ -235,6 +269,7 @@ async def _run_import_wants(state: AgentState, store: Store) -> str | None:
         titles if entries is None else None,
         entries=entries,
         max_entries=MAX_IMPORT_TITLES,
+        source="import",
     )
     added = len(result.added)
     parsed_count = len(entries) if entries else len(titles)
@@ -304,6 +339,7 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
             state["phone"],
             entries=read_entries,
             max_entries=MAX_IMPORT_TITLES,
+            source="import",
         )
         read_added = len(read_result.logged_catalog) + len(read_result.logged_custom)
         if read_added > 0 or read_result.already_on_list:
@@ -328,6 +364,7 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
             state["phone"],
             entries=want_entries,
             max_entries=MAX_IMPORT_TITLES,
+            source="import",
         )
         want_added = len(want_result.added)
         if want_added > 0 or want_result.already_on_list or want_result.already_read:
@@ -510,9 +547,10 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         return msg, False
 
     phone = state["phone"]
-    from app.discuss_utils import resolve_discuss_books
+    from app.discuss_utils import classify_discuss_intent, resolve_discuss_books
     from app.find_book_context import get_last_recommendation_books
 
+    discuss_intent = classify_discuss_intent(state["user_msg"])
     last_rec_books = await get_last_recommendation_books(store, phone)
     books = await resolve_discuss_books(
         store,
@@ -522,6 +560,18 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
     )
 
     if not books:
+        if discuss_intent == "compare_backlog":
+            return _emit(
+                stream,
+                "Name two or more titles from your want list to compare — "
+                "e.g. *Compare East of Eden and Brothers Karamazov from my want list*.",
+            ), False
+        if discuss_intent == "memory_query":
+            return _emit(
+                stream,
+                "I couldn't match that to a book on your lists — try the exact title "
+                "or ask *list my want list* first.",
+            ), False
         return _emit(stream, "Ask me for recommendations first, then we can talk about them."), False
 
     if stream.enabled:
@@ -534,6 +584,7 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
             state.get("conversation_context", ""),
             books,
             read_books=read_books,
+            discuss_intent=discuss_intent,
         ):
             stream.write(token)
             parts.append(token)
@@ -543,7 +594,8 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
 
         await record_discuss_focus(store, phone, books, state["user_msg"])
         guarded, triggered = apply_discuss_guard(
-            reply, books, read_list=read_books, user_msg=state["user_msg"]
+            reply, books, read_list=read_books, user_msg=state["user_msg"],
+            discuss_intent=discuss_intent,
         )
         if triggered:
             return guarded, True
@@ -555,6 +607,7 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         state.get("conversation_context", ""),
         books,
         read_books=read_books,
+        discuss_intent=discuss_intent,
     )
     if discuss_out:
         reply = discuss_out.reply
@@ -562,7 +615,8 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
 
         await record_discuss_focus(store, phone, books, state["user_msg"])
         guarded, triggered = apply_discuss_guard(
-            reply, books, read_list=read_books, user_msg=state["user_msg"]
+            reply, books, read_list=read_books, user_msg=state["user_msg"],
+            discuss_intent=discuss_intent,
         )
         return guarded, triggered
     return (
@@ -791,6 +845,13 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
                     f"*{title}* is already on your want list.",
                 )
             await store.add_custom_want(phone, title, entities.get("author"))
+            await append_want_event(
+                store,
+                phone,
+                source="chat",
+                custom_title=str(title),
+                custom_author=entities.get("author"),
+            )
             return _emit(_stream(state), f"I've saved *{title}* to your want list.")
 
     if book_id:
@@ -808,6 +869,12 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
                     _stream(state),
                     f"*{book['title']}* is already on your want list.",
                 )
+            await append_want_event(
+                store,
+                phone,
+                source="chat",
+                book_id=int(book["id"]),
+            )
             return _emit(_stream(state), f"I've saved *{book['title']}* to your want list.")
         return _emit(_stream(state), "That book ID isn't in my library.")
 
@@ -815,6 +882,37 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
         _stream(state),
         "Which book? Say 'add first' after a recommendation, or name a title.",
     )
+
+
+async def _record_chat_log_read_event(
+    store: Store,
+    phone: str,
+    *,
+    book_id: int | None = None,
+    title: str | None = None,
+    author: str | None = None,
+    read_note: str | None = None,
+    rating: int | None = None,
+) -> None:
+    await append_read_event(
+        store,
+        phone,
+        source="chat",
+        book_id=book_id,
+        custom_title=title,
+        custom_author=author,
+        read_note=read_note,
+        rating=rating,
+    )
+    if title and str(title).strip():
+        from app.find_book_context import set_list_discuss_focus
+
+        await set_list_discuss_focus(
+            store,
+            phone,
+            title=str(title).strip(),
+            book_id=book_id,
+        )
 
 
 async def _run_log_read(state: AgentState, store: Store) -> str | None:
@@ -860,6 +958,17 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
             rating=rating,
             read_note=read_note,
         )
+        if added:
+            row_book_id = want_row.get("id")
+            await _record_chat_log_read_event(
+                store,
+                phone,
+                book_id=int(row_book_id) if row_book_id is not None else None,
+                title=disp_title,
+                author=want_row.get("author") or disp_author,
+                read_note=read_note,
+                rating=rating,
+            )
         await clear_pending_log_read(store, phone)
         return _emit(
             _stream(state),
@@ -871,8 +980,10 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
                     already_on_read=not added,
                     removed_from_want=removed_from_want,
                     title=disp_title,
+                    dnf=rating == 2,
                 ),
                 only_log=only_log,
+                rating=rating,
             ),
         )
 
@@ -896,10 +1007,17 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
             await store.add_custom_read(
                 phone, title, author, rating=rating, read_note=read_note
             )
+            await _record_chat_log_read_event(
+                store,
+                phone,
+                title=str(title),
+                author=author,
+                read_note=read_note,
+                rating=rating,
+            )
             return _emit(
                 _stream(state),
-                f"I've noted that you finished *{title}* — it's not in my catalog yet, "
-                "but I've saved it to your read list.",
+                format_custom_read_reply(str(title), author=author, rating=rating),
             )
 
         if book is None and len(matches) > 1 and not author:
@@ -907,10 +1025,18 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
                 await store.add_custom_read(
                     phone, title, author, rating=rating, read_note=read_note
                 )
+                await _record_chat_log_read_event(
+                    store,
+                    phone,
+                    title=str(title),
+                    author=author,
+                    read_note=read_note,
+                    rating=rating,
+                )
                 await clear_pending_log_read(store, phone)
                 return _emit(
                     _stream(state),
-                    f"I've noted *{title}* on your read list.",
+                    format_custom_read_reply(str(title), author=author, rating=rating),
                 )
             if only_log:
                 await set_pending_log_read(store, phone, title, matches)
@@ -922,11 +1048,23 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
             await store.add_custom_read(
                 phone, title, author, rating=rating, read_note=read_note
             )
+            await _record_chat_log_read_event(
+                store,
+                phone,
+                title=str(title),
+                author=author,
+                read_note=read_note,
+                rating=rating,
+            )
             await clear_pending_log_read(store, phone)
             return _emit(
                 _stream(state),
-                f"I've noted *{title}* on your read list. "
-                "(Several catalog matches — tell me the author if you want a specific edition.)",
+                format_custom_read_reply(
+                    str(title),
+                    author=author,
+                    rating=rating,
+                    ambiguous_catalog=True,
+                ),
             )
 
         if book is None:
@@ -939,12 +1077,22 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
             await store.add_custom_read(
                 phone, title, author, rating=rating, read_note=read_note
             )
-            note = (
-                f"I've noted that you finished *{title}*"
-                + (f" by {author}" if author else "")
-                + " — it's not in my catalog yet, but I've saved it to your read list."
+            await _record_chat_log_read_event(
+                store,
+                phone,
+                title=str(title),
+                author=author,
+                read_note=read_note,
+                rating=rating,
             )
-            return _emit(_stream(state), note)
+            return _emit(
+                _stream(state),
+                format_custom_read_reply(
+                    str(title),
+                    author=author,
+                    rating=rating,
+                ),
+            )
 
         assert book is not None
     if await store.is_on_read_list(phone, book["id"]):
@@ -954,13 +1102,23 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
             format_single_read_reply(
                 book["title"],
                 book["author"],
-                outcome=ReadLogOutcome(already_on_read=True, title=book["title"]),
+                outcome=ReadLogOutcome(already_on_read=True, title=book["title"], dnf=rating == 2),
                 only_log=only_log,
+                rating=rating,
             ),
         )
 
     _added, removed_from_want = await store.add_to_read_list(
         phone, book["id"], rating=rating, read_note=read_note
+    )
+    await _record_chat_log_read_event(
+        store,
+        phone,
+        book_id=int(book["id"]),
+        title=book["title"],
+        author=book.get("author"),
+        read_note=read_note,
+        rating=rating,
     )
     await clear_pending_log_read(store, phone)
 
@@ -973,8 +1131,10 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
                 newly_added=True,
                 removed_from_want=removed_from_want,
                 title=book["title"],
+                dnf=rating == 2,
             ),
             only_log=only_log,
+            rating=rating,
         ),
     )
 

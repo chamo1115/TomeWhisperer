@@ -47,6 +47,8 @@ Use this table for end-to-end replays. Each row links to `TW-REG-###` cases belo
 | **M1.68 P7** — Chat `log_read` notes | Single-line log with because/em-dash/comma/DNF; planner misroute guards | 109–116 | **Suite 7** |
 | **M1.68 P8–9** — Whisper API + polish | `render_welcome` variants; memory-first copy; demo script; verify gate | 094, 101, 117, 118 | — |
 | **M1.7a P1** — Backlog-first rec + Telegram fixes | Split-paste continuation, HTML welcome, list/discuss/compound routing | 119–127 | **Suite 8** |
+| **M1.7a P2** — `reading_events` | Dual-write on log/import; event history in discuss | 128–129 | — |
+| **M1.7a P3** — Memory-aware discuss | Saved-list Q&A, compare, DNF reflection, discuss guards | 130–139 | **Suite 9** |
 | **M1.67** — Oracle deploy | 24/7 Telegram; systemd; VM smoke | — | [M1_67_ORACLE_DEPLOY.md](../docs/M1_67_ORACLE_DEPLOY.md) |
 | **M1.68b** — Goodreads CSV | Deferred convenience import | — | — |
 | **M1.68 gate** — Cross-milestone regression | Must not break after import work | R1–R8 (below) | Suite 4 step 4H–4I; **Suite 7** |
@@ -795,6 +797,7 @@ When implemented, add a new `TW-REG-###` with `source: post-implementation verif
 | 2026-06-18 | **M1.68 Phase 4 playtest:** TW-REG-079–093 + Suite 4 — iPhone Notes import (read/want/combined), checklist parsing, custom want rows, notes capture, list pagination, intake routing fixes; CLI `+15559999020`–`+15559999025` |
 | 2026-06-25 | **M1.68 restructure:** Phase 6 = messy import hardening (not Goodreads); Goodreads → **M1.68b** deferred; welcome copy memory-first; aligns with D21 |
 | 2026-06-29 | **M1.7a Phase 1 + Telegram:** TW-REG-119–127 + **Suite 8** — split-paste section memory, HTML welcome bold, want-only list, compound mood rec, discuss guard, backlog-first rec; `scripts/wipe_user_data.py` |
+| 2026-07-02 | **M1.7a Phase 2–3:** TW-REG-128–139 + **Suite 9** — `reading_events`, memory discuss, compare bare titles, DNF reflection, want-paste intro, discuss guard hardening; `tests/test_playtest_regressions.py`, `tests/test_memory_discuss.py` |
 | 2026-06-18 | **M1.68 post-polish:** import paragraph formatting; TW-REG-118 duplicate-title fix (`Deep Learning` vs `Understanding Deep Learning`); `verify_m168_phase89.py` |
 | 2026-06-18 | **M1.67 plan:** [M1_67_ORACLE_DEPLOY.md](../docs/M1_67_ORACLE_DEPLOY.md) — Oracle 24/7 Telegram |
 | 2026-06-18 | **M1.68 Phases 8–9:** memory-first welcome/help; whisper API docs; Suite 6; TW-REG-117; [M1_7_DEMO_SCRIPT.md](../docs/M1_7_DEMO_SCRIPT.md) |
@@ -1799,6 +1802,192 @@ Telegram playtest `tg:5988752925` (+19047581115 CLI). **Suite 8** is the manual 
 | **user_input** | `What should I read next?` with populated read + want lists |
 | **bot_response** | Why-blurbs connect to **read-list persona** + want notes — not verbatim note repeat |
 | **automated_test** | prompt guard in `BACKLOG_RECOMMEND_*`; manual Suite 8D |
+
+---
+
+## Category J — M1.7a Phase 2–3 memory discuss (2026-07-02)
+
+Telegram playtest `tg:5988752925`. **Suite 9** replays Phase 3 after Phase 2 `reading_events` ship. Does **not** duplicate Suite 8 (Phase 1 backlog) or TW-REG-123 (backlog pick mood guard).
+
+### Suite 9 — M1.7a Phase 3 memory discuss smoke
+
+**Setup:** Wipe user; import or log read + want lists with notes; restart polling.
+
+| Step | User says | Expected route | Pass criteria |
+|------|-----------|----------------|---------------|
+| 9A | `Add the below books to my want list:` + multiline titles | `import_wants` | All titles on **want list** — not read |
+| 9B | `Why should I read The Art of War?` (on want list) | `discuss` | Answers from want note — **not** logged to read list |
+| 9C | After backlog/catalog rec: `Why do you think I'll like #1?` | `discuss` | Discusses pick #1 — not read-list guard |
+| 9D | `Compare East of Eden to Material World` (both saved) | `discuss` | Cites both notes + synthesis — not foreign-title guard |
+| 9E | DNF log then `why did I even start it?` | `discuss` | Uses read/DNF note for last logged title |
+| 9E | `Why did I stop reading Angela's Ashes?` | `discuss` | Cites DNF/read note — not read-list guard |
+| 9F | `Compare East of Eden and Brothers K from my want list` | `discuss` | Two-book compare from want notes (TW-REG-123 overlap: mood-on-pick only) |
+
+**Automated guards:** `tests/test_playtest_regressions.py`, `tests/test_memory_discuss.py`, `tests/test_reading_events.py`, `tests/test_discuss_guard.py`
+
+---
+
+### TW-REG-128 — `reading_events` appended on chat `log_read`
+
+| Field | Value |
+|-------|-------|
+| **category** | Memory · M1.7a Phase 2 |
+| **source** | [M1_7a_MEMORY_FIRST.md](../docs/M1_7a_MEMORY_FIRST.md) Phase 2 |
+| **status** | `fixed` |
+| **user_input** | `I didn't finish Angela's Ashes — couldn't relate to the author` |
+| **agent_outputs** | Row in `reading_events` with `event_type=abandoned` or `finished` + note text |
+| **automated_test** | `tests/test_reading_events.py`, `test_discuss_book_includes_reading_events` |
+
+---
+
+### TW-REG-129 — Want-list paste intro `Add the below books to my want list`
+
+| Field | Value |
+|-------|-------|
+| **category** | Import · M1.7a Phase 3 |
+| **source** | Telegram playtest 2026-07-02 |
+| **status** | `fixed` |
+| **user_input** | `Add the below books to my want list:` + title lines |
+| **routing_decision** | `import_wants` |
+| **observed_failure** | `parse_combined_import` defaulted unnamed section to read shelf |
+| **automated_test** | `test_want_list_paste_add_below_books_intro` |
+
+---
+
+### TW-REG-130 — `Why should I read X?` is discuss, not `log_read`
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · routing |
+| **source** | Telegram playtest 2026-07-02 |
+| **status** | `fixed` |
+| **user_input** | `Why should I read The Art of War?` |
+| **routing_decision** | `["discuss"]` — not `log_read` |
+| **observed_failure** | `should I read` matched `i read` read-log pattern |
+| **automated_test** | `test_why_should_i_read_is_not_read_log`, `test_why_should_i_read_routes_to_discuss` |
+
+---
+
+### TW-REG-131 — Ordinal discuss `#N` after recommendations
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · last rec |
+| **source** | Telegram playtest 2026-07-02 |
+| **status** | `fixed` |
+| **user_input** | `Why do you think I'll like #1?` / `Tell me more about #3` |
+| **routing_decision** | `["discuss"]`; resolves single pick from last rec session |
+| **observed_failure** | `#1` not parsed; or read-list guard replaced reply |
+| **automated_test** | `test_parse_discuss_pick_ordinal_hash_only`, `test_resolve_discuss_pick_three_from_last_rec`, `test_discuss_guard_allows_ordinal_pick_question` |
+
+---
+
+### TW-REG-132 — Compare bare titles (no `from my want list`)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · compare |
+| **source** | Telegram playtest 2026-07-02 |
+| **status** | `fixed` |
+| **user_input** | `Compare East of Eden to Material World` |
+| **routing_decision** | `discuss`; `compare_backlog` intent |
+| **bot_response** | Uses both saved notes + synthesis — not “I can only discuss books from your last picks…” |
+| **automated_test** | `test_classify_discuss_intent_compare_bare_titles`, `test_resolve_compare_bare_titles_from_want_list`, `test_discuss_guard_skips_for_compare_backlog_intent` |
+
+---
+
+### TW-REG-133 — DNF reflection pronoun `why did I even start it?`
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · read memory |
+| **source** | M1.7a Suite 9E; Telegram playtest |
+| **status** | `fixed` |
+| **user_input** | After DNF log: `why did I even start it?` |
+| **routing_decision** | `["discuss"]`; `memory_query` |
+| **bot_response** | Answers from read note / `reading_events` on last logged title |
+| **automated_test** | `test_resolve_memory_discuss_pronoun_after_read_log`, `test_discuss_guard_skips_for_memory_query_intent` |
+
+---
+
+### TW-REG-134 — DNF named title `Why did I stop reading [title]?`
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · read memory |
+| **source** | Telegram playtest 2026-07-02 (`Angela's Ashes`) |
+| **status** | `fixed` |
+| **user_input** | `Why did I stop reading Angela's Ashes?` |
+| **routing_decision** | `["discuss"]`; saved read row beats stale last-rec session |
+| **bot_response** | Cites DNF/read note — **not** “Those are already on your read list…” |
+| **observed_failure** | Stale `last_rec_books` context + read-list discuss guard |
+| **automated_test** | `test_stop_reading_angela_dnf_discuss` |
+
+---
+
+### TW-REG-135 — Backlog rec returns 3 picks when want ≥ 3
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend · M1.7a |
+| **source** | Telegram playtest 2026-07-02 |
+| **status** | `fixed` |
+| **user_input** | `What should I read next?` (≥3 want titles) |
+| **bot_response** | Exactly **3** numbered picks when ≥3 candidates (unless user asks for 2) |
+| **automated_test** | `_run_backlog_recommend` pick_min/max in `app/nodes/recommend.py`; manual Suite 8D |
+
+---
+
+### TW-REG-136 — Unicode apostrophe DNF title parse
+
+| Field | Value |
+|-------|-------|
+| **category** | log_read · import |
+| **source** | Telegram mobile keyboard playtest |
+| **status** | `fixed` |
+| **user_input** | `I didn't finish The last Book in the Universe because it was too boring` (curly apostrophe) |
+| **routing_decision** | `log_read`; title = `The last Book in the Universe` — not full sentence |
+| **automated_test** | `test_unicode_apostrophe_dnf_extracts_title` |
+
+---
+
+### TW-REG-137 — `add … to my want to read list` is add_want, not list
+
+| Field | Value |
+|-------|-------|
+| **category** | add_want · routing |
+| **source** | Telegram playtest 2026-07-02 (re-add after misroute) |
+| **status** | `fixed` |
+| **user_input** | `add Art of War to my want to read list` |
+| **routing_decision** | `["add_want"]` — not `list` |
+| **observed_failure** | Substring `read list` inside `want to read list` triggered list display |
+| **automated_test** | `test_add_want_not_list_when_readding_to_want_phrase` |
+
+---
+
+### TW-REG-138 — Discuss want-list title by name (`East of Eden`)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · memory |
+| **source** | Telegram playtest 2026-07-02 |
+| **status** | `fixed` |
+| **user_input** | `Why do you think I'll like East of Eden?` (on want list) |
+| **routing_decision** | `discuss`; resolves want row + note |
+| **automated_test** | `test_resolve_discuss_east_of_eden_from_want_list` |
+
+---
+
+### TW-REG-139 — Leading article title match (`The Art of War` vs `Art of War`)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · list match |
+| **source** | Telegram playtest 2026-07-02 |
+| **status** | `fixed` |
+| **user_input** | `Why did I save The Art of War?` |
+| **routing_decision** | Matches want row `Art of War`; discuss from note |
+| **automated_test** | `test_art_of_war_title_matches_with_leading_the` |
 
 ---
 

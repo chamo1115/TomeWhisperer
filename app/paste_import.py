@@ -122,6 +122,27 @@ _STAR_LINE_RE = re.compile(r"[★☆]")
 _FRACTION_RATING_RE = re.compile(r"\((\d)\s*/\s*5\)")
 _INLINE_STAR_RE = re.compile(r"([★☆]+)")
 
+_WANT_IMPORT_INTRO_RE = re.compile(
+    r"^(?:"
+    r"(?:please\s+)?(?:add|save|put)\b.+\b(?:to|on|into)\s+(?:my\s+)?(?:"
+    r"want(?:\s+list|\s+to\s+read)?|tbr|wishlist|to[\s-]?read\s+list"
+    r")\b|"
+    r"(?:here(?:'s| is| are)|below|following)\b.+\b(?:want|to[\s-]?read|tbr)\b|"
+    r"add\s+(?:the\s+)?(?:below|following)\b"
+    r")\s*:?\s*$",
+    re.I,
+)
+
+_READ_IMPORT_INTRO_RE = re.compile(
+    r"^(?:"
+    r"(?:please\s+)?(?:add|log)\b.+\b(?:to|on|into)\s+(?:my\s+)?(?:"
+    r"read\s+list|reads?|finished(?:\s+books?)?|have\s+read"
+    r")\b|"
+    r"(?:here(?:'s| is| are)|below|following)\b.+\b(?:read|finished|have\s+read)\b"
+    r")\s*:?\s*$",
+    re.I,
+)
+
 _IMPORT_EXCLUDE_RE = re.compile(
     r"\b(?:"
     r"recommend|suggest|discuss|tell me more|what should i read|what can i read|"
@@ -305,7 +326,32 @@ def _strip_checklist_and_bullets(line: str) -> str:
     return line.strip()
 
 
+def _is_want_import_intro(line: str) -> bool:
+    stripped = _strip_checklist_and_bullets(line).strip().rstrip(":.")
+    if not stripped:
+        return False
+    if _WANT_IMPORT_INTRO_RE.match(stripped):
+        return True
+    lower = stripped.lower()
+    if re.search(r"\b(?:add|save|put)\b", lower) and re.search(
+        r"\b(?:want\s+list|want\s+to\s+read|tbr|wishlist)\b", lower
+    ):
+        return True
+    return False
+
+
+def _is_read_import_intro(line: str) -> bool:
+    stripped = _strip_checklist_and_bullets(line).strip().rstrip(":.")
+    if not stripped:
+        return False
+    return bool(_READ_IMPORT_INTRO_RE.match(stripped))
+
+
 def _section_header_kind(line: str) -> Status | Literal["maybe"] | None:
+    if _is_want_import_intro(line):
+        return "want"
+    if _is_read_import_intro(line):
+        return "read"
     stripped = _strip_checklist_and_bullets(line).strip()
     if not stripped:
         return None
@@ -745,6 +791,7 @@ def _resolve_target(
     *,
     current_section: Status | Literal["maybe"] | None,
     line: str,
+    document_target: Status | None = None,
 ) -> tuple[Status, bool]:
     """Return (bucket status, uncertain flag)."""
     if entry.uncertain or current_section == "maybe":
@@ -760,6 +807,10 @@ def _resolve_target(
     if current_section == "want":
         return "want", False
     if current_section == "read":
+        return "read", False
+    if document_target in ("want", "reading"):
+        return document_target, False
+    if document_target == "read":
         return "read", False
     return "read", False
 
@@ -863,6 +914,7 @@ def parse_combined_import(
     current_section: Status | Literal["maybe"] | None = initial_section
     pending_rating_for_next: int | None = None
     last_added: tuple[str, ImportEntry] | None = None
+    document_target: Status = infer_import_target(text)
 
     for line in lines:
         header_kind = _section_header_kind(line)
@@ -871,7 +923,11 @@ def parse_combined_import(
             continue
 
         stripped = _strip_checklist_and_bullets(line).strip()
-        if _looks_like_prose_intro(line):
+        if _looks_like_prose_intro(line) or _is_want_import_intro(line) or _is_read_import_intro(line):
+            if _is_want_import_intro(line):
+                current_section = "want"
+            elif _is_read_import_intro(line):
+                current_section = "read"
             continue
 
         if _is_star_only_line(stripped):
@@ -903,6 +959,7 @@ def parse_combined_import(
             entry,
             current_section=current_section,
             line=line,
+            document_target=document_target,
         )
         _append_entry(buckets, seen, entry, target=target, uncertain=uncertain)
         bucket = "uncertain" if uncertain else ("want" if target in ("want", "reading") else "read")

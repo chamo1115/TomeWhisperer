@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
+
+DiscussIntent = Literal["last_rec", "memory_query", "compare_backlog"]
 
 # Referring to a pick the bot just made — not asking for a new list.
 PRIOR_REC_REFERENCE_PHRASES = (
@@ -125,6 +127,13 @@ def looks_like_why_about_recommendations(user_msg: str) -> bool:
 
     lower = user_msg.strip().lower()
     if not lower:
+        return False
+    if re.search(
+        r"\bwhy\s+did\s+i\s+(?:save|add|stop|start|read|pick|finish|quit|bother|try)\b",
+        lower,
+    ):
+        return False
+    if re.search(r"\bwhy\s+should\s+i\s+read\b", lower):
         return False
     if re.match(r"^why\b", lower):
         return True
@@ -452,7 +461,11 @@ def looks_like_discuss_continuation_question(user_msg: str) -> bool:
         "choose first",
         "pick first",
         "start with",
-        "teach me the most",
+        "why did i even start",
+        "why did i start",
+        "why did i read",
+        "why did i pick",
+        "why did i bother",
         "what might i not like",
         "hook me",
         "engaging read",
@@ -630,6 +643,9 @@ def extract_saved_book_from_memory_query(user_msg: str) -> str | None:
     patterns = (
         r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\s+(.+?)\??\s*$",
         r"\bwhy\s+should\s+i\s+read\s+(.+?)\??\s*$",
+        r"\bwhy\s+do\s+you\s+think\s+i(?:'ll| will)\s+like\s+(.+?)\??\s*$",
+        r"\bwhy\s+did\s+i\s+stop\s+reading\s+(.+?)\??\s*$",
+        r"\bwhy\s+did\s+i\s+(?:even\s+)?(?:start|read|pick)\s+(.+?)\??\s*$",
     )
     for pat in patterns:
         m = re.search(pat, user_msg.strip(), re.I)
@@ -645,16 +661,23 @@ def match_list_book_in_message(
     list_rows: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
     """Best matching read/want row when the user names a saved title."""
-    from app.list_match_utils import title_matches_query
+    from app.list_match_utils import normalize_title_key, title_matches_query
 
     if not user_msg or not list_rows:
         return None
+
+    msg_key = normalize_title_key(user_msg)
 
     best: dict[str, Any] | None = None
     best_len = 0
     for row in list_rows:
         title = (row.get("title") or "").strip()
         if len(title) < 3:
+            continue
+        title_key = normalize_title_key(title)
+        if len(title_key) >= 4 and title_key in msg_key and len(title) > best_len:
+            best = row
+            best_len = len(title)
             continue
         if title_matches_query(user_msg, title) and len(title) > best_len:
             best = row
@@ -672,17 +695,42 @@ def match_list_book_in_message(
     return None
 
 
-async def list_row_to_discuss_book(store: Any, row: dict[str, Any]) -> dict[str, Any]:
+def classify_discuss_intent(user_msg: str) -> DiscussIntent:
+    """Route discuss to last recommendations vs saved memory vs backlog compare."""
+    from app.find_book_context import parse_discuss_pick_ordinal
+    from app.memory_retrieve import (
+        looks_like_compare_backlog_query,
+        looks_like_memory_discuss_query,
+    )
+
+    if looks_like_compare_backlog_query(user_msg):
+        return "compare_backlog"
+    if parse_discuss_pick_ordinal(user_msg):
+        return "last_rec"
+    if looks_like_memory_discuss_query(user_msg):
+        return "memory_query"
+    if refers_to_prior_recommendation(user_msg):
+        return "last_rec"
+    return "last_rec"
+
+
+async def list_row_to_discuss_book(
+    store: Any,
+    phone: str,
+    row: dict[str, Any],
+) -> dict[str, Any]:
     """Build a discuss payload from a want/read list row."""
+    from app.memory_retrieve import build_memory_context_for_book
+
     book_id = row.get("id")
-    note = (row.get("want_note") or row.get("read_note") or "").strip()
+    memory_block = await build_memory_context_for_book(store, phone, row)
 
     if book_id is not None and int(book_id) > 0:
         full = await store.get_book_by_id(int(book_id))
         if full:
             desc = (full.get("description") or full.get("llm_pitch_snippet") or "")[:650]
-            if note:
-                desc = f"Your saved note: {note}\n\nCatalog: {desc}"
+            if memory_block:
+                desc = f"{memory_block}\n\nCatalog: {desc}"
             return {
                 "id": full["id"],
                 "title": full["title"],
@@ -691,7 +739,7 @@ async def list_row_to_discuss_book(store: Any, row: dict[str, Any]) -> dict[str,
                 "genres": full.get("genres") or "",
             }
 
-    desc = note or "Saved on your list — no catalog description yet."
+    desc = memory_block or "Saved on your list — no notes yet."
     return {
         "id": book_id if book_id is not None else -1,
         "title": row.get("title") or "Unknown",
@@ -708,8 +756,21 @@ async def resolve_discuss_books(
     *,
     last_rec_books: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Discuss context: last rec ordinals, or a named book from the user's lists."""
+    """Discuss context: last rec ordinals, memory query, compare backlog, or named list book."""
     from app.find_book_context import parse_discuss_pick_ordinal
+    from app.list_match_utils import normalize_title_key, title_matches_query
+    from app.memory_retrieve import resolve_compare_backlog_rows
+
+    intent = classify_discuss_intent(user_msg)
+    ordinal = parse_discuss_pick_ordinal(user_msg)
+
+    if intent == "compare_backlog":
+        compare_rows = await resolve_compare_backlog_rows(store, phone, user_msg)
+        if len(compare_rows) >= 2:
+            books = []
+            for row in compare_rows:
+                books.append(await list_row_to_discuss_book(store, phone, row))
+            return books
 
     want = await store.get_want_list(phone)
     read = await store.get_read_list(phone)
@@ -717,21 +778,41 @@ async def resolve_discuss_books(
     if list_row is None:
         list_row = match_list_book_in_message(user_msg, read)
 
-    if parse_discuss_pick_ordinal(user_msg) and last_rec_books:
-        return last_rec_books
-
     if list_row and looks_like_list_book_discuss(user_msg):
-        on_last_rec = last_rec_books and _title_in_allowed(
-            list_row.get("title") or "", last_rec_books
-        )
-        if not on_last_rec:
-            return [await list_row_to_discuss_book(store, list_row)]
+        return [await list_row_to_discuss_book(store, phone, list_row)]
+
+    if last_rec_books and ordinal is not None:
+        idx = ordinal - 1
+        if 0 <= idx < len(last_rec_books):
+            return [last_rec_books[idx]]
 
     if last_rec_books:
+        msg_key = normalize_title_key(user_msg)
+        for book in last_rec_books:
+            title = (book.get("title") or "").strip()
+            title_key = normalize_title_key(title)
+            if len(title_key) >= 4 and title_key in msg_key:
+                return [book]
+        named = extract_named_book_for_search(user_msg) or extract_saved_book_from_memory_query(
+            user_msg
+        )
+        if named:
+            for book in last_rec_books:
+                if title_matches_query(named, book.get("title") or ""):
+                    return [book]
+
+    if intent == "memory_query":
+        from app.memory_retrieve import resolve_memory_discuss_row
+
+        memory_row = await resolve_memory_discuss_row(store, phone, user_msg)
+        if memory_row:
+            return [await list_row_to_discuss_book(store, phone, memory_row)]
+
+    if intent == "last_rec" and last_rec_books:
         return last_rec_books
 
     if list_row:
-        return [await list_row_to_discuss_book(store, list_row)]
+        return [await list_row_to_discuss_book(store, phone, list_row)]
 
     return []
 
