@@ -16,9 +16,10 @@ def test_format_paginated_list_shows_all_under_page_size():
         list_kind="read",
     )
     assert page == 1
-    assert "Book 0" in text
+    assert "1. *Book 0*" in text
     assert "Book 12" in text
     assert "13 books total" in text
+    assert "whisper #N from my read list" in text
 
 
 def test_format_paginated_list_paginates_over_100():

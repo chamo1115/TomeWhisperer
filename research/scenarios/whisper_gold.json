@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "description": "Labeled scenarios for Experiment E7 (M1.696 whisper routing + target resolution + friend memory). Used by research/scripts/run_e7_whisper_eval.py (TBD — Phase 2.1 gate may use pytest until script ships).",
+  "intent_labels": {
+    "whisper": "Start or continue whisper flow (action_plan includes whisper)",
+    "discuss": "Must not steal whisper triggers",
+    "recommend": "Must not steal whisper triggers",
+    "non_whisper": "list, help, find_book, etc."
+  },
+  "resolution_source_labels": {
+    "want_list": "Title matched on want shelf",
+    "read_list": "Title matched on read shelf",
+    "last_rec": "Ordinal from last catalog rec session",
+    "want_list_ordinal": "Row N from paginated want list (Phase 2.2)",
+    "read_list_ordinal": "Row N from paginated read list (Phase 2.2)",
+    "conversation_focus": "Title from discuss/find focus (Phase 2.2)",
+    "none": "No resolution expected (negative or clarifier turn)"
+  },
+  "scenarios": [
+    {
+      "id": "W001",
+      "message": "whisper Code of Capital to a friend",
+      "context": "Want list contains Code of Capital; no rec this session.",
+      "expected_intent_actions": ["whisper"],
+      "expected_resolution_source": "want_list",
+      "expected_title": "Code of Capital",
+      "phase": "2.1",
+      "query_type": "whisper_want_title"
+    },
+    {
+      "id": "W002",
+      "message": "whisper Dune to a friend",
+      "context": "Read list contains Dune.",
+      "expected_intent_actions": ["whisper"],
+      "expected_resolution_source": "read_list",
+      "expected_title": "Dune",
+      "phase": "2.1",
+      "query_type": "whisper_read_title"
+    },
+    {
+      "id": "W003",
+      "message": "whisper second to a friend",
+      "context": "Last rec session has 3 catalog picks.",
+      "expected_intent_actions": ["whisper"],
+      "expected_resolution_source": "last_rec",
+      "expected_ordinal": 2,
+      "phase": "2.1",
+      "query_type": "whisper_rec_ordinal"
+    },
+    {
+      "id": "W004",
+      "message": "send Hyperion to a friend",
+      "context": "Want list contains Hyperion.",
+      "expected_intent_actions": ["whisper"],
+      "expected_resolution_source": "want_list",
+      "expected_title": "Hyperion",
+      "phase": "2.1",
+      "query_type": "whisper_alias_send"
+    },
+    {
+      "id": "W005",
+      "message": "Why did I save Code of Capital?",
+      "context": "want_note present.",
+      "expected_intent_actions": ["discuss"],
+      "expected_resolution_source": "none",
+      "phase": "2.1",
+      "query_type": "negative_not_whisper"
+    },
+    {
+      "id": "W006",
+      "message": "What should I read next?",
+      "context": "Want list >= 5.",
+      "expected_intent_actions": ["recommend"],
+      "expected_resolution_source": "none",
+      "phase": "2.1",
+      "query_type": "negative_not_whisper"
+    },
+    {
+      "id": "W007",
+      "message": "whisper #2 from my want list to a friend",
+      "context": "Want list page 1 has >= 2 rows.",
+      "expected_intent_actions": ["whisper"],
+      "expected_resolution_source": "want_list_ordinal",
+      "expected_ordinal": 2,
+      "phase": "2.2",
+      "query_type": "whisper_want_ordinal"
+    },
+    {
+      "id": "W008",
+      "message": "whisper this to a friend",
+      "context": "Conversation focus set to Hyperion from prior discuss.",
+      "expected_intent_actions": ["whisper"],
+      "expected_resolution_source": "conversation_focus",
+      "expected_title": "Hyperion",
+      "phase": "2.2",
+      "query_type": "whisper_focus"
+    },
+    {
+      "id": "W009",
+      "message": "whisper a book to a friend",
+      "context": "No pending whisper; ambiguous target.",
+      "expected_intent_actions": ["whisper"],
+      "expected_resolution_source": "none",
+      "expected_clarifier": true,
+      "phase": "2.2",
+      "query_type": "whisper_clarifier"
+    },
+    {
+      "id": "W010",
+      "message": "What did Alex recommend?",
+      "context": "friend_recommendations row from whisper redeem exists.",
+      "expected_intent_actions": ["discuss"],
+      "expected_memory_source": "friend_recommendation",
+      "phase": "4.2",
+      "query_type": "friend_memory_query"
+    }
+  ]
+}

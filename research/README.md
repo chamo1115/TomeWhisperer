@@ -38,6 +38,7 @@ Use `--no-save` for console-only dry runs.
 | `scripts/run_e1_routing_eval.py` | E1 — routing accuracy on labeled scenarios | Runnable (heuristic routing) |
 | `scripts/run_e3_catalog_ablation.py` | E3/E5 — catalog retrieval ablation (Hit@k) | Runnable (needs `tomewhisperer.db`) |
 | `scripts/run_e4_retrieve_lock_audit.py` | E4 — retrieve-lock audit | Runnable |
+| `scripts/run_e7_whisper_eval.py` | E7 — whisper routing + resolution (M1.696) | **TBD** (Phase 2.1) |
 | `scripts/compare_results.py` | Diff two JSON snapshots → `.compare.md` | Runnable |
 
 ## Data
@@ -46,6 +47,7 @@ Use `--no-save` for console-only dry runs.
 |------|---------|
 | `scenarios/routing_gold.json` | Labeled queries for E1 (routing) + E4 (task taxonomy) |
 | `scenarios/backlog_decision_gold.json` | Synthetic user profiles + decision queries (E2 — after M1.7a) |
+| `scenarios/whisper_gold.json` | Whisper intent + resolution + friend memory (E7 — M1.696) |
 
 ## Relationship to product
 

@@ -170,6 +170,30 @@ def _finished_book_from_entities(entities: dict[str, Any]) -> tuple[str | None, 
     return None, None
 
 
+_ADD_READ_TITLE_RE = re.compile(
+    r"\b(?:please\s+)?(?:add|save|put|log)\s+(?:the\s+book\s+)?(.+?)\s+to\s+(?:my\s+)?"
+    r"(?:read(?:\s+list)?|finished(?:\s+list)?|books?\s+i'?ve?\s+read)\b",
+    re.I,
+)
+
+
+def extract_add_read_title(user_msg: str) -> tuple[str | None, str | None]:
+    """Title/author from 'add Dune to my read list' style messages."""
+    from app.intent_utils import looks_like_add_read_request
+
+    if not looks_like_add_read_request(user_msg):
+        return None, None
+    match = _ADD_READ_TITLE_RE.search(normalize_read_log_text(user_msg))
+    if not match:
+        return None, None
+    from app.book_match import parse_title_author
+
+    title, author = parse_title_author(match.group(1).strip().rstrip(".,;"))
+    if not title or len(title) <= 2:
+        return None, None
+    return title, author
+
+
 def infer_finished_title(user_msg: str) -> str | None:
     title, _author = infer_finished_title_and_author(user_msg)
     return title
@@ -422,6 +446,7 @@ async def try_log_finished_book(
         return format_custom_read_reply(title, author=author, rating=rating)
 
     if await store.is_on_read_list(phone, book["id"]):
+        await store.remove_custom_reads_matching_title(phone, book["title"])
         return f"*{book['title']}* is already on your read list."
 
     rating, read_note = resolve_log_read_metadata(user_msg, entities, title=book["title"])

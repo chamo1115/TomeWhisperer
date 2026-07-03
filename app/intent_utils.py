@@ -69,6 +69,7 @@ DISCUSS_PHRASES = (
     "why that one",
     "why this one",
     "tell me more about",
+    "tell me about",
     "tell me more",
     "compare ",
     "what did you think",
@@ -124,6 +125,25 @@ def looks_like_new_rec_request(user_msg: str) -> bool:
 
 def looks_like_rec_request(user_msg: str) -> bool:
     return looks_like_new_rec_request(user_msg)
+
+
+def looks_like_add_read_request(user_msg: str) -> bool:
+    """Explicit add-to-read-list phrasing (not 'I finished X' or ordinals)."""
+    import re
+
+    msg = user_msg.lower().strip()
+    if re.search(
+        r"\badd\s+(?:the\s+)?(?:first|second|third|fourth|\d+(?:st|nd|rd|th)?)\b", msg
+    ):
+        return False
+    if re.search(r"\b(?:add|save|put|log)\b", msg) and re.search(
+        r"\b(?:read\s+list|my\s+read|finished\s+list|books?\s+i'?ve?\s+read)\b", msg
+    ):
+        if not re.search(r"\bwant\b", msg):
+            return True
+    if re.search(r"\b(?:add|save|log)\b.+\bto\s+(?:my\s+)?(?:read(?:\s+list)?|finished)\b", msg):
+        return True
+    return False
 
 
 def looks_like_add_want_request(user_msg: str) -> bool:

@@ -154,6 +154,7 @@ async def _record_backlog_picks(phone: str, picks: list[dict]) -> None:
 
 async def _run_backlog_recommend(state: AgentState) -> AgentState:
     from app.memory_retrieve import fetch_backlog_candidates, fetch_read_memory_context
+    from app.find_book_context import reconcile_backlog_stream_picks
 
     stream = state.get("stream")
     if stream and stream.enabled:
@@ -196,6 +197,9 @@ async def _run_backlog_recommend(state: AgentState) -> AgentState:
         cleaned = "".join(parts).strip()
         if cleaned:
             stream_picks = _parse_backlog_stream_picks(cleaned, candidate_dicts)
+            stream_picks = reconcile_backlog_stream_picks(
+                cleaned, candidate_dicts, stream_picks
+            )
             if not stream_picks and candidate_dicts:
                 stream_picks = candidate_dicts[: min(pick_max, len(candidate_dicts))]
             await _record_backlog_picks(phone, stream_picks)

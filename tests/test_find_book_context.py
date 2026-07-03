@@ -78,6 +78,16 @@ async def test_discuss_focus_follows_ordinal_then_pronoun():
 
 
 @pytest.mark.asyncio
+async def test_discuss_focus_single_book_with_ordinal_picks_that_book():
+    """tell me more about #3 when only one book resolved still sets focus."""
+    store = FakeStore()
+    books = [{"id": -3, "title": "Gamma", "author": "G Author"}]
+    await record_discuss_focus(store, "+1", books, "tell me more about #3")
+    session = await load_find_book_session(store, "+1")
+    assert session["focus_title"] == "Gamma"
+
+
+@pytest.mark.asyncio
 async def test_record_find_book_tracks_ordinals():
     store = FakeStore()
     target = BookAcquisitionTarget(title="Dune", author="Frank Herbert", in_catalog=True)

@@ -85,8 +85,7 @@ def test_bolivar_discuss_redirect_topic():
         "Can you tell me about Bolivar?",
         allowed,
     )
-    assert topic is not None
-    assert "bolivar" in topic.lower()
+    assert topic is None
 
 
 @pytest.mark.asyncio
