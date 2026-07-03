@@ -633,6 +633,9 @@ async def should_route_to_discuss(
     ):
         return True
 
+    if looks_like_named_title_discuss(user_msg):
+        return True
+
     return False
 
 
@@ -814,6 +817,26 @@ async def resolve_discuss_books(
     if list_row:
         return [await list_row_to_discuss_book(store, phone, list_row)]
 
+    if looks_like_named_title_discuss(user_msg):
+        named = extract_named_book_for_search(user_msg)
+        if named:
+            from app.book_match import pick_best_match
+
+            matches = await store.search_books_by_title_author(named, None, limit=8)
+            if matches:
+                best = pick_best_match(named, None, matches)
+                if best:
+                    return [best]
+            return [
+                {
+                    "id": -1,
+                    "title": named,
+                    "author": "Unknown",
+                    "description": f"Discussing *{named}* — not in your saved lists yet.",
+                    "genres": "",
+                }
+            ]
+
     return []
 
 
@@ -874,6 +897,20 @@ def extract_named_book_for_search(user_msg: str) -> str | None:
     return None
 
 
+def looks_like_named_title_discuss(user_msg: str) -> bool:
+    """User names a specific title to discuss — not a open-ended topic rec."""
+    import re
+
+    if not re.search(r"\b(?:tell me about|discuss)\s+", user_msg, re.I):
+        return False
+    topic = extract_named_book_for_search(user_msg)
+    if not topic or len(topic) < 3 or len(topic) > 80:
+        return False
+    if re.match(r"^books?\s+(?:about|on)\b", topic, re.I):
+        return False
+    return True
+
+
 def redirect_discuss_to_recommend_topic(
     user_msg: str,
     allowed_books: list[dict],
@@ -885,6 +922,8 @@ def redirect_discuss_to_recommend_topic(
     from app.find_book_context import parse_discuss_pick_ordinal
 
     if parse_discuss_pick_ordinal(user_msg):
+        return None
+    if looks_like_named_title_discuss(user_msg):
         return None
 
     topic = extract_named_book_for_search(user_msg)

@@ -1,8 +1,8 @@
 # M1.7a — Reading Memory First — implementation plan
 
-**Last updated:** 2026-07-02 — Phases 1–3 ✅ shipped and playtest-validated on Telegram. **⏸ PAUSED** — remaining work (Phase 4+) ships via **M1.696**; resume Phase 5–6 after Whisper.
+**Last updated:** 2026-07-02 — Phases 1–3 ✅ shipped and playtest-validated on Telegram. **⏸ PAUSED** — remaining work (Phase 4+) ships via **M1.696** (4.1 recipient UX → 4.2 memory); resume Phase 5–6 after Whisper.
 
-**Status:** ⏸ **Temporarily paused** while **M1.696 Whisper** is the active milestone. Phases 1–3 are complete; do not start new M1.7a-only work until M1.696 Phase 4 lands.
+**Status:** ⏸ **Temporarily paused** while **M1.696 Whisper** is the active milestone. Phases 1–3 are complete; do not start new M1.7a-only work until **M1.696 Phase 4.2** lands.
 
 **Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.7a (D21); builds on **M1.68** (import + notes); Phase 4 continues in **M1.696**; reframes **M1.7** playtest hypothesis.
 
@@ -272,7 +272,8 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 **Research gates 🔬** ([research/RESEARCH_GATES.md](../research/RESEARCH_GATES.md)):
 
 - **Before step 1.1:** Run **G1** — `python research/scripts/run_e1_routing_eval.py --label baseline_pre_m17a` (saves `.json` + `.md`)
-- **Before Phase 2:** **G2** must pass — `post_phase1` E1 run with memory-source accuracy ≥ 85%
+- **Before Phase 2:** **G2** ✅ — `post_phase1` E1 run (`research/results/e1_post_phase1.md`, 100% on n=10)
+- **Before Phase 3:** **G3** ⬜ — E2 ablation TBD; waived for ship with documented thesis note
 
 | Step | Task | File(s) |
 |------|------|---------|
@@ -304,7 +305,7 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 - [x] Mood in message (“exhausted”, “something light”) influences pick
 - [x] Explicit “something new” still hits M1.6
 - [x] TW-REG-107 manual gate passes on CLI
-- [ ] **G2:** `research/results/e1_post_phase1.json` — memory-source accuracy ≥ 85% *(deferred — not blocking M1.696)*
+- [ ] **G2:** `research/results/e1_post_phase1.json` — memory-source accuracy ≥ 85% — **✅ passed** (100% on n=10; expand `routing_gold.json` before thesis defense)
 
 ---
 
@@ -357,17 +358,17 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ### Phase 4 — Whisper as memory (align M1.696) ⏸
 
-> **Status:** ⏸ **Paused — blocked on M1.696.** Implement in [M1_696_WHISPER.md](./M1_696_WHISPER.md) Phase 4 (redeem writes `friend_recommendations` + `reading_events`).
+> **Status:** ⏸ **Paused — blocked on M1.696 Phase 4.2.** Recipient TBR + welcome ships in **M1.696 Phase 4.1**; memory + discuss in **Phase 4.2**.
 
-| Step | Task | File(s) |
-|------|------|---------|
-| 4.1 | On whisper redeem: insert `friend_recommendations` + `reading_events` (`recommended_by_friend`) | `app/whisper.py` (M1.696) |
-| 4.2 | Want list add on “Add to TBR” from whisper | existing M1.696 plan |
-| 4.3 | `want_note` or event_text = whisper message | store |
-| 4.4 | Discuss query “what did [name] recommend” | Phase 3 fetcher |
-| 4.5 | Tests + TW-REG | `tests/test_whisper_memory.py` |
+| Step | Task | M1.696 phase |
+|------|------|--------------|
+| 4.1 | Want list add on “Add to TBR” from whisper | **4.1** |
+| 4.2 | On redeem: insert `friend_recommendations` + `reading_events` (`recommended_by_friend`) | **4.2** |
+| 4.3 | `want_note` or event_text = whisper message | **4.2** |
+| 4.4 | Discuss query “what did [name] recommend” — `list_friend_recs()` | **4.2** |
+| 4.5 | Tests + TW-REG | **4.2** |
 
-**Depends on:** M1.696 Whisper implementation; can ship Phase 1–3 before Whisper if M1.696 slips.
+**Depends on:** M1.696 Phase 4.1 (redeem callback exists before memory hooks).
 
 ---
 
@@ -558,13 +559,13 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 |-------|-----------|-------|
 | 1 | **M1.68** ✅ (Phases 1–9) | Memory **capture** |
 | 2 | **M1.7a** Phases 1–3 ✅ | Backlog rec + events + memory discuss — **paused** |
-| 3 | **M1.696** Whisper ← **active** | Phase 4 completes M1.7a whisper memory; local polling OK |
+| 3 | **M1.696** Whisper ← **active** | **4.2** completes M1.7a whisper memory; **4.1** = recipient onboarding |
 | 4 | **M1.67** Oracle deploy *(optional)* | 24/7 Telegram — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
 | 5 | **M1.7** playtest | Memory hypothesis |
 | 6 | **M1.7c** lazy enrichment | Post-retention optional |
 | 7 | M1.65, M1.75d, M2 | Only after retention signal |
 
-**Effort estimate:** M1.7a Phases 1–3 ✅ done. Phase 4 ties to **M1.696** (1–2 sessions). Phase 5 optional.
+**Effort estimate:** M1.7a Phases 1–3 ✅ done. Phase 4 ties to **M1.696 Phase 4.2** (~½–1 session). Phase 5 optional.
 
 ---
 
@@ -589,7 +590,7 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 - [ ] M1.7 demo script (revised) passes on CLI + Telegram *(after M1.696)*
 - [x] `pytest -q` green
 - [x] Roadmap + REGRESSION_CASES updated
-- [ ] Whisper friend-rec memory (`friend_recommendations`) — **M1.696 Phase 4**
+- [ ] Whisper friend-rec memory (`friend_recommendations`) — **M1.696 Phase 4.2**
 
 ---
 

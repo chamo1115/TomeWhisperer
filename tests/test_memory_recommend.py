@@ -77,12 +77,22 @@ def test_r001_backlog_mode_with_want_count():
     assert mode == "backlog"
 
 
-def test_cold_start_want_lt_3_falls_back_to_catalog():
+def test_small_tbr_vague_rec_uses_backlog():
     mode = infer_recommend_mode(
         "What should I read next?",
         "",
         ["recommend"],
         want_count=2,
+    )
+    assert mode == "backlog"
+
+
+def test_empty_tbr_vague_rec_stays_catalog():
+    mode = infer_recommend_mode(
+        "What should I read next?",
+        "",
+        ["recommend"],
+        want_count=0,
     )
     assert mode == "catalog"
 
@@ -289,6 +299,13 @@ def test_backlog_pick_note_model():
 )
 def test_cli_phrases_default_to_backlog_with_populated_tbr(msg: str):
     assert infer_recommend_mode(msg, "", ["recommend"], want_count=13) == "backlog"
+
+
+def test_next_read_backlog_with_single_tbr_item():
+    assert (
+        infer_recommend_mode("please recommend my next read", "", ["recommend"], want_count=1)
+        == "backlog"
+    )
 
 
 def test_want_list_phrase_not_read_history():

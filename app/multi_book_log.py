@@ -221,7 +221,7 @@ async def batch_log_reads(
             limit=8,
         )
         if not matches:
-            if await store.has_custom_read_title(phone, search_title):
+            if await store.has_read_title(phone, search_title):
                 _mark_already(search_title)
                 continue
             added_new = await store.add_custom_read(
@@ -249,7 +249,7 @@ async def batch_log_reads(
         book = pick_best_match(search_title, matches, author)
         if book is None:
             if author or len(matches) == 1:
-                if await store.has_custom_read_title(phone, search_title):
+                if await store.has_read_title(phone, search_title):
                     _mark_already(search_title)
                     continue
                 added_new = await store.add_custom_read(

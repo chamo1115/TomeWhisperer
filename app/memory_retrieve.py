@@ -420,29 +420,32 @@ def infer_recommend_mode(
     if len(actions) != 1 or actions[0] != "recommend":
         if wants_rec_from_reading_history(message):
             return "read_history"
+        if looks_like_explicit_catalog_request(message):
+            return "catalog"
         count = want_count if want_count is not None else _parse_want_count_from_context(
             profile_or_context
         )
+        if count is not None and count >= 1 and looks_like_backlog_rec_request(message):
+            return "backlog"
         if count is not None and count >= MIN_WANT_FOR_BACKLOG_DEFAULT:
-            if not looks_like_explicit_catalog_request(message):
-                return "backlog"
+            return "backlog"
+        return "catalog"
+
+    if looks_like_explicit_catalog_request(message):
         return "catalog"
 
     if wants_rec_from_reading_history(message):
         return "read_history"
 
-    if looks_like_explicit_catalog_request(message):
-        return "catalog"
-
     count = want_count
     if count is None:
         count = _parse_want_count_from_context(profile_or_context)
 
-    if count is not None and count >= MIN_WANT_FOR_BACKLOG_DEFAULT:
+    if count is not None and count >= 1 and looks_like_backlog_rec_request(message):
         return "backlog"
 
-    if count is not None and count < MIN_WANT_FOR_BACKLOG_DEFAULT:
-        return "catalog"
+    if count is not None and count >= MIN_WANT_FOR_BACKLOG_DEFAULT:
+        return "backlog"
 
     return "catalog"
 

@@ -625,6 +625,82 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
     )
 
 
+async def _run_whisper(state: AgentState, store: Store) -> str | None:
+    import logging
+
+    from app.book_whispers import create_book_whisper
+    from app.pending_whisper import clear_pending_whisper, get_pending_whisper, set_pending_whisper
+    from app.whisper_share import (
+        is_whisper_ambiguous_request,
+        resolve_whisper_target,
+        whisper_clarifier_reply,
+        whisper_sender_display_name,
+        whisper_unresolved_reply,
+    )
+
+    logger = logging.getLogger(__name__)
+    stream = _stream(state)
+    phone = state["phone"]
+    user_msg = state["user_msg"]
+    entities = state.get("entities", {})
+
+    note = entities.get("whisper_note")
+    pending = await get_pending_whisper(store, phone)
+
+    if note and pending:
+        display_title = str(pending.get("display_title") or "this book")
+        if len(str(note).split()) < 3:
+            return _emit(
+                stream,
+                f"Please share at least a few words — what would you tell your friend about *{display_title}*?",
+            )
+
+        user = await store.get_or_create_user(phone)
+        display_name = whisper_sender_display_name(user, phone)
+        source = pending.get("source") or "catalog"
+        try:
+            row = await create_book_whisper(
+                store,
+                sender_user_id=phone,
+                sender_display_name=display_name,
+                sender_note=str(note),
+                source=source,
+                book_id=pending.get("book_id"),
+                custom_title=pending.get("custom_title"),
+                custom_author=pending.get("custom_author"),
+            )
+        except ValueError:
+            return _emit(
+                stream,
+                f"Please share at least a few words — what would you tell your friend about *{display_title}*?",
+            )
+
+        await clear_pending_whisper(store, phone)
+        logger.info("whisper created token=%s book=%s", row["whisper_token"], display_title)
+        return _emit(
+            stream,
+            (
+                f"Saved your whisper for *{display_title}*:\n\n"
+                f"_{note}_\n\n"
+                "_(Share button coming in the next update — your whisper is ready.)_"
+            ),
+        )
+
+    if is_whisper_ambiguous_request(user_msg):
+        return _emit(stream, whisper_clarifier_reply())
+
+    target = await resolve_whisper_target(store, phone, user_msg, entities)
+    if target is None:
+        return _emit(stream, whisper_unresolved_reply())
+
+    await set_pending_whisper(store, phone, target.to_pending_payload())
+    author_bit = f" by {target.display_author}" if target.display_author else ""
+    return _emit(
+        stream,
+        f"What would you like to tell them about *{target.display_title}*{author_bit}?",
+    )
+
+
 async def _run_find_book(state: AgentState, store: Store) -> str | None:
     stream = _stream(state)
     if not find_book_enabled():
@@ -839,7 +915,7 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
         elif matches and len(matches) == 1:
             book_id = matches[0]["id"]
         elif title:
-            if await store.has_custom_want_title(phone, title):
+            if await store.has_want_title(phone, title):
                 return _emit(
                     _stream(state),
                     f"*{title}* is already on your want list.",
@@ -999,7 +1075,7 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
         book = pick_best_match(title, matches, author) if matches else None
         if not matches:
             await clear_pending_log_read(store, phone)
-            if await store.has_custom_read_title(phone, title):
+            if await store.has_read_title(phone, title, author):
                 return _emit(
                     _stream(state),
                     f"*{title}* is already on your read list.",
@@ -1069,7 +1145,7 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
 
         if book is None:
             await clear_pending_log_read(store, phone)
-            if await store.has_custom_read_title(phone, title):
+            if await store.has_read_title(phone, title, author):
                 return _emit(
                     _stream(state),
                     f"*{title}* is already on your read list.",
@@ -1096,6 +1172,7 @@ async def _run_log_read(state: AgentState, store: Store) -> str | None:
 
         assert book is not None
     if await store.is_on_read_list(phone, book["id"]):
+        await store.remove_custom_reads_matching_title(phone, book["title"])
         await clear_pending_log_read(store, phone)
         return _emit(
             _stream(state),
@@ -1172,8 +1249,12 @@ async def _remove_one_from_want(
 ) -> tuple[bool, str]:
     for item in want:
         if title_matches_query(title_query, item["title"]):
-            if await store.remove_from_want_list(phone, item["id"]):
+            if item.get("id") is not None:
+                if await store.remove_from_want_list(phone, int(item["id"])):
+                    return True, item["title"]
+            elif await store.remove_custom_want(phone, item["title"]):
                 return True, item["title"]
+            return False, ""
     matches = await store.search_books_by_title_author(title_query, None, limit=8)
     for match in matches:
         if title_matches_query(title_query, match["title"]):
@@ -1221,7 +1302,15 @@ async def _run_remove_want(state: AgentState, store: Store) -> str | None:
         want = await store.get_want_list(phone)
         idx = int(ordinal) - 1
         if 0 <= idx < len(want):
-            book_id = want[idx]["id"]
+            item = want[idx]
+            book_id = item.get("id")
+            if book_id is None:
+                if await store.remove_custom_want(phone, item["title"]):
+                    return _emit(
+                        _stream(state),
+                        f"Removed *{item['title']}* from your want list.",
+                    )
+                return _emit(_stream(state), "That title isn't on your want list.")
         else:
             return _emit(
                 _stream(state),
@@ -1232,8 +1321,18 @@ async def _run_remove_want(state: AgentState, store: Store) -> str | None:
         want = await store.get_want_list(phone)
         for item in want:
             if title_matches_query(title, item["title"]):
-                book_id = item["id"]
-                break
+                if item.get("id") is not None:
+                    book_id = int(item["id"])
+                    break
+                if await store.remove_custom_want(phone, item["title"]):
+                    return _emit(
+                        _stream(state),
+                        f"Removed *{item['title']}* from your want list.",
+                    )
+                return _emit(
+                    _stream(state),
+                    f"I don't have *{title}* on your want list right now.",
+                )
         if not book_id:
             matches = await store.search_books_by_title_author(title, None, limit=3)
             for match in matches:
@@ -1369,6 +1468,7 @@ async def run_action_plan(state: AgentState, store: Store) -> tuple[str, dict[st
             "recommend": _run_recommend,
             "discuss": _run_discuss,
             "find_book": _run_find_book,
+            "whisper": _run_whisper,
             "list": _run_list,
             "add_want": _run_add_want,
             "remove_want": _run_remove_want,

@@ -9,6 +9,10 @@ def looks_like_list_request(user_msg: str) -> bool:
     from app.memory_retrieve import looks_like_backlog_rec_request, looks_like_memory_discuss_query
     from app.paste_import import looks_like_import_intro_paste
     from app.taste import wants_rec_from_reading_history
+    from app.whisper_share import looks_like_whisper_request
+
+    if looks_like_whisper_request(user_msg):
+        return False
 
     msg = user_msg.lower().strip()
     if msg in {"help", "?"}:
@@ -72,16 +76,23 @@ def looks_like_list_request(user_msg: str) -> bool:
     if re.search(r"\bunread\s+list\b", msg):
         return False
 
-    if re.search(r"\b(add|save|put)\b", msg) and re.search(
+    if re.search(r"\b(add|save|put|log)\b", msg) and re.search(
         r"\b(want|wants|to-read|to read|saved|tbr|wishlist)\b", msg
     ):
         return False
 
+    # "add Dune to my read list" is log_read, not list display.
+    if re.search(r"\b(?:add|save|put|log)\b", msg) and re.search(
+        r"\b(?:read\s+list|my\s+read|finished\s+list|books?\s+i'?ve?\s+read)\b", msg
+    ):
+        if not re.search(r"\bwant\b", msg):
+            return False
+
     for phrase in read_list_phrases + want_list_phrases:
-        if phrase == "read list":
+        if phrase in ("read list", "my read list"):
             if re.search(r"\bwant\b.{0,24}\b(?:to[\s-]?read|list)\b", msg):
                 continue
-            if re.search(r"\b(?:add|save|put)\b", msg):
+            if re.search(r"\b(?:add|save|put|log)\b", msg):
                 continue
         if phrase not in msg:
             continue

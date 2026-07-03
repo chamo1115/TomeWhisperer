@@ -50,10 +50,13 @@ def list_page_profile_update(list_target: str, page: int) -> dict[str, int]:
     return {_profile_page_key(list_target): page}
 
 
-def _format_book_line(book: dict[str, Any]) -> str:
+def _format_book_line(book: dict[str, Any], *, number: int | None = None) -> str:
     title = book.get("title") or "Unknown"
     author = book.get("author") or "Unknown"
-    return f"- {title} by {author}"
+    body = f"*{title}* by {author}"
+    if number is not None:
+        return f"{number}. {body}"
+    return f"- {body}"
 
 
 def format_paginated_list(
@@ -81,10 +84,21 @@ def format_paginated_list(
     slice_ = books[start:end]
 
     lines = [heading]
-    for book in slice_:
-        lines.append(_format_book_line(book))
+    for i, book in enumerate(slice_):
+        lines.append(_format_book_line(book, number=start + i + 1))
 
     noun = "book" if total == 1 else "books"
+    if total >= 2 and list_kind in ("want", "read"):
+        if list_kind == "want":
+            lines.append(
+                "\n_Use numbers above for *whisper #N from my want list* "
+                "or *whisper Title to a friend*._"
+            )
+        else:
+            lines.append(
+                "\n_Use numbers above for *whisper #N from my read list* "
+                "or *whisper Title to a friend*._"
+            )
     if total <= page_size:
         lines.append(f"\n_{total} {noun} total._")
     else:

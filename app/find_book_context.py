@@ -68,6 +68,63 @@ async def record_recommendation_session(store: Any, phone: str, book_ids: list[i
     )
 
 
+def extract_numbered_backlog_picks_from_text(cleaned: str) -> list[dict[str, Any]]:
+    """Parse `1. *Title* by Author` lines from a streamed backlog reply."""
+    import re
+
+    picks: list[dict[str, Any]] = []
+    pat = re.compile(
+        r"^\s*(\d+)\.\s+\*{1,2}([^*\n]+?)\*{1,2}(?:\s+by\s+([^\n]+))?",
+        re.M,
+    )
+    for m in pat.finditer(cleaned):
+        title = m.group(2).strip()
+        if not title:
+            continue
+        author = (m.group(3) or "").strip() or None
+        picks.append(
+            {
+                "key": f"numbered:{m.group(1)}",
+                "title": title,
+                "author": author,
+                "book_id": None,
+            }
+        )
+    return picks
+
+
+def reconcile_backlog_stream_picks(
+    cleaned: str,
+    candidate_dicts: list[dict[str, Any]],
+    parsed: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """
+    Keep streamed backlog picks aligned with numbered picks shown to the user.
+    Falls back to numbered-line extraction when title matching is partial.
+    """
+    from app.list_match_utils import title_matches_query
+
+    extracted = extract_numbered_backlog_picks_from_text(cleaned)
+    if not extracted:
+        return parsed or candidate_dicts
+
+    if len(parsed) >= len(extracted):
+        return parsed
+
+    by_title = {(c.get("title") or "").strip().lower(): c for c in candidate_dicts}
+    merged: list[dict[str, Any]] = []
+    for row in extracted:
+        title = (row.get("title") or "").strip()
+        cand = by_title.get(title.lower())
+        if cand is None:
+            for c in candidate_dicts:
+                if title_matches_query(title, c.get("title") or ""):
+                    cand = c
+                    break
+        merged.append(dict(cand) if cand else row)
+    return merged if merged else parsed
+
+
 def backlog_picks_to_discuss_books(picks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Normalize backlog picks (catalog or custom) for discuss prompts."""
     books: list[dict[str, Any]] = []
@@ -282,6 +339,9 @@ async def record_discuss_focus(
 
     ordinal = parse_discuss_pick_ordinal(user_msg)
     if ordinal is not None and books:
+        if len(books) == 1:
+            await _set_focus_book(store, phone, books[0])
+            return
         idx = ordinal - 1
         if 0 <= idx < len(books):
             await _set_focus_book(store, phone, books[idx])

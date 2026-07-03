@@ -1,5 +1,7 @@
 """Batch remove and duplicate list behavior."""
 
+import pytest
+
 from app.actions import infer_actions_from_message
 from app.discuss_utils import looks_like_discuss_followup
 from app.list_remove_utils import extract_remove_titles
@@ -88,3 +90,36 @@ def test_generic_rec_want_not_weak_match():
     )
     assert not weak
     assert reason in ("generic_rec_want", "taste_or_refinement")
+
+
+def test_extract_remove_custom_want_title():
+    from app.want_list_utils import infer_remove_want_entities
+
+    entities = infer_remove_want_entities(
+        "Please remove Code of Capital from my wants list",
+        {},
+    )
+    assert entities.get("title") == "Code of Capital"
+
+
+@pytest.mark.asyncio
+async def test_remove_custom_want_by_title(test_store):
+    from app.action_runner import run_action_plan
+
+    phone = "+15559999500"
+    await test_store.add_custom_want(phone, "Code of Capital", "Katharina Pistor")
+
+    reply, _ = await run_action_plan(
+        {
+            "phone": phone,
+            "user_msg": "Please remove Code of Capital from my wants list",
+            "action_plan": ["remove_want"],
+            "entities": {},
+            "read_list": [],
+        },
+        test_store,
+    )
+    assert "Removed" in reply
+    assert "Code of Capital" in reply
+    want = await test_store.get_want_list(phone)
+    assert not want

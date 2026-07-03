@@ -35,7 +35,7 @@ def looks_like_remove_want_request(user_msg: str) -> bool:
             return False
     if any(p in msg for p in REMOVE_WANT_PHRASES):
         return True
-    if re.search(r"\b(remove|delete)\b.+\b(want|saved|to-read)\b", msg):
+    if re.search(r"\b(remove|delete)\b.+\b(wants?|saved|to-read)\b", msg):
         return True
     if re.search(r"\b(remove|delete)\s+(the\s+)?(first|second|third|\d+)\b", msg) and (
         "want" in msg or "list" in msg
@@ -77,7 +77,7 @@ def infer_remove_want_entities(user_msg: str, entities: dict[str, Any]) -> dict[
 
     if not entities.get("title") and not entities.get("book_titles"):
         m = re.search(
-            r"\b(?:remove|delete|take off)\s+(.+?)\s+from\s+(?:my\s+)?(?:want|to-read)",
+            r"\b(?:remove|delete|take off)\s+(.+?)\s+from\s+(?:my\s+)?(?:want|wants|to-read)",
             user_msg,
             re.IGNORECASE,
         )

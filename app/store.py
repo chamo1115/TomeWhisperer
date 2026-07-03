@@ -216,6 +216,8 @@ class Store:
             await self._migrate_want_note(conn)
             await self._migrate_books_ol_enrichment(conn)
             await self._migrate_reading_events(conn)
+            await self._migrate_book_whispers(conn)
+            await self._migrate_friend_recommendations(conn)
             await conn.commit()
 
     async def _migrate_reading_events(self, conn: aiosqlite.Connection) -> None:
@@ -252,6 +254,74 @@ class Store:
             """
             CREATE INDEX IF NOT EXISTS idx_reading_events_user_title
             ON reading_events (user_phone, custom_title)
+            """
+        )
+
+    async def _migrate_book_whispers(self, conn: aiosqlite.Connection) -> None:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='book_whispers'"
+        )
+        if await cur.fetchone():
+            return
+        await conn.execute(
+            """
+            CREATE TABLE book_whispers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                whisper_token TEXT NOT NULL UNIQUE,
+                sender_user_id TEXT NOT NULL,
+                sender_display_name TEXT NOT NULL,
+                book_id INTEGER,
+                custom_title TEXT,
+                custom_author TEXT,
+                source TEXT NOT NULL,
+                sender_note TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                redeemed_at TEXT,
+                redeemed_by_user_id TEXT
+            )
+            """
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_book_whispers_sender ON book_whispers (sender_user_id)"
+        )
+        await conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_book_whispers_expires
+            ON book_whispers (expires_at)
+            """
+        )
+
+    async def _migrate_friend_recommendations(self, conn: aiosqlite.Connection) -> None:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='friend_recommendations'"
+        )
+        if await cur.fetchone():
+            return
+        await conn.execute(
+            """
+            CREATE TABLE friend_recommendations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sender_phone TEXT NOT NULL,
+                receiver_phone TEXT NOT NULL,
+                book_id INTEGER,
+                custom_title TEXT,
+                custom_author TEXT,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        await conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_friend_recs_receiver
+            ON friend_recommendations (receiver_phone)
+            """
+        )
+        await conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_friend_recs_sender
+            ON friend_recommendations (sender_phone)
             """
         )
 
@@ -567,7 +637,7 @@ class Store:
                 return False, True, title, display_author
             added, removed = await self.add_to_read_list(phone, int(book_id), rating, note)
             return added, removed, title, display_author
-        if await self.has_custom_read_title(phone, title):
+        if await self.has_read_title(phone, title):
             await self.remove_want_matching_title(phone, title)
             return False, True, title, display_author
         await self.add_custom_read(phone, title, author, read_note=note, rating=rating)
@@ -607,6 +677,102 @@ class Store:
                 (phone, title),
             )
             return await cur.fetchone() is not None
+
+    async def has_read_title(
+        self,
+        phone: str,
+        title: str,
+        author: str | None = None,
+    ) -> bool:
+        """True when any read-list row (catalog or custom) fuzzy-matches the title."""
+        for row in await self.get_read_list(phone):
+            if not title_matches_query(title, row.get("title") or ""):
+                continue
+            row_author = (row.get("author") or "").strip()
+            if author and row_author and row_author != "Unknown":
+                if author.lower() not in row_author.lower():
+                    continue
+            return True
+        return False
+
+    async def has_want_title(
+        self,
+        phone: str,
+        title: str,
+        author: str | None = None,
+    ) -> bool:
+        """True when any want-list row (catalog or custom) fuzzy-matches the title."""
+        for row in await self.get_want_list(phone):
+            if not title_matches_query(title, row.get("title") or ""):
+                continue
+            row_author = (row.get("author") or "").strip()
+            if author and row_author and row_author != "Unknown":
+                if author.lower() not in row_author.lower():
+                    continue
+            return True
+        return False
+
+    async def find_matching_custom_read(
+        self,
+        phone: str,
+        title: str,
+    ) -> dict[str, Any] | None:
+        for row in await self.get_read_list(phone):
+            if row.get("id") is None and title_matches_query(title, row.get("title") or ""):
+                return row
+        return None
+
+    async def find_matching_custom_want(
+        self,
+        phone: str,
+        title: str,
+    ) -> dict[str, Any] | None:
+        for row in await self.get_want_list(phone):
+            if row.get("id") is None and title_matches_query(title, row.get("title") or ""):
+                return row
+        return None
+
+    async def remove_custom_reads_matching_title(self, phone: str, title: str) -> int:
+        removed = 0
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT title FROM read_list_custom WHERE user_phone = ?",
+                (phone,),
+            )
+            for row in await cur.fetchall():
+                row_title = row["title"]
+                if title_matches_query(title, row_title):
+                    cur = await conn.execute(
+                        """
+                        DELETE FROM read_list_custom
+                        WHERE user_phone = ? AND LOWER(title) = LOWER(?)
+                        """,
+                        (phone, row_title),
+                    )
+                    removed += cur.rowcount
+            await conn.commit()
+        return removed
+
+    async def remove_custom_wants_matching_title(self, phone: str, title: str) -> int:
+        removed = 0
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT title FROM want_list_custom WHERE user_phone = ?",
+                (phone,),
+            )
+            for row in await cur.fetchall():
+                row_title = row["title"]
+                if title_matches_query(title, row_title):
+                    cur = await conn.execute(
+                        """
+                        DELETE FROM want_list_custom
+                        WHERE user_phone = ? AND LOWER(title) = LOWER(?)
+                        """,
+                        (phone, row_title),
+                    )
+                    removed += cur.rowcount
+            await conn.commit()
+        return removed
 
     async def prune_want_list_read_overlap(self, phone: str) -> int:
         """Drop want-list rows already on read list (by book_id or matching title)."""
@@ -730,17 +896,34 @@ class Store:
         rating: int | None = None,
         read_note: str | None = None,
     ) -> tuple[bool, bool]:
-        """Returns (newly_added, removed_from_want)."""
+        """Returns (newly_added, removed_from_want). Upgrades matching custom rows to catalog."""
+        book = await self.get_book_by_id(book_id)
+        custom = (
+            await self.find_matching_custom_read(phone, book["title"])
+            if book
+            else None
+        )
+
         note = read_note.strip() if read_note and read_note.strip() else None
+        if not note and custom and custom.get("read_note"):
+            note = str(custom["read_note"]).strip() or None
+        merged_rating = rating if rating is not None else custom.get("rating") if custom else None
+
+        if await self.is_on_read_list(phone, book_id):
+            if book:
+                await self.remove_custom_reads_matching_title(phone, book["title"])
+            return False, False
+
+        if book:
+            await self.remove_custom_reads_matching_title(phone, book["title"])
+
         async with self.connection() as conn:
-            if await self.is_on_read_list(phone, book_id):
-                return False, False
             await conn.execute(
                 """
                 INSERT INTO read_list (user_phone, book_id, finished_at, rating, read_note)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (phone, book_id, datetime.utcnow().isoformat(), rating, note),
+                (phone, book_id, datetime.utcnow().isoformat(), merged_rating, note),
             )
             await conn.commit()
         removed = await self.remove_want_for_read_book(phone, book_id)
@@ -754,7 +937,24 @@ class Store:
         read_note: str | None = None,
         rating: int | None = None,
     ) -> bool:
-        """Returns True if newly added, False if that custom title already exists."""
+        """Returns True if newly added. Prefers catalog row when a strong match exists."""
+        if await self.has_read_title(phone, title, author):
+            return False
+
+        from app.book_match import pick_best_match
+
+        matches = await self.search_books_by_title_author(title, author, limit=8)
+        if matches:
+            book = pick_best_match(title, matches, author)
+            if book and title_matches_query(title, book["title"]):
+                added, _ = await self.add_to_read_list(
+                    phone,
+                    int(book["id"]),
+                    rating=rating,
+                    read_note=read_note,
+                )
+                return added
+
         note = read_note.strip() if read_note and read_note.strip() else None
         async with self.connection() as conn:
             if await self.has_custom_read_title(phone, title):
@@ -794,6 +994,21 @@ class Store:
                     )
                     if cur.rowcount > 0:
                         removed = True
+            cur = await conn.execute(
+                "SELECT title FROM want_list_custom WHERE user_phone = ?",
+                (phone,),
+            )
+            for row in await cur.fetchall():
+                if title_matches_query(title, row["title"]):
+                    cur = await conn.execute(
+                        """
+                        DELETE FROM want_list_custom
+                        WHERE user_phone = ? AND LOWER(title) = LOWER(?)
+                        """,
+                        (phone, row["title"]),
+                    )
+                    if cur.rowcount > 0:
+                        removed = True
             await conn.commit()
         return removed
 
@@ -815,7 +1030,25 @@ class Store:
         author: str | None = None,
         want_note: str | None = None,
     ) -> bool:
-        """Returns True if newly added, False if that custom title already exists."""
+        """Returns True if newly added. Prefers catalog row when a strong match exists."""
+        if await self.has_want_title(phone, title, author):
+            return False
+        if await self.has_read_title(phone, title, author):
+            return False
+
+        from app.book_match import pick_best_match
+
+        matches = await self.search_books_by_title_author(title, author, limit=8)
+        if matches:
+            book = pick_best_match(title, matches, author)
+            if book and title_matches_query(title, book["title"]):
+                status = await self.add_to_want_list(
+                    phone,
+                    int(book["id"]),
+                    want_note=want_note,
+                )
+                return status == "added"
+
         note = want_note.strip() if want_note and want_note.strip() else None
         async with self.connection() as conn:
             if await self.has_custom_want_title(phone, title):
@@ -842,11 +1075,29 @@ class Store:
             'already_want' — duplicate on want list
             'on_read_list' — already finished; not added to want
         """
-        if await self.is_on_read_list(phone, book_id):
-            return "on_read_list"
-        if await self.is_on_want_list(phone, book_id):
-            return "already_want"
+        book = await self.get_book_by_id(book_id)
+        custom = (
+            await self.find_matching_custom_want(phone, book["title"])
+            if book
+            else None
+        )
+
         note = want_note.strip() if want_note and want_note.strip() else None
+        if not note and custom and custom.get("want_note"):
+            note = str(custom["want_note"]).strip() or None
+
+        if book and await self.has_read_title(phone, book["title"]):
+            await self.remove_custom_wants_matching_title(phone, book["title"])
+            return "on_read_list"
+
+        if await self.is_on_want_list(phone, book_id):
+            if book:
+                await self.remove_custom_wants_matching_title(phone, book["title"])
+            return "already_want"
+
+        if book:
+            await self.remove_custom_wants_matching_title(phone, book["title"])
+
         async with self.connection() as conn:
             await conn.execute(
                 """
@@ -895,6 +1146,113 @@ class Store:
             )
             await conn.commit()
             return int(cur.lastrowid)
+
+    @staticmethod
+    def _row_to_book_whisper(row: aiosqlite.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "whisper_token": row["whisper_token"],
+            "sender_user_id": row["sender_user_id"],
+            "sender_display_name": row["sender_display_name"],
+            "book_id": row["book_id"],
+            "custom_title": row["custom_title"],
+            "custom_author": row["custom_author"],
+            "source": row["source"],
+            "sender_note": row["sender_note"],
+            "created_at": row["created_at"],
+            "expires_at": row["expires_at"],
+            "redeemed_at": row["redeemed_at"],
+            "redeemed_by_user_id": row["redeemed_by_user_id"],
+        }
+
+    async def create_book_whisper(
+        self,
+        *,
+        sender_user_id: str,
+        sender_display_name: str,
+        sender_note: str,
+        source: str,
+        whisper_token: str,
+        expires_at: str,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+        custom_author: str | None = None,
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        ts = created_at or datetime.utcnow().isoformat()
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO book_whispers (
+                    whisper_token, sender_user_id, sender_display_name,
+                    book_id, custom_title, custom_author,
+                    source, sender_note, created_at, expires_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    whisper_token,
+                    sender_user_id,
+                    sender_display_name,
+                    book_id,
+                    custom_title,
+                    custom_author,
+                    source,
+                    sender_note.strip(),
+                    ts,
+                    expires_at,
+                ),
+            )
+            await conn.commit()
+            whisper_id = int(cur.lastrowid)
+        row = await self.get_book_whisper_by_id(whisper_id)
+        assert row is not None
+        return row
+
+    async def get_book_whisper_by_id(self, whisper_id: int) -> dict[str, Any] | None:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM book_whispers WHERE id = ?",
+                (whisper_id,),
+            )
+            row = await cur.fetchone()
+        if not row:
+            return None
+        return self._row_to_book_whisper(row)
+
+    async def get_book_whisper_by_token(self, whisper_token: str) -> dict[str, Any] | None:
+        token = whisper_token.strip()
+        if not token:
+            return None
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM book_whispers WHERE whisper_token = ?",
+                (token,),
+            )
+            row = await cur.fetchone()
+        if not row:
+            return None
+        return self._row_to_book_whisper(row)
+
+    async def mark_whisper_redeemed(
+        self,
+        whisper_token: str,
+        *,
+        redeemed_by_user_id: str,
+        redeemed_at: str | None = None,
+    ) -> dict[str, Any] | None:
+        ts = redeemed_at or datetime.utcnow().isoformat()
+        async with self.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE book_whispers
+                SET redeemed_at = ?, redeemed_by_user_id = ?
+                WHERE whisper_token = ? AND redeemed_at IS NULL
+                """,
+                (ts, redeemed_by_user_id, whisper_token.strip()),
+            )
+            await conn.commit()
+        return await self.get_book_whisper_by_token(whisper_token)
 
     async def count_reading_events(self, phone: str) -> int:
         async with self.connection() as conn:
@@ -945,6 +1303,15 @@ class Store:
             cur = await conn.execute(
                 "DELETE FROM want_list WHERE user_phone = ? AND book_id = ?",
                 (phone, book_id),
+            )
+            await conn.commit()
+            return cur.rowcount > 0
+
+    async def remove_custom_want(self, phone: str, title: str) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM want_list_custom WHERE user_phone = ? AND LOWER(title) = LOWER(?)",
+                (phone, title),
             )
             await conn.commit()
             return cur.rowcount > 0

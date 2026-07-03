@@ -17,6 +17,7 @@ This document is **research-only**. Product milestones live in `docs/`. When an 
 | **E4** | Retrieve-lock grounding audit | RQ3 (catalog path) | 🟡 Partial | `research/scripts/run_e4_retrieve_lock_audit.py` |
 | **E5** | Two-layer vs monolithic | RQ3 | 🔴 Not started | TBD: `run_e5_two_layer_compare.py` |
 | **E6** | User study | RQ1, H1 (preference) | 🔴 Not started | Protocol in §6 |
+| **E7** | Whisper routing + resolution + friend memory | RQ1, RQ6 | 🔴 Not started | TBD: `run_e7_whisper_eval.py` |
 
 Legend: 🟢 runnable now · 🟡 partial · 🔴 blocked on implementation
 
@@ -285,6 +286,34 @@ Do users prefer backlog-first routing (B4) over catalog-default (B0) for decisio
 
 ---
 
+## Experiment E7 — Whisper routing, resolution & friend memory (M1.696)
+
+### Research question
+Can rule-based **whisper routing** and **multi-source target resolution** (want / read / last rec) handle social share requests without misrouting discuss/rec — and does **friend recommendation memory** support accurate recall after redeem?
+
+### Hypothesis
+**H7:** Intent + resolution accuracy ≥ **85%** on `research/scenarios/whisper_gold.json`; friend-rec queries ≥ **85%** after Phase 4.2.
+
+### Protocol
+
+1. **Dataset:** `research/scenarios/whisper_gold.json` (expand to 20–30)
+2. **Metrics:** intent accuracy, resolution accuracy (source + title/ordinal), friend-memory query accuracy
+3. **Snapshots:** `baseline_pre_m696` (**G5**) → `post_m696_whisper_core` (**G6**) → `post_m696_friend_memory` (**G7**)
+
+### Run (when script ships)
+
+```bash
+python research/scripts/run_e7_whisper_eval.py --label baseline_pre_m696
+python research/scripts/run_e7_whisper_eval.py --label post_m696_whisper_core
+```
+
+**Interim:** `tests/test_whisper_share.py`, `tests/test_whisper_memory.py`.
+
+### Product alignment
+**M1.696** — gates **G5–G7** in [RESEARCH_GATES.md](./RESEARCH_GATES.md)
+
+---
+
 ## Master mapping: Research RQ → Tests → Scripts → Product
 
 | RQ | Hypothesis | Existing pytest / scripts | Research script | Still needed | Product module |
@@ -294,6 +323,7 @@ Do users prefer backlog-first routing (B4) over catalog-default (B0) for decisio
 | RQ3 | H3 | `test_reranker` (catalog lock) | E4, E5 | E5 monolithic baselines | recommend branch |
 | RQ4 | H4 | partial E1 | E1 | 50+ labeled scenarios | routing policy |
 | RQ5 | H5 | `test_retrieve_pipeline`, `verify_m16_step3` | E3 | Expand anchors | M1.6 (frozen) |
+| RQ6 | H7 | `test_whisper_share.py` (TBD) | E7 | `run_e7_whisper_eval.py`, expand whisper_gold | M1.696 whisper route |
 
 ---
 
@@ -349,7 +379,8 @@ JSON/CSV are gitignored; `.md` snapshots may be committed for thesis backup.
 
 | Script | Priority | Blocker |
 |--------|----------|---------|
-| `run_e2_evidence_ablation.py` | P0 | `memory_retrieve.py` |
+| `run_e7_whisper_eval.py` | P0 | M1.696 Phase 2.1 routing |
+| `run_e2_evidence_ablation.py` | P0 | E2 scoring pipeline |
 | `score_evidence_citation.py` | P0 | E2 outputs |
 | `run_e5_two_layer_compare.py` | P1 | E2 |
 | `run_e4_live_hallucination_audit.py` | P1 | Ollama + time |
@@ -365,6 +396,7 @@ JSON/CSV are gitignored; `.md` snapshots may be committed for thesis backup.
 4. **E3 table** — Hit@k ablation (fallback tier)
 5. **E4** — HTIR locked vs unlocked
 6. **E6** — preference Likert + retention
+7. **E7** — whisper intent/resolution accuracy + friend memory recall
 
 ---
 

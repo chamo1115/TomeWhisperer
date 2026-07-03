@@ -149,7 +149,7 @@ async def batch_add_wants(
             limit=8,
         )
         if not matches:
-            if await store.has_custom_want_title(phone, search_title):
+            if await store.has_want_title(phone, search_title, author):
                 result.already_on_list.append(search_title)
                 continue
             if any(title_matches_query(search_title, rt) for rt in read_titles):
@@ -176,7 +176,7 @@ async def batch_add_wants(
         if book is None:
             book = pick_best_match(search_title, matches, author)
         if book is None:
-            if await store.has_custom_want_title(phone, search_title):
+            if await store.has_want_title(phone, search_title, author):
                 result.already_on_list.append(search_title)
                 continue
             if any(title_matches_query(search_title, rt) for rt in read_titles):

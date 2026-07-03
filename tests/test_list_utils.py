@@ -27,3 +27,13 @@ def test_recommend_my_next_read_is_not_list():
 def test_next_read_books_pagination_still_list():
     assert looks_like_list_request("next read books")
     assert looks_like_list_request("more read list")
+
+
+def test_add_dune_to_read_list_is_not_list_display():
+    assert not looks_like_list_request("please add Dune to my read list")
+    assert not looks_like_list_request("add The Martian to my read list")
+
+
+def test_whisper_from_read_list_is_not_list_display():
+    assert not looks_like_list_request("whisper number 2 from my read list")
+    assert not looks_like_list_request("whisper #3 from my want list to a friend")

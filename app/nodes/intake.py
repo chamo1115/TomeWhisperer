@@ -218,6 +218,74 @@ async def intake_node(state: AgentState) -> AgentState:
             "book_ids_recommended": [],
         }
 
+    from app.pending_whisper import (
+        clear_pending_whisper,
+        get_pending_whisper,
+        resolve_pending_whisper_note,
+    )
+
+    pending_whisper = await get_pending_whisper(store, phone)
+    if pending_whisper:
+        note = resolve_pending_whisper_note(user_msg, pending_whisper)
+        if note is not None:
+            read_list = await store.get_read_list(phone)
+            want_list = await store.get_want_list_ids(phone)
+            return {
+                **state,
+                "action_plan": ["whisper"],
+                "intent": "whisper",
+                "entities": {"whisper_note": note},
+                "read_list": read_list,
+                "want_list": want_list,
+                "candidate_books": [],
+                "llm_out": None,
+                "parse_fail": False,
+                "book_ids_recommended": [],
+            }
+        from app.whisper_share import looks_like_whisper_request
+
+        if looks_like_whisper_request(user_msg):
+            await clear_pending_whisper(store, phone)
+        else:
+            from app.pending_whisper import looks_like_whisper_new_topic
+            from app.intent_utils import looks_like_rec_request
+            from app.memory_retrieve import looks_like_backlog_rec_request
+
+            if (
+                looks_like_whisper_new_topic(user_msg)
+                or looks_like_rec_request(user_msg)
+                or looks_like_backlog_rec_request(user_msg)
+                or looks_like_list_request(user_msg)
+            ):
+                await clear_pending_whisper(store, phone)
+
+    from app.intent_utils import looks_like_add_read_request
+    from app.read_log import extract_add_read_title
+
+    if looks_like_add_read_request(user_msg):
+        title, author = extract_add_read_title(user_msg)
+        if title:
+            read_list = await store.get_read_list(phone)
+            want_list = await store.get_want_list_ids(phone)
+            entities: dict[str, Any] = {
+                "title": title,
+                "finished_book": {"title": title, "author": author},
+            }
+            if author:
+                entities["author"] = author
+            return {
+                **state,
+                "action_plan": ["log_read"],
+                "intent": "add_read",
+                "entities": entities,
+                "read_list": read_list,
+                "want_list": want_list,
+                "candidate_books": [],
+                "llm_out": None,
+                "parse_fail": False,
+                "book_ids_recommended": [],
+            }
+
     from app.find_book_utils import looks_like_find_book_request, normalize_find_book_message
 
     if looks_like_find_book_request(user_msg):
@@ -235,6 +303,24 @@ async def intake_node(state: AgentState) -> AgentState:
             "action_plan": ["find_book"],
             "intent": "find_book",
             "entities": entities,
+            "read_list": read_list,
+            "want_list": want_list,
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+
+    from app.whisper_share import looks_like_whisper_request
+
+    if looks_like_whisper_request(user_msg):
+        read_list = await store.get_read_list(phone)
+        want_list = await store.get_want_list_ids(phone)
+        return {
+            **state,
+            "action_plan": ["whisper"],
+            "intent": "whisper",
+            "entities": {},
             "read_list": read_list,
             "want_list": want_list,
             "candidate_books": [],
@@ -267,6 +353,7 @@ async def intake_node(state: AgentState) -> AgentState:
 
     if looks_like_list_request(user_msg):
         await clear_pending_log_read(store, phone)
+        await clear_pending_whisper(store, phone)
         read_list = await store.get_read_list(phone)
         want_list = await store.get_want_list_ids(phone)
         user = await store.get_or_create_user(phone)
