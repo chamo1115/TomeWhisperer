@@ -10,6 +10,7 @@ LIST_PAGE_SIZE = 100
 LIST_PAGE_READ_KEY = "list_page_read"
 LIST_PAGE_WANT_KEY = "list_page_want"
 LIST_PAGE_BOTH_KEY = "list_page_both"
+LAST_LIST_KIND_KEY = "last_list_kind"
 
 _PAGE_NUM_RE = re.compile(r"\bpage\s+(\d+)\b", re.I)
 _NEXT_PAGE_RE = re.compile(
@@ -46,8 +47,11 @@ def resolve_list_page(user_msg: str, profile: dict[str, Any], list_target: str) 
     return 1
 
 
-def list_page_profile_update(list_target: str, page: int) -> dict[str, int]:
-    return {_profile_page_key(list_target): page}
+def list_page_profile_update(list_target: str, page: int) -> dict[str, int | str]:
+    out: dict[str, int | str] = {_profile_page_key(list_target): page}
+    if list_target in ("read", "want", "both"):
+        out[LAST_LIST_KIND_KEY] = list_target if list_target != "both" else "read"
+    return out
 
 
 def _format_book_line(book: dict[str, Any], *, number: int | None = None) -> str:
@@ -91,12 +95,12 @@ def format_paginated_list(
     if total >= 2 and list_kind in ("want", "read"):
         if list_kind == "want":
             lines.append(
-                "\n_Use numbers above for *whisper #N from my want list* "
+                "\n_Use numbers above for *whisper #N* / *whisper number N to a friend* "
                 "or *whisper Title to a friend*._"
             )
         else:
             lines.append(
-                "\n_Use numbers above for *whisper #N from my read list* "
+                "\n_Use numbers above for *whisper #N* / *whisper number N to a friend* "
                 "or *whisper Title to a friend*._"
             )
     if total <= page_size:

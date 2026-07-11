@@ -207,25 +207,17 @@ async def test_run_welcome_returning_is_short(test_store):
 async def test_intake_what_should_i_read_next_is_recommend_not_discuss(test_store):
     phone = "+15559999230"
     await test_store.add_to_read_list(phone, 1)
-    with patch("app.nodes.intake.plan_turn", new_callable=AsyncMock) as mock_plan:
-        from app.llm import PlanOut
-
-        mock_plan.return_value = (
-            PlanOut(actions=["recommend"], entities={"rec_want": "next read"}),
-            False,
-        )
-        state = await intake_node(
-            {
-                "phone": phone,
-                "user_msg": "What should I read next?",
-                "conversation_context": "",
-                "parse_fail": False,
-                "book_ids_recommended": [],
-            }
-        )
+    state = await intake_node(
+        {
+            "phone": phone,
+            "user_msg": "What should I read next?",
+            "conversation_context": "",
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+    )
     assert state["action_plan"] == ["recommend"]
     assert state["intent"] == "rec"
-    mock_plan.assert_awaited_once()
 
 
 @pytest.mark.asyncio

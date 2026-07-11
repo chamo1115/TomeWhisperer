@@ -664,3 +664,84 @@ async def test_whisper_this_after_discuss_ordinal(test_store):
     reply, _ = await run_action_plan({**state, "read_list": []}, test_store)
     assert "Master and Margarita" in reply
 
+
+@pytest.mark.asyncio
+async def test_whisper_number_12_from_read_list_context(test_store):
+    from app.list_display import list_page_profile_update
+
+    titles = [
+        "Dune",
+        "Foundation",
+        "Neuromancer",
+        "Snow Crash",
+        "Hyperion",
+        "Ender's Game",
+        "The Left Hand of Darkness",
+        "Ringworld",
+        "Childhood's End",
+        "The Dispossessed",
+        "Starship Troopers",
+        "The Forever War",
+    ]
+    for title in titles:
+        await test_store.add_custom_read(PHONE, title, "Author A")
+
+    await test_store.update_profile(PHONE, list_page_profile_update("read", 1))
+
+    target = await resolve_whisper_target(
+        test_store,
+        PHONE,
+        "whisper number 12 to friend",
+    )
+    assert target is not None
+    rows = await test_store.get_read_list(PHONE)
+    assert target.display_title == rows[11]["title"]
+    assert target.source == "read_list"
+    assert target.display_title.lower() != "number 12"
+
+
+def test_parse_whisper_ordinal_accepts_list_page_ordinals():
+    assert parse_whisper_ordinal("number 12") == 12
+    assert parse_whisper_ordinal("12") == 12
+
+
+@pytest.mark.asyncio
+async def test_whisper_number_ordinal_not_literal_title(test_store):
+    """Out-of-range ordinals must not become a custom title like 'number 12'."""
+    target = await resolve_whisper_target(
+        test_store,
+        PHONE,
+        "whisper number 12 to friend",
+    )
+    assert target is None
+
+
+@pytest.mark.asyncio
+async def test_pending_whisper_accepts_note_with_recommend_word(test_store):
+    from app.nodes.intake import intake_node
+    from app.pending_whisper import set_pending_whisper
+
+    await set_pending_whisper(
+        test_store,
+        PHONE,
+        {
+            "book_id": None,
+            "custom_title": "The Lean Startup",
+            "custom_author": "Eric Ries",
+            "source": "read_list",
+            "display_title": "The Lean Startup",
+            "display_author": "Eric Ries",
+        },
+    )
+    state = await intake_node(
+        {
+            "phone": PHONE,
+            "user_msg": "Great for founders — I highly recommend it for early stage teams",
+            "conversation_context": "recent discuss about startups",
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+    )
+    assert state["action_plan"] == ["whisper"]
+    assert "highly recommend" in state["entities"]["whisper_note"]
+

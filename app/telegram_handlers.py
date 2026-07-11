@@ -6,10 +6,39 @@ import asyncio
 import logging
 from typing import Any
 
-from app.graph import get_last_reply_parse_mode, run_agent
+from app.book_whispers import set_whisper_recipient
+from app.graph import get_last_reply_markup, get_last_reply_parse_mode, run_agent
 from app.onboarding import normalize_telegram_start
-from app.telegram_client import send_chat_action, send_message, user_id_from_chat
+from app.pending_whisper_send import (
+    clear_pending_whisper_send,
+    get_pending_whisper_send,
+)
+from app.pending_whisper_ui import (
+    clear_pending_whisper_ui_cleanup,
+    get_pending_whisper_ui_cleanup,
+    set_pending_whisper_ui_cleanup,
+)
+from app.store import Store
+from app.telegram_client import (
+    answer_callback_query,
+    edit_message_reply_markup,
+    send_chat_action,
+    send_message,
+    user_id_from_chat,
+)
 from app.telegram_format import markdown_to_telegram_html, telegram_parse_mode_for_agent_reply
+from app.telegram_keyboards import (
+    WHISPER_CHOOSE_FRIEND_REQUEST_ID,
+    remove_keyboard,
+)
+from app.telegram_profile import sync_telegram_user_profile
+from app.whisper_delivery import (
+    WhisperDeliveryPath,
+    deliver_whisper,
+    pick_shared_user,
+    resolve_friend_display_name,
+    whisper_cold_inline_keyboard,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +48,26 @@ _paste_buffers: dict[int, list[str]] = {}
 _paste_flush_tasks: dict[int, asyncio.Task] = {}
 
 
+async def _send_telegram_formatted(
+    chat_id: int,
+    text: str,
+    *,
+    reply_markup: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Send with HTML parse mode when markdown **bold** / *italic* is present."""
+    parse_mode = telegram_parse_mode_for_agent_reply(text)
+    payload = text
+    if parse_mode == "HTML":
+        payload = markdown_to_telegram_html(text)
+    return await send_message(chat_id, payload, parse_mode=parse_mode, reply_markup=reply_markup)
+
+
 def extract_text_message(update: dict[str, Any]) -> tuple[int, str] | None:
     """Return (chat_id, text) for a normal text message, or None to ignore."""
     message = update.get("message")
     if not message:
+        return None
+    if message.get("users_shared"):
         return None
     chat = message.get("chat") or {}
     chat_id = chat.get("id")
@@ -32,6 +77,34 @@ def extract_text_message(update: dict[str, Any]) -> tuple[int, str] | None:
     if not text:
         return None
     return int(chat_id), text
+
+
+def extract_users_shared(update: dict[str, Any]) -> tuple[int, dict[str, Any]] | None:
+    message = update.get("message")
+    if not message:
+        return None
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+    if chat_id is None:
+        return None
+
+    user_shared = message.get("user_shared")
+    if not isinstance(user_shared, dict):
+        user_shared = None
+
+    shared = message.get("users_shared")
+    if isinstance(shared, dict):
+        from app.whisper_delivery import merge_users_shared_payload
+
+        return int(chat_id), merge_users_shared_payload(shared, user_shared)
+
+    if user_shared is not None:
+        return int(chat_id), {
+            "request_id": user_shared.get("request_id"),
+            "users": [user_shared],
+        }
+
+    return None
 
 
 async def _should_debounce_paste(phone: str, text: str, *, chat_id: int | None = None) -> bool:
@@ -53,9 +126,40 @@ async def _should_debounce_paste(phone: str, text: str, *, chat_id: int | None =
     return looks_like_import_intro_paste(text)
 
 
+async def _clear_stale_whisper_inline_keyboard(phone: str, chat_id: int) -> None:
+    """Remove cold-path Send/Share button after the sender's next message (3b UX)."""
+    store = Store()
+    await store.init_schema()
+    pending = await get_pending_whisper_ui_cleanup(store, phone)
+    if not pending:
+        return
+    msg_id = pending.get("message_id")
+    if msg_id is None:
+        await clear_pending_whisper_ui_cleanup(store, phone)
+        return
+    try:
+        await edit_message_reply_markup(int(chat_id), int(msg_id))
+    except Exception:
+        logger.debug(
+            "whisper inline keyboard cleanup failed chat_id=%s message_id=%s",
+            chat_id,
+            msg_id,
+            exc_info=True,
+        )
+    await clear_pending_whisper_ui_cleanup(store, phone)
+
+
 async def _deliver_agent_reply(chat_id: int, text: str) -> None:
     user_id = user_id_from_chat(chat_id)
-    await send_chat_action(chat_id, "typing")
+    await _clear_stale_whisper_inline_keyboard(user_id, chat_id)
+    try:
+        await send_chat_action(chat_id, "typing")
+    except Exception:
+        logger.warning(
+            "sendChatAction failed chat_id=%s — continuing without typing indicator",
+            chat_id,
+            exc_info=True,
+        )
     reply = await run_agent(user_id, text)
     parse_mode = get_last_reply_parse_mode()
     if parse_mode == "HTML":
@@ -63,7 +167,123 @@ async def _deliver_agent_reply(chat_id: int, text: str) -> None:
     elif telegram_parse_mode_for_agent_reply(reply) == "HTML":
         reply = markdown_to_telegram_html(reply)
         parse_mode = "HTML"
-    await send_message(chat_id, reply, parse_mode=parse_mode)
+    reply_markup = get_last_reply_markup()
+    await send_message(chat_id, reply, parse_mode=parse_mode, reply_markup=reply_markup)
+
+
+async def _handle_whisper_users_shared(
+    chat_id: int,
+    shared: dict[str, Any],
+    *,
+    user_shared: dict[str, Any] | None = None,
+) -> None:
+    request_id = shared.get("request_id")
+    if request_id != WHISPER_CHOOSE_FRIEND_REQUEST_ID:
+        await send_message(
+            chat_id,
+            "I couldn't match that contact pick — try whispering the book again.",
+            reply_markup=remove_keyboard(),
+        )
+        return
+
+    users = shared.get("users") or []
+    if not users:
+        await send_message(
+            chat_id,
+            "No friend was selected — tap **Choose friend** to try again.",
+            reply_markup=remove_keyboard(),
+        )
+        return
+
+    picked = pick_shared_user(shared, user_shared)
+    tg_user_id = picked.get("user_id")
+    if tg_user_id is None:
+        tg_user_id = picked.get("id")
+    if tg_user_id is None:
+        await send_message(
+            chat_id,
+            "Something went wrong reading that contact — please try again.",
+            reply_markup=remove_keyboard(),
+        )
+        return
+
+    phone = user_id_from_chat(chat_id)
+    store = Store()
+    await store.init_schema()
+    token = await get_pending_whisper_send(store, phone)
+    if not token:
+        await send_message(
+            chat_id,
+            "I don't have a whisper waiting for a friend — start with *whisper Title to a friend*.",
+            reply_markup=remove_keyboard(),
+        )
+        return
+
+    recipient_key = f"tg:{int(tg_user_id)}"
+    row = await set_whisper_recipient(store, token, recipient_key)
+    await clear_pending_whisper_send(store, phone)
+
+    if row is None:
+        await send_message(
+            chat_id,
+            "That whisper couldn't be updated — try creating a new one.",
+            reply_markup=remove_keyboard(),
+        )
+        return
+
+    first_name = await resolve_friend_display_name(picked, tg_user_id=int(tg_user_id))
+    result = await deliver_whisper(
+        store,
+        row,
+        recipient_first_name=first_name,
+        picked_user=picked,
+    )
+    if result.path == WhisperDeliveryPath.WARM:
+        await _send_telegram_formatted(
+            chat_id,
+            result.sender_message,
+            reply_markup=remove_keyboard(),
+        )
+    elif result.cold_share_url:
+        await _send_telegram_formatted(
+            chat_id,
+            result.sender_message,
+            reply_markup=remove_keyboard(),
+        )
+        cold_kb = whisper_cold_inline_keyboard(
+            dm_url=result.cold_dm_url,
+            share_url=result.cold_share_url,
+            friend_label=first_name,
+        )
+        sent = await send_message(
+            chat_id,
+            "Tap below when you're ready to send.",
+            reply_markup=cold_kb,
+        )
+        message_id = sent.get("message_id") if isinstance(sent, dict) else None
+        if message_id is not None:
+            await set_pending_whisper_ui_cleanup(
+                store,
+                phone,
+                chat_id=chat_id,
+                message_id=int(message_id),
+            )
+
+
+async def _handle_callback_query(callback: dict[str, Any]) -> None:
+    callback_id = str(callback.get("id") or "")
+    data = str(callback.get("data") or "")
+    message = callback.get("message") or {}
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+
+    if callback_id:
+        await answer_callback_query(callback_id)
+
+    if not chat_id:
+        return
+
+    logger.debug("Unhandled callback_query chat_id=%s data=%r", chat_id, data)
 
 
 async def _flush_paste_buffer(chat_id: int) -> None:
@@ -93,6 +313,39 @@ async def _enqueue_paste_chunk(chat_id: int, text: str) -> None:
 
 
 async def process_telegram_update(update: dict[str, Any]) -> None:
+    callback = update.get("callback_query")
+    if callback:
+        try:
+            await _handle_callback_query(callback)
+        except Exception:
+            logger.exception("Telegram callback_query failed")
+        return
+
+    users_shared = extract_users_shared(update)
+    if users_shared:
+        chat_id, shared = users_shared
+        message = update.get("message") or {}
+        phone = user_id_from_chat(chat_id)
+        store = Store()
+        await store.init_schema()
+        await sync_telegram_user_profile(store, phone, message.get("from") or {})
+        try:
+            await _handle_whisper_users_shared(
+                chat_id,
+                shared,
+                user_shared=message.get("user_shared")
+                if isinstance(message.get("user_shared"), dict)
+                else None,
+            )
+        except Exception:
+            logger.exception("Telegram users_shared failed chat_id=%s", chat_id)
+            await send_message(
+                chat_id,
+                "Something went wrong on my side — please try again in a moment.",
+                reply_markup=remove_keyboard(),
+            )
+        return
+
     parsed = extract_text_message(update)
     if not parsed:
         return
@@ -100,6 +353,11 @@ async def process_telegram_update(update: dict[str, Any]) -> None:
     chat_id, text = parsed
     user_id = user_id_from_chat(chat_id)
     text = normalize_telegram_start(text)
+
+    store = Store()
+    await store.init_schema()
+    message = update.get("message") or {}
+    await sync_telegram_user_profile(store, user_id, message.get("from") or {})
 
     try:
         if await _should_debounce_paste(user_id, text, chat_id=chat_id):

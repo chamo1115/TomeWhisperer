@@ -30,6 +30,22 @@ def test_multi_book_title_extraction():
     assert looks_like_multi_book_log(msg, {})
 
 
+def test_read_and_and_contrast_tail_splits_two_finished_books():
+    """Simon's playtest: 'I read red rising and golden sun. The rest I have not read…'"""
+    msg = (
+        "I read red rising and golden sun. The rest I have not read. "
+        "I am in the process of reading morning star"
+    )
+    titles = extract_book_titles_from_message(msg)
+    assert len(titles) == 2
+    assert titles[0].lower() == "red rising"
+    assert titles[1].lower() == "golden sun"
+    assert looks_like_multi_book_log(msg, {})
+    from app.read_log import looks_like_chat_single_log_read
+
+    assert not looks_like_chat_single_log_read(msg)
+
+
 def test_more_options_routes_recommend():
     msg = "Can you give me more options?"
     assert looks_like_alternate_rec_request(msg)

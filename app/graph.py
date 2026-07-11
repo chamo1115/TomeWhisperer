@@ -79,10 +79,15 @@ def format_timings(timings: dict[str, int]) -> str:
 
 
 _last_reply_parse_mode: str | None = None
+_last_reply_markup: dict[str, Any] | None = None
 
 
 def get_last_reply_parse_mode() -> str | None:
     return _last_reply_parse_mode
+
+
+def get_last_reply_markup() -> dict[str, Any] | None:
+    return _last_reply_markup
 
 
 async def run_agent(
@@ -98,8 +103,9 @@ async def run_agent(
     db = Store()
     await db.init_schema()
     sink = stream if stream is not None else NullReplyStream()
-    global _last_reply_parse_mode
+    global _last_reply_parse_mode, _last_reply_markup
     _last_reply_parse_mode = None
+    _last_reply_markup = None
     total_start = time.perf_counter()
 
     user_msg = normalize_telegram_start(user_msg.strip())
@@ -153,6 +159,7 @@ async def run_agent(
 
     bot_reply = result.get("bot_reply", "Something went wrong. Try again?")
     _last_reply_parse_mode = result.get("reply_parse_mode")
+    _last_reply_markup = result.get("reply_markup")
 
     if sink.enabled and sink.reply_started and sink.full_reply:
         bot_reply = sink.full_reply

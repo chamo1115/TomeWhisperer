@@ -26,20 +26,33 @@ WelcomeVariant = Literal["default", "returning", "after_import", "whisper"]
 
 ONBOARDING_WELCOME_SENT_KEY = "onboarding_welcome_sent_at"
 
-_WELCOME_DEFAULT = """\
-Hi — I'm **TomeWhisperer**, your book confidant. Here's what I can do:
+# Shown in Telegram under "What can this bot do?" before the user taps Start.
+TELEGRAM_BOT_ABOUT = (
+    "Hello book enthusiasts! This bot is a beta version of TomeWhisperer: "
+    "a pocket sized librarian that acts as your reading memory and helps you "
+    "find your next best read."
+)
 
-• **Import** — paste **anything messy**: iPhone Notes (titles or titles + your notes), comma lists, checklists, combined read/want sections. Messy is fine — I'll turn it into your reading memory in one reply.
-• **Decide** — help you choose what to read next from your backlog and notes *(full backlog-first UX ships soon)*.
+_WELCOME_DEFAULT = """\
+Hi — I'm **TomeWhisperer**, your book confidant. I remember what you've read, what you want to read, and why — your **reading memory** in one place.
+
+• **Import** — paste **anything messy** from Notes: titles, titles + notes, read/want sections. Messy is fine.
+• **Decide** — pick from **your backlog** using your saved notes.
 • **Discuss** — go deeper on any book: themes, tone, why you saved it — including picks I just suggested.
 • **Whisper** — send a pick to a friend with a personal note (*whisper second to a friend* on Telegram).
 • **Find** — when you're ready to read, get Libby, Kindle, audiobook, and buy links for any title.
 
-To get started, **paste a list from Notes** (even messy), or tell me a book you just finished — e.g. *I loved Project Hail Mary because the humor*. You can paste a want-to-read list anytime."""
+To get started, **paste a list from Notes**, or log a finished book — e.g. *I loved Project Hail Mary because the humor*.
+
+**Try these (copy & paste):**
+• *recommend from my backlog*
+• *why did I save [title]?*
+• *recommend something new*
+• *help me find #1* *(after a pick)*"""
 
 _WELCOME_RETURNING = (
     "Welcome back — paste a list to refresh your memory, log a finished book, "
-    "or ask *what should I read next?* Say *help* for more."
+    "or try *recommend from my backlog*. Say *help* for more."
 )
 
 _GREETING_RE = re.compile(
@@ -167,9 +180,10 @@ def _format_whisper_welcome(
 
 _IMPORT_FOLLOW_UP = """\
 **What would you like to do next?**
-• Ask *what should I read next?*
-• Paste more from Notes
-• *Discuss* a book or *help me find* one"""
+• *recommend from my backlog*
+• *why did I save [title]?*
+• *recommend something new*
+• *help me find #1* *(after a pick)*"""
 
 
 def import_confirmation_follow_up() -> str:

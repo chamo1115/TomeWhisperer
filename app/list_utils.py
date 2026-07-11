@@ -5,10 +5,9 @@ from __future__ import annotations
 
 def looks_like_list_request(user_msg: str) -> bool:
     """True when the user is clearly asking to see a saved list."""
-    from app.intent_utils import looks_like_rec_request
-    from app.memory_retrieve import looks_like_backlog_rec_request, looks_like_memory_discuss_query
+    import re
+
     from app.paste_import import looks_like_import_intro_paste
-    from app.taste import wants_rec_from_reading_history
     from app.whisper_share import looks_like_whisper_request
 
     if looks_like_whisper_request(user_msg):
@@ -17,6 +16,23 @@ def looks_like_list_request(user_msg: str) -> bool:
     msg = user_msg.lower().strip()
     if msg in {"help", "?"}:
         return False
+
+    # Explicit list-display phrasing wins over backlog/rec heuristics that also match "want list".
+    if msg in {"want list", "read list", "my want list", "my read list"}:
+        return True
+
+    if re.search(r"\b(list|show|display)\s+(my\s+)?(read|want|saved)", msg):
+        return True
+    if re.search(r"\b(?:next|more|continue)\s+(?:read|want)\s+(?:books|list|page)\b", msg):
+        return True
+    if re.search(r"\b(?:read|want)\s+list\s+page\s+\d+\b", msg):
+        return True
+    if re.search(r"\bcan you list\b", msg):
+        return True
+
+    from app.intent_utils import looks_like_rec_request
+    from app.memory_retrieve import looks_like_backlog_rec_request, looks_like_memory_discuss_query
+    from app.taste import wants_rec_from_reading_history
 
     if looks_like_rec_request(user_msg):
         return False
@@ -34,25 +50,11 @@ def looks_like_list_request(user_msg: str) -> bool:
     ):
         return False
 
-    import re
-
     # "add The Martian to my want list" is add_want, not list.
     if re.search(r"\b(add|save)\b", msg) and re.search(
         r"\b(want|wants|to-read|saved)\b", msg
     ):
         return False
-
-    if msg in {"want list", "read list", "my want list", "my read list"}:
-        return True
-
-    if re.search(r"\b(list|show|display)\s+(my\s+)?(read|want|saved)", msg):
-        return True
-    if re.search(r"\b(?:next|more|continue)\s+(?:read|want)\s+(?:books|list|page)\b", msg):
-        return True
-    if re.search(r"\b(?:read|want)\s+list\s+page\s+\d+\b", msg):
-        return True
-    if re.search(r"\bcan you list\b", msg):
-        return True
 
     read_list_phrases = (
         "previous read",

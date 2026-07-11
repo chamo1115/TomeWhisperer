@@ -22,6 +22,21 @@ _WANT_BACKLOG_SIGNALS = (
     re.compile(r"\bsaved\s+books\b", re.I),
 )
 
+# Vague next-read asks default to backlog when the user has a TBR — not read-history catalog.
+_VAGUE_NEXT_READ_SIGNALS = (
+    re.compile(r"\bwhat\s+(?:should|can|could)\s+i\s+read\b", re.I),
+    re.compile(r"\bwhat\s+(?:book|books)\s+(?:should|can|could)\s+i\s+read\b", re.I),
+    re.compile(r"\bwhat\s+to\s+read\b", re.I),
+    re.compile(r"\bread\s+next\b", re.I),
+    re.compile(r"\bnext\s+book\b", re.I),
+    re.compile(r"\bnext\s+best\s+(?:read|book)\b", re.I),
+    re.compile(r"\bmy\s+next\s+(?:book|read)\b", re.I),
+    re.compile(r"\brecommend\s+my\s+next\b", re.I),
+    re.compile(r"\bpick\s+(?:for\s+me|something)\b", re.I),
+    re.compile(r"\bhelp\s+me\s+choose\b", re.I),
+    re.compile(r"\bwhich\s+(?:book|one)\s+should\s+i\s+read\b", re.I),
+)
+
 
 def mentions_want_backlog_for_rec(user_msg: str) -> bool:
     """User is asking about their TBR / want list — not read-history discovery."""
@@ -114,8 +129,12 @@ def wants_rec_from_reading_history(user_msg: str) -> bool:
     )
     if has_rec and any(s in lower for s in read_history_implicit):
         return True
+    if any(p.search(user_msg) for p in _VAGUE_NEXT_READ_SIGNALS):
+        return False
     if "what book" in lower and "read" in lower and not _looks_like_list_display(lower):
-        return True
+        if any(s in lower for s in read_history_implicit):
+            return True
+        return False
     return False
 
 

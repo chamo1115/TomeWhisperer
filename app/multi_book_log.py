@@ -14,6 +14,7 @@ from app.read_log import (
     _message_mentions_finished_book,
     infer_finished_title,
     rating_from_sentiment,
+    strip_read_log_contrast_tail,
     strip_read_log_sentiment_tail,
     truncate_read_clause_preference_tail,
 )
@@ -61,7 +62,9 @@ def extract_book_titles_from_clause(clause: str) -> list[str]:
     if looks_like_add_want_request(clause):
         return []
 
-    clause = strip_read_log_sentiment_tail(truncate_read_clause_preference_tail(clause.strip()))
+    clause = strip_read_log_contrast_tail(
+        strip_read_log_sentiment_tail(truncate_read_clause_preference_tail(clause.strip()))
+    )
     segment = clause
     lower = segment.lower()
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Any, Literal
 
 from app.paste_import import (
     ImportEntry,
@@ -146,3 +146,40 @@ async def save_pending_import_continuation(
 
 async def clear_pending_import_continuation(store: Store, phone: str) -> None:
     await save_pending_import_continuation(store, phone, None)
+
+
+def import_expects_want_continuation(
+    user_msg: str,
+    combined: Any,
+    *,
+    paste_continuation: bool,
+) -> bool:
+    """
+    True when a read-only import chunk likely precedes a separate want block
+    (Telegram split paste between HAVE READ and WANT sections).
+    """
+    from app.paste_import import (
+        CombinedImportResult,
+        _looks_like_prose_intro,
+        _section_header_kind,
+        looks_like_paste_chunk_start,
+    )
+
+    if paste_continuation or not isinstance(combined, CombinedImportResult):
+        return False
+    if combined.is_combined or combined.want_entries:
+        return False
+    if not combined.read_entries:
+        return False
+    text = (user_msg or "").strip()
+    if not text:
+        return False
+    if looks_like_paste_chunk_start(text):
+        return True
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return False
+    first = lines[0]
+    if _section_header_kind(first) == "read" or _looks_like_prose_intro(first):
+        return True
+    return False

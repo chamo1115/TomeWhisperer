@@ -114,8 +114,16 @@ def looks_like_vague_rec_request(user_msg: str) -> bool:
 
 def looks_like_backlog_rec_request(user_msg: str) -> bool:
     """User wants a pick from their saved want/backlog — not a list display."""
+    from app.taste import _looks_like_list_display
+
     lower = user_msg.lower().strip()
     if not lower:
+        return False
+    if _looks_like_list_display(lower):
+        return False
+    if looks_like_compare_backlog_query(user_msg):
+        return False
+    if looks_like_memory_discuss_query(user_msg):
         return False
     if looks_like_explicit_catalog_request(user_msg):
         return False
@@ -418,31 +426,31 @@ def infer_recommend_mode(
         return "discuss" if "discuss" in actions else "catalog"
 
     if len(actions) != 1 or actions[0] != "recommend":
-        if wants_rec_from_reading_history(message):
-            return "read_history"
-        if looks_like_explicit_catalog_request(message):
-            return "catalog"
         count = want_count if want_count is not None else _parse_want_count_from_context(
             profile_or_context
         )
+        if looks_like_explicit_catalog_request(message):
+            return "catalog"
         if count is not None and count >= 1 and looks_like_backlog_rec_request(message):
             return "backlog"
+        if wants_rec_from_reading_history(message):
+            return "read_history"
         if count is not None and count >= MIN_WANT_FOR_BACKLOG_DEFAULT:
             return "backlog"
         return "catalog"
-
-    if looks_like_explicit_catalog_request(message):
-        return "catalog"
-
-    if wants_rec_from_reading_history(message):
-        return "read_history"
 
     count = want_count
     if count is None:
         count = _parse_want_count_from_context(profile_or_context)
 
+    if looks_like_explicit_catalog_request(message):
+        return "catalog"
+
     if count is not None and count >= 1 and looks_like_backlog_rec_request(message):
         return "backlog"
+
+    if wants_rec_from_reading_history(message):
+        return "read_history"
 
     if count is not None and count >= MIN_WANT_FOR_BACKLOG_DEFAULT:
         return "backlog"

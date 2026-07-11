@@ -93,6 +93,7 @@ async def create_book_whisper(
     book_id: int | None = None,
     custom_title: str | None = None,
     custom_author: str | None = None,
+    recipient_tg_user_id: str | None = None,
     whisper_token: str | None = None,
     created_at: str | None = None,
     expires_at: str | None = None,
@@ -122,6 +123,7 @@ async def create_book_whisper(
         custom_title=custom_title.strip() if custom_title else None,
         custom_author=custom_author.strip() if custom_author else None,
         created_at=created_ts,
+        recipient_tg_user_id=recipient_tg_user_id,
     )
 
 
@@ -141,3 +143,11 @@ async def mark_whisper_redeemed(
         redeemed_by_user_id=redeemed_by_user_id,
         redeemed_at=redeemed_at,
     )
+
+
+async def set_whisper_recipient(
+    store: Store,
+    token: str,
+    recipient_tg_user_id: str,
+) -> dict[str, Any] | None:
+    return await store.update_book_whisper_recipient(token, recipient_tg_user_id)
