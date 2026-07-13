@@ -125,7 +125,7 @@ Code of Capital because Martin recommended it
 | Step | User says | Pass criteria | Phase |
 |------|-----------|---------------|-------|
 | 9.1 | Sender whispers book with note → recipient **Add to TBR** | Title on want list + sender note in `want_note` | **4.1 ✅** |
-| 9.2 | `What did [friend] recommend?` | Lists friend rec from `friend_recommendations` memory | **4.2 ⬜** |
+| 9.2 | `What did [friend] recommend?` | Lists friend rec from `friend_recommendations` memory | **4.2 ✅** |
 
 **Magical moment #3** — friend memory (9.2 ships with M1.696 Phase 4.2).
 

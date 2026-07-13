@@ -13,6 +13,11 @@ def looks_like_list_request(user_msg: str) -> bool:
     if looks_like_whisper_request(user_msg):
         return False
 
+    from app.discuss_utils import looks_like_justify_prior_pick
+
+    if looks_like_justify_prior_pick(user_msg):
+        return False
+
     msg = user_msg.lower().strip()
     if msg in {"help", "?"}:
         return False
