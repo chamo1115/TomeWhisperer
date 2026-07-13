@@ -36,6 +36,17 @@ def test_markdown_bold_to_html():
     assert "**" not in html
 
 
+def test_markdown_underscore_italic_to_html():
+    html = markdown_to_telegram_html("Your note:\n_the spice must flow_")
+    assert html == "Your note:\n<i>the spice must flow</i>"
+    assert "_" not in html
+
+
+def test_parse_mode_for_whisper_note_markdown():
+    text = "**Whisper saved** for *Dune*\n\nYour note:\n_epic read_"
+    assert telegram_parse_mode_for_agent_reply(text) == "HTML"
+
+
 def test_parse_mode_for_welcome_markdown():
     text = "• **Import** — paste lists"
     assert telegram_parse_mode_for_agent_reply(text) == "HTML"

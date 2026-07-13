@@ -186,7 +186,7 @@ async def test_whisper_read_list_two_turn_by_title(test_store):
         },
         test_store,
     )
-    assert "Saved your whisper" in reply2
+    assert "**Whisper saved**" in reply2
 
 
 @pytest.mark.asyncio
@@ -425,7 +425,7 @@ async def test_whisper_two_turn_flow_want_list(test_store):
         },
         test_store,
     )
-    assert "Saved your whisper" in reply2
+    assert "**Whisper saved**" in reply2
     assert await get_pending_whisper(test_store, PHONE) is None
 
     async with test_store.connection() as conn:
@@ -511,7 +511,7 @@ async def test_whisper_two_turn_flow_last_rec_ordinal(test_store):
         },
         test_store,
     )
-    assert "Hitchhiker" in reply or "Saved your whisper" in reply
+    assert "Hitchhiker" in reply or "**Whisper saved**" in reply
 
 
 @pytest.mark.asyncio
@@ -606,7 +606,7 @@ async def test_whisper_friend_typo_routes_and_completes(test_store):
         {**note_state, "read_list": []},
         test_store,
     )
-    assert "Saved your whisper" in reply2
+    assert "**Whisper saved**" in reply2
     assert "already on your want list" not in reply2.lower()
 
 
@@ -744,4 +744,74 @@ async def test_pending_whisper_accepts_note_with_recommend_word(test_store):
     )
     assert state["action_plan"] == ["whisper"]
     assert "highly recommend" in state["entities"]["whisper_note"]
+
+
+def test_whisper_note_saved_reply_includes_book_author_and_choose_friend():
+    from app.whisper_share import whisper_note_saved_reply
+
+    reply = whisper_note_saved_reply(
+        display_title="Dune",
+        display_author="Frank Herbert",
+        note="The spice must flow everywhere in this epic",
+        telegram=True,
+    )
+    assert "**Whisper saved**" in reply
+    assert "*Dune* by *Frank Herbert*" in reply
+    assert "The spice must flow" in reply
+    assert "**Choose friend**" in reply
+
+
+def test_whisper_note_saved_reply_truncates_long_notes():
+    from app.whisper_share import whisper_note_saved_reply
+
+    long_note = " ".join(["word"] * 40)
+    reply = whisper_note_saved_reply(
+        display_title="Hyperion",
+        note=long_note,
+        telegram=True,
+    )
+    assert reply.count("word") == 28
+    assert "…" in reply
+
+
+def test_whisper_sender_confirmation_copy_3c():
+    from app.whisper_share import (
+        whisper_cold_handoff_reply,
+        whisper_sender_cold_dm_confirmation,
+        whisper_sender_cold_share_confirmation,
+        whisper_sender_warm_confirmation,
+    )
+
+    warm = whisper_sender_warm_confirmation(
+        friend_label="Simon",
+        title="Brave New World",
+        author="Aldous Huxley",
+    )
+    assert "*Simon*" in warm
+    assert "*Brave New World*" in warm
+    assert "TomeWhisperer chat" in warm
+
+    cold_dm = whisper_sender_cold_dm_confirmation(
+        friend_label="Fabio",
+        title="Art of War",
+    )
+    assert "*Fabio*" in cold_dm
+    assert "**Send to Fabio**" in cold_dm
+    assert "*Art of War*" in cold_dm
+
+    from app.whisper_share import whisper_cold_dm_button_text
+
+    assert whisper_cold_dm_button_text("Fabio") == "DM Fabio"
+
+    cold_share = whisper_sender_cold_share_confirmation(
+        friend_label="Sam",
+        title="Project Hail Mary",
+        author="Andy Weir",
+    )
+    assert "**Share whisper**" in cold_share
+    assert "*Project Hail Mary* by *Andy Weir*" in cold_share
+
+    handoff = whisper_cold_handoff_reply(friend_label="Fabio")
+    assert "*Fabio*" in handoff
+    assert "tap below" in handoff.lower()
 

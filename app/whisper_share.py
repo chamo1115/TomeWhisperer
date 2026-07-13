@@ -193,11 +193,117 @@ def whisper_sender_display_name(user: dict[str, Any], phone: str) -> str:
     return phone
 
 
-def whisper_note_saved_reply(*, display_title: str, note: str, telegram: bool) -> str:
-    body = f"Saved your whisper for *{display_title}*:\n\n_{note}_"
+def _truncate_whisper_note(note: str, *, max_words: int = 28) -> str:
+    text = (note or "").strip()
+    if not text:
+        return text
+    words = text.split()
+    if len(words) <= max_words:
+        return text
+    return " ".join(words[:max_words]).rstrip() + "…"
+
+
+def format_whisper_book_ref(title: str, author: str | None = None) -> str:
+    """Bold book reference for sender-facing Telegram copy."""
+    book = (title or "").strip() or "this book"
+    author_name = (author or "").strip()
+    if author_name and author_name != "Unknown":
+        return f"*{book}* by *{author_name}*"
+    return f"*{book}*"
+
+
+def whisper_note_saved_reply(
+    *,
+    display_title: str,
+    note: str,
+    telegram: bool,
+    display_author: str | None = None,
+) -> str:
+    book_ref = format_whisper_book_ref(display_title, display_author)
+    snippet = _truncate_whisper_note(note)
+    lines = [
+        f"**Whisper saved** for {book_ref}",
+        "",
+        "Your note:",
+        f"_{snippet}_",
+    ]
     if telegram:
-        return f"{body}\n\nTap Choose friend below to pick who receives your whisper."
-    return f"{body}\n\n_(Share via Telegram in the bot — CLI skips delivery UI.)_"
+        lines.extend(
+            [
+                "",
+                "Tap **Choose friend** below — they'll receive the book and your note.",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "_(Telegram delivery UI skipped in CLI.)_",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def whisper_sender_warm_confirmation(
+    *,
+    friend_label: str,
+    title: str,
+    author: str | None = None,
+) -> str:
+    label = (friend_label or "your friend").strip()
+    book_ref = format_whisper_book_ref(title, author)
+    return (
+        f"Sent {book_ref} to *{label}* — they'll see your whisper in their "
+        "TomeWhisperer chat."
+    )
+
+
+def whisper_sender_cold_dm_confirmation(
+    *,
+    friend_label: str,
+    title: str,
+    author: str | None = None,
+) -> str:
+    label = (friend_label or "your friend").strip()
+    book_ref = format_whisper_book_ref(title, author)
+    return (
+        f"*{label}* isn't on TomeWhisperer yet.\n\n"
+        f"Your whisper for {book_ref} is ready. "
+        f"Tap **Send to {label}** below — their chat opens with your message "
+        "pre-filled. Hit Send in that chat."
+    )
+
+
+def whisper_sender_cold_share_confirmation(
+    *,
+    friend_label: str,
+    title: str,
+    author: str | None = None,
+) -> str:
+    label = (friend_label or "your friend").strip()
+    book_ref = format_whisper_book_ref(title, author)
+    return (
+        f"*{label}* isn't on TomeWhisperer yet.\n\n"
+        f"Your whisper for {book_ref} is ready. "
+        "Tap **Share whisper** below to send it through Telegram."
+    )
+
+
+def whisper_cold_handoff_reply(*, friend_label: str) -> str:
+    label = (friend_label or "your friend").strip()
+    return f"Ready when you are — tap below to send your whisper to *{label}*."
+
+
+def whisper_cold_dm_button_text(friend_label: str) -> str:
+    """
+    Short inline button label — iOS truncates long URL button text (~13 visible chars).
+
+    Full name stays in the confirmation message (**Send to {name}**).
+    """
+    label = (friend_label or "friend").strip()
+    if len(label) > 18:
+        label = label[:15].rstrip() + "…"
+    return f"DM {label}"
 
 
 def _row_to_whisper_target(

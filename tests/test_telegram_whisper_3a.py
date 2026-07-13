@@ -184,7 +184,7 @@ async def test_users_shared_attaches_recipient(test_store):
     second_kwargs = mock_send.call_args_list[1].kwargs
     assert first_kwargs["reply_markup"] == remove_keyboard()
     btn = second_kwargs["reply_markup"]["inline_keyboard"][0][0]
-    assert btn["text"] in ("Share whisper", "Send to Jordan")
+    assert btn["text"] in ("Share whisper", "DM Jordan", "Send to Jordan")
     assert btn.get("url")
     loaded = await get_book_whisper_by_token(test_store, row["whisper_token"])
     assert loaded is not None

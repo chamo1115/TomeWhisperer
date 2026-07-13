@@ -700,6 +700,7 @@ async def _run_whisper(state: AgentState, store: Store) -> str | None:
         if telegram:
             await set_pending_whisper_send(store, phone, row["whisper_token"])
             state["reply_markup"] = whisper_choose_friend_keyboard()
+            state["reply_parse_mode"] = "HTML"
 
         return _emit(
             stream,
@@ -707,6 +708,7 @@ async def _run_whisper(state: AgentState, store: Store) -> str | None:
                 display_title=display_title,
                 note=str(note),
                 telegram=telegram,
+                display_author=pending.get("display_author"),
             ),
         )
 

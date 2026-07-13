@@ -9,8 +9,15 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import quote
 
 from app.book_whispers import whisper_display_title
+from app.whisper_share import (
+    whisper_cold_dm_button_text,
+    whisper_sender_cold_dm_confirmation,
+    whisper_sender_cold_share_confirmation,
+    whisper_sender_warm_confirmation,
+)
 from app.store import Store
 from app.telegram_client import send_message
+from app.telegram_format import send_markdown_reply
 from app.telegram_keyboards import inline_keyboard
 
 logger = logging.getLogger(__name__)
@@ -180,29 +187,15 @@ def render_whisper_card_text(
     title: str,
     author: str | None,
 ) -> str:
-    sender = str(whisper.get("sender_display_name") or "A friend").strip()
-    note = str(whisper.get("sender_note") or "").strip()
-    author_line = f" by {author}" if author else ""
-    lines = [
-        f"*{sender}* whispered a book to you:",
-        "",
-        f"*{title}*{author_line}",
-    ]
-    if note:
-        lines.extend(["", f"Note: _{note}_"])
-    lines.extend(
-        [
-            "",
-            "Tap below to open TomeWhisperer and add it to your want list.",
-        ]
-    )
-    return "\n".join(lines)
+    from app.whisper_redeem import render_whisper_redeem_card_text
+
+    return render_whisper_redeem_card_text(whisper, title=title, author=author)
 
 
 def whisper_card_inline_keyboard(token: str) -> dict[str, Any]:
-    return inline_keyboard(
-        [[{"text": "Open whisper", "url": whisper_deep_link(token)}]]
-    )
+    from app.whisper_redeem import whisper_redeem_inline_keyboard
+
+    return whisper_redeem_inline_keyboard(token)
 
 
 def _user_payload_fields(picked: dict[str, Any]) -> dict[str, Any]:
@@ -343,11 +336,10 @@ def whisper_cold_inline_keyboard(
     friend_label: str,
 ) -> dict[str, Any]:
     """Cold path: DM deep link when username known, else native share sheet."""
-    label = (friend_label or "your friend").strip()
-    if len(label) > 28:
-        label = label[:25].rstrip() + "…"
     if dm_url:
-        return inline_keyboard([[{"text": f"Send to {label}", "url": dm_url}]])
+        return inline_keyboard(
+            [[{"text": whisper_cold_dm_button_text(friend_label), "url": dm_url}]]
+        )
     return inline_keyboard([[{"text": "Share whisper", "url": share_url}]])
 
 
@@ -393,10 +385,11 @@ async def deliver_whisper(
     if warm:
         recipient_chat_id = chat_id_from_tg_user_id(recipient_id)
         card = render_whisper_card_text(whisper, title=title, author=author)
-        await send(
+        await send_markdown_reply(
             recipient_chat_id,
             card,
             reply_markup=whisper_card_inline_keyboard(token),
+            send_fn=send,
         )
         logger.info(
             "whisper warm delivery token=%s recipient=%s",
@@ -405,9 +398,10 @@ async def deliver_whisper(
         )
         return WhisperDeliveryResult(
             path=WhisperDeliveryPath.WARM,
-            sender_message=(
-                f"Sent your whisper to *{friend_label}* in TomeWhisperer — "
-                "they'll see it in their bot chat."
+            sender_message=whisper_sender_warm_confirmation(
+                friend_label=friend_label,
+                title=title,
+                author=author,
             ),
         )
 
@@ -436,15 +430,16 @@ async def deliver_whisper(
             cold_kind.value,
         )
         if cold_kind == ColdDeliveryKind.DM_LINK:
-            sender_message = (
-                f"*{friend_label}* isn't on TomeWhisperer yet. "
-                f"Tap **Send to {friend_label}** below — their chat opens with your whisper ready. "
-                "Tap Send in that chat."
+            sender_message = whisper_sender_cold_dm_confirmation(
+                friend_label=friend_label,
+                title=title,
+                author=author,
             )
         else:
-            sender_message = (
-                f"*{friend_label}* isn't on TomeWhisperer yet. "
-                "Tap **Share whisper** below to send via Telegram."
+            sender_message = whisper_sender_cold_share_confirmation(
+                friend_label=friend_label,
+                title=title,
+                author=author,
             )
         return WhisperDeliveryResult(
             path=WhisperDeliveryPath.COLD,

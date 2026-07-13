@@ -1,8 +1,8 @@
 # M1.7a — Reading Memory First — implementation plan
 
-**Last updated:** 2026-07-02 — Phases 1–3 ✅ shipped and playtest-validated on Telegram. **⏸ PAUSED** — remaining work (Phase 4+) ships via **M1.696** (4.1 recipient UX → 4.2 memory); resume Phase 5–6 after Whisper.
+**Last updated:** 2026-07-13 — Phases 1–3 ✅ shipped and playtest-validated on Telegram. **M1.696 Phase 4.1 ✅** (recipient TBR). **Active:** M1.696 **Phase 4.2** (friend memory + discuss).
 
-**Status:** ⏸ **Temporarily paused** while **M1.696 Whisper** is the active milestone. Phases 1–3 are complete; do not start new M1.7a-only work until **M1.696 Phase 4.2** lands.
+**Status:** ⏸ **Phase 4 in progress via M1.696** — **4.1 ✅** (recipient TBR on redeem). **Next:** M1.696 **4.2** (friend_recommendations + “what did X recommend?”). Phases 5–6 after Whisper.
 
 **Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.7a (D21); builds on **M1.68** (import + notes); Phase 4 continues in **M1.696**; reframes **M1.7** playtest hypothesis.
 
@@ -356,19 +356,20 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ---
 
-### Phase 4 — Whisper as memory (align M1.696) ⏸
+### Phase 4 — Whisper as memory (align M1.696) 🟡
 
-> **Status:** ⏸ **Paused — blocked on M1.696 Phase 4.2.** Recipient TBR + welcome ships in **M1.696 Phase 4.1**; memory + discuss in **Phase 4.2**.
+> **Status:** **4.1 ✅** (M1.696 Jul 13) — recipient Add to TBR, want list + `added_to_tbr` events, `mark_welcome_sent`. **4.2 ⬜** — `friend_recommendations` + friend-rec discuss.
 
-| Step | Task | M1.696 phase |
-|------|------|--------------|
-| 4.1 | Want list add on “Add to TBR” from whisper | **4.1** |
-| 4.2 | On redeem: insert `friend_recommendations` + `reading_events` (`recommended_by_friend`) | **4.2** |
-| 4.3 | `want_note` or event_text = whisper message | **4.2** |
-| 4.4 | Discuss query “what did [name] recommend” — `list_friend_recs()` | **4.2** |
-| 4.5 | Tests + TW-REG | **4.2** |
+| Step | Task | M1.696 phase | Status |
+|------|------|--------------|--------|
+| 4.1 | Want list add on “Add to TBR” from whisper | **4.1** | ✅ |
+| 4.2 | On redeem: insert `friend_recommendations` + `reading_events` (`recommended_by_friend`) | **4.2** | ⬜ |
+| 4.3 | `want_note` or event_text = whisper message | **4.2** | ✅ (via 4.1 want_note) |
+| 4.4 | Discuss query “what did [name] recommend” — `list_friend_recs()` | **4.2** | ⬜ |
+| 4.5 | Tests + TW-REG | **4.2** | ⬜ |
+| 4.6 | Read/want list footers with friend-rec hints | **4.2.6** | ⬜ |
 
-**Depends on:** M1.696 Phase 4.1 (redeem callback exists before memory hooks).
+**Depends on:** M1.696 Phase 4.1 ✅ — redeem callback live.
 
 ---
 

@@ -91,6 +91,7 @@ def test_render_whisper_card_text():
     assert "Dune" in card
     assert "Frank Herbert" in card
     assert "Note: _the spice must flow_" in card
+    assert "Add to TBR" in card
 
 
 @pytest.mark.asyncio
@@ -130,8 +131,10 @@ async def test_deliver_whisper_warm_path(test_store):
     args, kwargs = mock_send.call_args
     assert args[0] == 222
     assert "Dune" in args[1]
-    assert kwargs["reply_markup"]["inline_keyboard"][0][0]["url"].endswith(
-        f"whisper_{row['whisper_token']}"
+    assert kwargs.get("parse_mode") == "HTML"
+    assert "*" not in args[1]
+    assert kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == (
+        f"whisper_tbr:{row['whisper_token']}"
     )
 
 

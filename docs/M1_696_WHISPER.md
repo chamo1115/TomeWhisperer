@@ -1,10 +1,51 @@
 # M1.696 — Whisper (Telegram social share)
 
-**Status:** Phase **3b ✅ signed off** (2026-07-10 playtest) — Phases **1, 2.1, 2.2, 3a, 3b ✅** · **Next:** **3c** (copy polish, ~½ session) → **4.1** (recipient redeem) → **4.2** (friend memory).
+**Status:** Phase **4.1 ✅ signed off** (2026-07-13 playtest) — Phases **1, 2.1, 2.2, 3a, 3b, 3c, 4.1 ✅** · **Next:** **4.2** (friend memory + discuss) → Phase 5 polish → M1.7 playtest.
 
-**Last updated:** 2026-07-10 — Phase 3b manual sign-off; Jul 10 playtest log + known deferrals captured.
+**Last updated:** 2026-07-13 — Phase 4.1 manual sign-off (Simon warm + cold deep link); post-redeem copy + HTML formatting polish.
 
 **Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.696, D15 (onboarding), D21 (reading memory). **M1.7a:** whisper must persist `friend_recommendations` + `reading_events` — see [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) Phase 4.
+
+---
+
+## Session checkpoint — 2026-07-13 (Phase 4.1 sign-off)
+
+**Branch:** `m696-whisper-phases-1-2` (**uncommitted** — 3c + 4.1 + playtest polish; commit before push).
+
+**Runtime:** `python scripts/run_telegram_polling.py` on Mac · bot `@TomeWhispererBot` · DB `data/tomewhisperer.db`.
+
+**Playtest accounts:** Sender `tg:5988752925` · Warm/cold recipient **Simon** `tg:8833180717`.
+
+| Test | Result |
+|------|--------|
+| **Warm path** — card → **Add to TBR** | ✅ |
+| **Cold path** — `/start whisper_{token}` deep link → **Add to TBR** | ✅ (Simon as stand-in for cold recipient) |
+| **Already redeemed** — second open of same token | ✅ Friendly error |
+| **Want list** — books + sender notes after redeem | ✅ *The Alchemist*, *El Amor en los Tiempos del Colera* |
+| **DB spot-check** | ✅ 2 redeemed · 2 want rows · 2 `added_to_tbr` events · 0 `friend_recommendations` (4.2 not yet) |
+
+**Post-playtest polish (same session):**
+
+| Item | Status |
+|------|--------|
+| Whisper card HTML formatting (warm delivery) | ✅ `send_markdown_reply` in `whisper_delivery.py` |
+| Single post-redeem confirmation (no redundant whisper welcome) | ✅ `whisper_redeem.py` |
+| Shelf ingest script (playtest catalog prep) | 🟡 `scripts/ingest_shelf_ol.py` — blocked on OL network from dev Mac |
+
+**Automated gate (2026-07-13):** `pytest tests/test_whisper_redeem.py tests/test_whisper_delivery.py tests/test_whisper_share.py tests/test_telegram_whisper_3a.py -q` → **73+ passed**.
+
+**Resume checklist:**
+
+```
+[x] Phase 3c — copy polish
+[x] Phase 4.1 — recipient redeem (Simon playtest 2026-07-13)
+[x] DB spot-check (Simon tg:8833180717)
+[ ] git commit + push 3c/4.1
+[ ] Phase 4.2 — friend memory (M1.7a Phase 4)
+[ ] Phase 4.2.6 — read/want list footers
+[ ] M1.7 video playtest / demo script
+[ ] M1.67 Oracle deploy (optional)
+```
 
 ---
 
@@ -18,7 +59,7 @@
 
 | Recipient | Telegram ID | Path | Jul 10 result |
 |-----------|-------------|------|---------------|
-| **Simon** (brother, on bot) | `tg:8833180717` | **Warm** | ✅ Received whisper card; welcome shown; understood `/start` to continue *(full redeem UI = Phase 4.1)* |
+| **Simon** (brother, on bot) | `tg:8833180717` | **Warm** | ✅ Jul 10 card; **Jul 13** full 4.1 redeem (Add to TBR + want list) |
 | **Fabio** (not on bot) | `tg:7777163531` | **Cold `dm_link`** | ✅ Sender-side: name resolved (~Fabio), **Send to Fabio** opens pre-filled DM; Fabio receipt **not re-verified** on his phone |
 
 **Automated gate (2026-07-10):** `pytest tests/test_whisper_share.py tests/test_whisper_delivery.py tests/test_telegram_whisper_3a.py tests/test_playtest_routing.py tests/test_list_utils.py -q` → **86 passed**.
@@ -33,7 +74,7 @@
 | Inline button label “Fabo” | Telegram button text truncation; message body uses full name |
 | `pending_whisper_ui_cleanup` stale | One orphaned cleanup row on sender profile — clears on next text message (W8) |
 | Orphan whispers (no recipient) | Test-session artifacts (e.g. *Fahrenheit 451*, *Lost Symbol* note saved but friend not picked) |
-| Recipient **Add to TBR** | Phase **4.1** — Simon `/start whisper_{token}` redeem not built yet |
+| Recipient **Add to TBR** | ✅ **Phase 4.1** — signed off Jul 13 (Simon) |
 | `sendChatAction` ConnectTimeout | Transient VPN/proxy; bot continues without typing indicator |
 
 ---
@@ -72,28 +113,22 @@
 
 ### Remaining before M1.7 playtest ⬜
 
-**Phase 3c (next — copy polish, ~½ session):**
+**Phase 4.2 — Friend memory (next):**
 
-- Post-note preview formatting; sender confirmation copy pass (warm vs cold DM vs share).
-
-**Phase 4.1 — Recipient redeem (not started):**
-
-- `/start whisper_{token}` pre-router; whisper card + **Add to TBR**; `mark_whisper_redeemed`; `render_welcome("whisper", …)`.
-- **Why it matters:** Simon currently sees card + welcome but cannot one-tap add to want list from the whisper link.
-
-**Phase 4.2 — Friend memory (not started):**
-
-- On redeem: `friend_recommendations` + `reading_events`; “What did [name] recommend?” discuss.
+- On redeem: `friend_recommendations` + `reading_events` (`recommended_by_friend`); “What did [name] recommend?” discuss.
+- Read/want list footers (4.2.6) — compact “try next” hints incl. friend-rec query.
 
 **Phase 5 — Polish + M1.7 demo gate (not started).**
+
+**Playtest prep (parallel):** Personal shelf OL enrichment via `scripts/ingest_shelf_ol.py` for video demo quality (optional; OL fetch may need VPN).
 
 ### Open product / API decision
 
 **P1 — Cold path transport:** ✅ **Decided 2026-07-10** — Option A (Share sheet + **Send to {name}** when `@username` known). See § Locked product decisions.
 
-### Key files touched (uncommitted)
+### Key files touched (uncommitted — 3c + 4.1)
 
-`app/whisper_share.py` · `app/pending_whisper.py` · `app/whisper_delivery.py` · `app/telegram_handlers.py` · `app/telegram_client.py` · `app/nodes/intake.py` · `app/discuss_utils.py` · `app/list_display.py` · `app/action_runner.py` · `tests/test_whisper_share.py` · `tests/test_whisper_delivery.py`
+`app/whisper_redeem.py` · `app/whisper_share.py` · `app/whisper_delivery.py` · `app/telegram_handlers.py` · `app/telegram_format.py` · `app/action_runner.py` · `tests/test_whisper_redeem.py` · `scripts/ingest_shelf_ol.py` (playtest prep)
 
 ### Resume checklist (copy when back)
 
@@ -101,9 +136,9 @@
 [x] pytest whisper + routing suite (86 passed, 2026-07-10)
 [x] manual: warm (Simon) + cold (Fabio dm_link) on tg:5988752925
 [x] P1 cold-path transport — Option A signed off
-[ ] git commit whisper 3a/3b + playtest fixes (when ready)
-[ ] Phase 3c — copy polish (~½ session)
-[ ] Phase 4.1 — recipient redeem (/start whisper_{token} → Add to TBR)
+[x] Phase 3c — copy polish
+[x] Phase 4.1 — recipient redeem (Simon playtest 2026-07-13)
+[ ] git commit + push 3c/4.1
 [ ] Phase 4.2 — friend memory (M1.7a Phase 4)
 [ ] M1.67 Oracle deploy (optional, pre-playtest)
 [ ] M1.7 friend playtest
@@ -196,7 +231,7 @@ These constraints drive the hybrid delivery design — **not** a preference for 
 
 **Does not depend on:** M1.65 catalog miss (post-playtest), M2 taste pillars, M1.67 (for development).
 
-**Start here when you return:** Finish Phase **3b** (keyboard cleanup + manual warm/cold sign-off) → **3c** → **4.1**. Phases 1–2.2 and 3a are complete on branch `m696-whisper-phases-1-2` (see § Session checkpoint).
+**Start here when you return:** Phase **4.2** (friend memory + discuss + list footers). Phases **1–4.1 ✅** on branch `m696-whisper-phases-1-2` (see § 2026-07-13 checkpoint).
 
 ---
 
@@ -386,9 +421,9 @@ User A:
 | **2.1** | Sender route + core resolution (title + last rec) | 1 session | **G5** baseline → interim pytest ✅ |
 | **2.2** | Contextual resolution (list ordinal + focus + clarifier) | ½–1 session | **G6** pass ✅ |
 | **3a** | Recipient context + RequestUsers + Telegram client basics | 1 session | — ✅ |
-| **3b** | Dual delivery (warm in-bot + cold share path) | 1 session | Manual warm + cold 🟡 |
-| **3c** | Share UI polish + polling callbacks | ½ session | — ⬜ |
-| **4.1** | Recipient redeem + TBR + welcome (Telegram) | 1 session | Manual two-phone TBR |
+| **3b** | Dual delivery (warm in-bot + cold share path) | 1 session | Manual warm + cold ✅ |
+| **3c** | Share UI polish + polling callbacks | ½ session | — ✅ |
+| **4.1** | Recipient redeem + TBR + next-step copy (Telegram) | 1 session | Manual E2E ✅ (2026-07-13) |
 | **4.2** | Friend memory + discuss (M1.7a Phase 4) | ½–1 session | **G7** pass |
 | 5 | Polish + playtest gate | ½ session | E1 regression optional |
 
@@ -563,36 +598,37 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 
 ---
 
-### Phase 3c — Share UI polish (~½ session)
+### Phase 3c — Share UI polish (~½ session) ✅ SIGNED OFF (2026-07-11)
 
 **Separation rationale:** Polling wiring and copy polish — low risk once 3a/3b behavior is correct.
 
-| Step | Task |
-|------|------|
-| 3c.1 | Post-note preview message formatting (title, note snippet, delivery path hint) |
-| 3c.2 | `callback_query` in `allowed_updates` — polling/webhook script |
-| 3c.3 | Sender confirmation copy polish (warm vs cold DM vs share fallback) |
-| ~~3c.4~~ | ~~Cold re-tap Share edge~~ → **Done in 3b** (Improvement A + editMessageReplyMarkup on next sender turn) |
+| Step | Task | Status |
+|------|------|--------|
+| 3c.1 | Post-note preview: book + author + note snippet + Choose friend hint | ✅ |
+| 3c.2 | `callback_query` in `allowed_updates` — polling/webhook script | ✅ (verified in tests) |
+| 3c.3 | Sender confirmation copy (warm / cold DM / Share + cold handoff nudge) | ✅ |
+| ~~3c.4~~ | ~~Cold re-tap Share edge~~ → **Done in 3b** | ✅ |
 
-**Exit:** Full sender delivery UX on Telegram matches § Delivery model. Ready for Phase 4.1 recipient redeem.
+**Exit:** ✅ Sender-facing copy centralized in `app/whisper_share.py`; delivery logic unchanged.
 
 ---
 
-### Phase 4.1 — Recipient redeem + TBR + welcome (~1 session)
+### Phase 4.1 — Recipient redeem + TBR + next steps (~1 session) ✅ SIGNED OFF (2026-07-13)
 
-**Separation rationale:** Telegram recipient plumbing (deep link, inline callback, want-list add, welcome) is testable **without** memory tables being written. Validates friend onboarding before layering M1.7a friend-rec memory in Phase 4.2.
+**Separation rationale:** Telegram recipient plumbing (deep link, inline callback, want-list add, onboarding flag) is testable **without** memory tables being written.
 
-| Step | Task |
-|------|------|
-| 4.1.1 | Pre-router in `telegram_handlers.py`: `/start whisper_{token}` before `run_agent`; handle `callback_query` updates (extend polling `allowed_updates`) |
-| 4.1.2 | Whisper card message + inline **[Add to TBR]** — `app/whisper_share.py` |
-| 4.1.3 | Callback: `add_to_want_list` (catalog `book_id` **or** custom want row), confirm, `mark_whisper_redeemed`, **`render_welcome("whisper", …)`** from M1.68 |
-| 4.1.4 | Expired / invalid / already-redeemed token → friendly error |
-| 4.1.5 | pytest with mocked Telegram updates (card, TBR callback, welcome, errors) |
+| Step | Task | Status |
+|------|------|--------|
+| 4.1.1 | Pre-router: `/start whisper_{token}` before `run_agent`; `callback_query` handler | ✅ |
+| 4.1.2 | Whisper card + inline **[Add to TBR]** callback (`app/whisper_redeem.py`) | ✅ |
+| 4.1.3 | Redeem: want list add, `mark_whisper_redeemed`, `mark_welcome_sent`, consolidated next-step confirmation | ✅ |
+| 4.1.4 | Expired / invalid / already-redeemed → friendly error | ✅ |
+| 4.1.5 | pytest: redeem unit + mocked Telegram start/callback | ✅ |
+| 4.1.6 | Manual E2E: Simon warm + cold deep link + double-redeem block + DB spot-check | ✅ (2026-07-13) |
 
-**Exit:** Two-phone E2E — friend opens link → **Add to TBR** → book on want list → whisper welcome with discuss/find/recommend CTAs. **Memory query not required yet.**
+**Exit:** Friend opens link or warm card → **Add to TBR** → book on want list + sender note → single confirmation with next-step CTAs.
 
-**Manual test:** Account A shares via **Path B** (Phase 3b) or **Path A** warm delivery → Account B redeems → `list want books` shows title.
+**Playtest note:** Post-redeem copy uses one message (not separate `render_welcome("whisper")`). Warm card uses Telegram HTML parse mode.
 
 ---
 
@@ -607,6 +643,7 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 | 4.2.3 | Optional: `whisper_redeem_book_id` in profile for one-turn discuss/find default |
 | 4.2.4 | pytest: memory rows after redeem; `What did [name] recommend?` returns whispered title |
 | 4.2.5 | Two-phone E2E — recipient redeem → sender/recipient memory query (M1.7 demo step 7) |
+| 4.2.6 | **Read + want list footers** — unified compact “try next” hints in `app/list_display.py`; include whisper ordinals **and** Phase 4.2 capabilities (e.g. *What did [name] recommend?*, discuss saved note, mood backlog pick, find, whisper to friend); show once or on first list view — avoid repeat noise |
 
 **Exit:** M1.7a Phase 4 complete. “What did Alex recommend?” answered from `friend_recommendations`.
 
@@ -642,13 +679,14 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 - [x] **Read list:** `whisper {title} to a friend` from read shelf → same text flow (Phase 2.1 ✅).
 - [x] **Last rec:** `whisper second to a friend` → same text flow (Phase 2.1 ✅).
 - [x] **List ordinal + focus + clarifier** (Phase 2.2 ✅).
-- [x] **Warm delivery:** Friend on bot receives whisper card in bot chat (Phase 3b — playtested Simon 2026-07-03).
-- [ ] **Cold delivery:** Share picker sends preview + deep link — not manual copy-paste (Phase 3b — code done; keyboard cleanup + E2E sign-off pending).
-- [ ] Recipient: link or in-bot card → **Add to TBR** → book on want list (Phase 4.1).
-- [ ] Recipient: **welcome + next-step CTAs** (discuss / find / recommend similar) — not dead-end (Phase 4.1).
-- [ ] Invalid/expired token → friendly error (Phase 4.1).
-- [ ] pytest: whisper CRUD, multi-source resolution, delivery path selection, TBR callback, welcome after redeem.
-- [ ] Manual Telegram E2E on two test accounts (warm + cold paths) — warm ✅; cold 🟡.
+- [x] **Warm delivery:** Friend on bot receives whisper card in bot chat (Phase 3b — playtested Simon).
+- [x] **Cold delivery:** Deep link `/start whisper_{token}` → card → Add to TBR (Phase 4.1 — Simon Jul 13).
+- [x] Recipient: link or in-bot card → **Add to TBR** → book on want list (Phase 4.1 ✅).
+- [x] Recipient: **next-step CTAs** after redeem — single confirmation message (Phase 4.1 ✅).
+- [x] Invalid/expired/already-redeemed token → friendly error (Phase 4.1 ✅).
+- [x] pytest: whisper CRUD, delivery, TBR callback, redeem flow (`test_whisper_redeem.py` ✅).
+- [x] Manual Telegram E2E warm + cold redeem (Simon, 2026-07-13).
+- [ ] Friend memory: “What did [name] recommend?” (Phase **4.2**).
 
 ---
 
@@ -662,7 +700,7 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 | PR4 | Phase 3a — recipient context + Telegram client basics |
 | PR5 | Phase 3b — dual delivery (warm + cold) |
 | PR6 | Phase 3c — share UI polish + polling |
-| PR7 | Phase 4.1 — recipient redeem + TBR + welcome |
+| PR7 | Phase 4.1 — recipient redeem + TBR + next steps ✅ |
 | PR8 | Phase 4.2 — friend memory + discuss |
 | PR9 | Phase 5 — polish |
 
@@ -695,9 +733,11 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 | `app/nodes/intake.py` | Early route → `action_plan: ["whisper"]`; pending note capture |
 | `app/action_runner.py` | `_run_whisper` action handler |
 | `app/store.py` | `book_whispers`, `friend_recommendations` tables |
-| `app/telegram_handlers.py` | Pre-router: `/start whisper_*`, callbacks (recipient only) |
-| `app/telegram_client.py` | Inline keyboards, RequestUsers, callback API, **`sendMessage`** for warm path |
-| `app/onboarding.py` | Shared welcome + whisper CTAs |
+| `app/whisper_redeem.py` | Recipient redeem: deep link parse, Add to TBR callback, want list + confirmation (**Phase 4.1 ✅**) |
+| `app/telegram_format.py` | Markdown → Telegram HTML; **`send_markdown_reply`** for warm card |
+| `app/telegram_handlers.py` | Pre-router: `/start whisper_*`, TBR callback (recipient only) |
+| `app/telegram_client.py` | Inline keyboards, RequestUsers, callback API |
+| `app/onboarding.py` | Welcome variants; `mark_welcome_sent` on whisper redeem |
 
 ---
 

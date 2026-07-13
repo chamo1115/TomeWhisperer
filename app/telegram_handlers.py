@@ -39,6 +39,7 @@ from app.whisper_delivery import (
     resolve_friend_display_name,
     whisper_cold_inline_keyboard,
 )
+from app.whisper_share import whisper_cold_handoff_reply
 
 logger = logging.getLogger(__name__)
 
@@ -257,7 +258,7 @@ async def _handle_whisper_users_shared(
         )
         sent = await send_message(
             chat_id,
-            "Tap below when you're ready to send.",
+            whisper_cold_handoff_reply(friend_label=first_name),
             reply_markup=cold_kb,
         )
         message_id = sent.get("message_id") if isinstance(sent, dict) else None
@@ -270,12 +271,120 @@ async def _handle_whisper_users_shared(
             )
 
 
+async def _handle_whisper_start(chat_id: int, token: str, message: dict[str, Any]) -> None:
+    from app.book_whispers import get_book_whisper_by_token, is_whisper_expired, is_whisper_redeemed
+    from app.whisper_redeem import (
+        WhisperRedeemStatus,
+        build_whisper_redeem_view,
+        whisper_redeem_error_message,
+    )
+
+    phone = user_id_from_chat(chat_id)
+    store = Store()
+    await store.init_schema()
+    await sync_telegram_user_profile(store, phone, message.get("from") or {})
+
+    view = await build_whisper_redeem_view(store, token)
+    if view is None:
+        whisper = await get_book_whisper_by_token(store, token)
+        if whisper is None:
+            status = WhisperRedeemStatus.INVALID
+        elif is_whisper_redeemed(whisper):
+            status = WhisperRedeemStatus.ALREADY_REDEEMED
+        elif is_whisper_expired(whisper):
+            status = WhisperRedeemStatus.EXPIRED
+        else:
+            status = WhisperRedeemStatus.INVALID
+        await _send_telegram_formatted(chat_id, whisper_redeem_error_message(status))
+        return
+
+    await _send_telegram_formatted(
+        chat_id,
+        view.card_text,
+        reply_markup=view.reply_markup,
+    )
+
+
+async def _handle_whisper_tbr_callback(callback: dict[str, Any], token: str) -> None:
+    from app.whisper_redeem import (
+        WhisperRedeemStatus,
+        redeem_whisper,
+        whisper_redeem_error_message,
+    )
+
+    callback_id = str(callback.get("id") or "")
+    message = callback.get("message") or {}
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+    message_id = message.get("message_id")
+    if chat_id is None:
+        return
+
+    phone = user_id_from_chat(int(chat_id))
+    store = Store()
+    await store.init_schema()
+
+    result = await redeem_whisper(store, token, recipient_phone=phone)
+
+    if result.status in (
+        WhisperRedeemStatus.INVALID,
+        WhisperRedeemStatus.EXPIRED,
+        WhisperRedeemStatus.ALREADY_REDEEMED,
+    ):
+        if callback_id:
+            await answer_callback_query(
+                callback_id,
+                text="Couldn't add that whisper.",
+                show_alert=True,
+            )
+        await _send_telegram_formatted(
+            int(chat_id),
+            whisper_redeem_error_message(result.status),
+        )
+        return
+
+    toast = "Added to your want list!"
+    if result.status == WhisperRedeemStatus.ALREADY_WANT:
+        toast = "Already on your want list."
+    elif result.status == WhisperRedeemStatus.ON_READ_LIST:
+        toast = "Already on your read list."
+
+    if callback_id:
+        await answer_callback_query(callback_id, text=toast)
+
+    if message_id is not None:
+        try:
+            await edit_message_reply_markup(int(chat_id), int(message_id))
+        except Exception:
+            logger.debug(
+                "whisper redeem keyboard cleanup failed chat_id=%s message_id=%s",
+                chat_id,
+                message_id,
+                exc_info=True,
+            )
+
+    if result.confirmation:
+        await _send_telegram_formatted(int(chat_id), result.confirmation)
+
+
 async def _handle_callback_query(callback: dict[str, Any]) -> None:
     callback_id = str(callback.get("id") or "")
     data = str(callback.get("data") or "")
     message = callback.get("message") or {}
     chat = message.get("chat") or {}
     chat_id = chat.get("id")
+
+    from app.whisper_redeem import parse_whisper_tbr_callback
+
+    token = parse_whisper_tbr_callback(data)
+    if token:
+        try:
+            await _handle_whisper_tbr_callback(callback, token)
+        except Exception:
+            logger.exception("Telegram whisper TBR callback failed chat_id=%s", chat_id)
+            if callback_id:
+                await answer_callback_query(callback_id, text="Something went wrong.", show_alert=True)
+        return
 
     if callback_id:
         await answer_callback_query(callback_id)
@@ -352,11 +461,29 @@ async def process_telegram_update(update: dict[str, Any]) -> None:
 
     chat_id, text = parsed
     user_id = user_id_from_chat(chat_id)
+    message = update.get("message") or {}
+
+    from app.whisper_redeem import parse_whisper_start_token
+
+    whisper_token = parse_whisper_start_token(text)
+    if whisper_token:
+        store = Store()
+        await store.init_schema()
+        await sync_telegram_user_profile(store, user_id, message.get("from") or {})
+        try:
+            await _handle_whisper_start(chat_id, whisper_token, message)
+        except Exception:
+            logger.exception("Telegram whisper start failed chat_id=%s", chat_id)
+            await send_message(
+                chat_id,
+                "Something went wrong on my side — please try again in a moment.",
+            )
+        return
+
     text = normalize_telegram_start(text)
 
     store = Store()
     await store.init_schema()
-    message = update.get("message") or {}
     await sync_telegram_user_profile(store, user_id, message.get("from") or {})
 
     try:
