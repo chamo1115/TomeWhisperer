@@ -181,7 +181,10 @@ async def _persist_uncertain_imports(store: Store, phone: str, entities: dict[st
 
 
 async def _run_import_reads(state: AgentState, store: Store) -> str | None:
-    from app.paste_import_session import clear_pending_import_continuation
+    from app.paste_import_session import (
+        clear_pending_import_continuation,
+        save_pending_import_continuation,
+    )
 
     entities = state.get("entities") or {}
     titles = entities.get("import_titles") or []
@@ -219,6 +222,7 @@ async def _run_import_reads(state: AgentState, store: Store) -> str | None:
     parsed_count = len(entries) if entries else len(titles)
     skipped_count = len(result.already_on_list)
 
+    expects_want = bool(entities.get("import_expects_want_continuation"))
     text = render_welcome(
         "after_import",
         count=added,
@@ -230,10 +234,19 @@ async def _run_import_reads(state: AgentState, store: Store) -> str | None:
         custom_titles=result.logged_custom,
         truncated=truncated and added > 0,
         skipped_titles=result.already_on_list or None,
+        include_follow_up=not expects_want,
     )
+    if expects_want:
+        text += (
+            "\n\nPaste your **want-to-read** section when ready — "
+            "I'll add those next (within ~90 seconds)."
+        )
     text += _import_uncertain_suffix(entities)
     await _persist_uncertain_imports(store, state["phone"], entities)
-    await clear_pending_import_continuation(store, state["phone"])
+    if expects_want:
+        await save_pending_import_continuation(store, state["phone"], "read")
+    else:
+        await clear_pending_import_continuation(store, state["phone"])
     return _emit(_stream(state), text)
 
 
@@ -634,6 +647,7 @@ async def _run_whisper(state: AgentState, store: Store) -> str | None:
         is_whisper_ambiguous_request,
         resolve_whisper_target,
         whisper_clarifier_reply,
+        whisper_note_saved_reply,
         whisper_sender_display_name,
         whisper_unresolved_reply,
     )
@@ -677,12 +691,24 @@ async def _run_whisper(state: AgentState, store: Store) -> str | None:
 
         await clear_pending_whisper(store, phone)
         logger.info("whisper created token=%s book=%s", row["whisper_token"], display_title)
+
+        from app.telegram_client import is_telegram_user_id
+        from app.telegram_keyboards import whisper_choose_friend_keyboard
+        from app.pending_whisper_send import set_pending_whisper_send
+
+        telegram = is_telegram_user_id(phone)
+        if telegram:
+            await set_pending_whisper_send(store, phone, row["whisper_token"])
+            state["reply_markup"] = whisper_choose_friend_keyboard()
+            state["reply_parse_mode"] = "HTML"
+
         return _emit(
             stream,
-            (
-                f"Saved your whisper for *{display_title}*:\n\n"
-                f"_{note}_\n\n"
-                "_(Share button coming in the next update — your whisper is ready.)_"
+            whisper_note_saved_reply(
+                display_title=display_title,
+                note=str(note),
+                telegram=telegram,
+                display_author=pending.get("display_author"),
             ),
         )
 

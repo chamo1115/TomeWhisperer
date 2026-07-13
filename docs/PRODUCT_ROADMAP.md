@@ -2,7 +2,7 @@
 
 Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite only; Ollama `qwen2.5:14b` for planner and recommend/discuss.
 
-**Last updated:** 2026-07-03 — **M1.68 ✅** · **M1.7a Phases 1–3 ✅** (paused — Phase 4 via M1.696) · **M1.696 Whisper** ← **active** (Phases 1–2.2 ✅; hybrid delivery 3a→3c next) → **M1.67** Oracle *(optional)* → **M1.7** playtest.
+**Last updated:** 2026-07-13 — **M1.696 Phase 4.1 ✅ signed off** (Jul 13 Simon playtest). **Next:** M1.696 **4.2** → Phase 5 polish → M1.67 *(optional)* → **M1.7** video playtest.
 
 ---
 
@@ -108,11 +108,14 @@ Hard stop until playtest shows users would be upset if memory disappeared:
 → ✅ M1.68  reading memory ingestion  (Phases 1–9 ✅ — capture + notes + welcome)
 → M1.68b Goodreads CSV import      (**deferred** — post-retention convenience)
 → M1.69  find_book route + acquisition links v0  ✅ **frozen** — sufficient for beta
-→ M1.7a  reading memory first       (**Phases 1–3 ✅ paused** — Phase 4 via M1.696 **4.2**; 4.1 = recipient TBR)
-→ M1.696 Whisper (Telegram social share + memory events)  ← **active** (local polling OK)
+→ M1.7a  reading memory first       (**Phases 1–3 ✅** · M1.696 **4.1 ✅** — Phase 4 memory via **4.2**)
+→ M1.696 Whisper (Telegram social share + memory events)  ← **active** (4.2 next; local polling OK)
 → M1.67  Oracle Cloud deploy        (**optional** — 24/7 hosting before playtest if desired)
 → M1.7   friend playtest           (validate **reading memory** hypothesis — 20–50 users)
 → M1.7b  backlog decision surface  (**post-playtest** — Telegram cards/buttons; Mini App later)
+→ M1.7d  reading memory timeline   (**post-playtest** — browse/search life story; GPT synthesis)
+→ M1.696 v0.2 whisper sender outbox (**post-playtest** — “what did I tell X?”)
+→ M2.6   proactive memory nudges   (**post-retention** — weekly/contextual reminders; GPT synthesis)
 → M1.7c  lazy book enrichment       (**post–M1.7a** — organic catalog growth from user titles)
 → M1.65  catalog miss fallback     (**post-playtest** — lower priority than memory retention)
 → M1.6 validation backlog + M1.75d catalog growth  (**frozen** until retention signal)
@@ -549,9 +552,12 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | **M1.7a — Reading memory first** | **Phases 1–3 ✅ paused** | **D21** — backlog-first rec, `reading_events`, memory discuss shipped on Telegram | “What next?” from **your backlog**, cites notes; DNF/compare discuss | [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md); Phase 4 resumes via **M1.696** |
 | **M1.7c — Lazy book enrichment** | **Deferred (post–M1.7a)** | Unknown/custom titles → OL metadata queue → catalog profile for future evidence | Custom want titles get blurbs over time | Retention signal or metadata gap blocks backlog quality |
 | **M1.69 — `find_book` + acquisition v0** | **✅ Shipped (frozen)** | **P2.1a** + **D20** — on-demand deep links only | “Help me find *X*” → Libby + Kindle + … | No new investment unless users request |
-| **M1.696 — Whisper (Telegram social share)** | **Active** | **LangGraph route** — Phases **1–2.2 ✅** → **3a→3b→3c** hybrid delivery → 4.1→4.2; whisper from read/want/rec + memory event | Friend rec stored; “what did X recommend?” after **4.2** | [M1_696_WHISPER.md](./M1_696_WHISPER.md) |
+| **M1.696 — Whisper (Telegram social share)** | **4.1 ✅ → 4.2 next** | **LangGraph route** — Phases **1–2.2 ✅**, **3a ✅**, **3b ✅**, **3c ✅**, **4.1 ✅** → **4.2**; whisper from read/want/rec + memory event | Friend rec stored; “what did X recommend?” after **4.2** | [M1_696_WHISPER.md](./M1_696_WHISPER.md) § 2026-07-13 checkpoint |
 | **M1.7 — Friend playtest** | Planned (**after M1.68 + M1.7a 1–3 + M1.696**; M1.67 optional) | Telegram (polling on Mac or VM), 20–50 users; **memory hypothesis** interview script | Import → backlog decision → memory discuss → whisper | “Would you be upset if history disappeared?” majority yes |
 | **M1.7b — Backlog decision surface** | **Deferred (post–M1.7)** | Structured backlog UX: Telegram formatted cards + inline buttons; optional Mini App / web board later | “You have N unread — pick one” with tap-to-choose; compare top 3 | Playtest asks for visual backlog; builds on M1.7a engine only |
+| **M1.7d — Reading memory timeline & search** | **Deferred (post–M1.7)** | User-facing browse/search over `reading_events` + notes — rich memory cards (date, source, context) | “Show my reading year” · “Why did I love X?” with full context | Retention validates + users ask for history view unprompted; **GPT synthesis 2026-06** |
+| **M1.696 v0.2 — Whisper sender outbox** | **Deferred (post–M1.696 4.x)** | Sender-side view: whispers sent, to whom, which book, note snippet | “What did I tell Simon?” · resend / follow-up | Nick survey + playtest whisper usage; depends on **4.1** redeem path |
+| **M2.6 — Proactive memory nudges** | **Deferred (post-retention)** | Scheduled/contextual bot messages — backlog stale titles, friend rec reminders, import follow-ups | “You still haven’t read *River of Doubt* — Steve recommended it 3 weeks ago” | **7-day return** signal + exit interview appetite; **GPT synthesis 2026-06** |
 | **M1.9 — Bookshelf photo import** | **Deferred (P2 onboarding)** | Photo → vision/OCR → title match → user confirm → same import path as paste | “Scan my bookshelf” → import 40+ books in one flow | Post-retention OR cohort won’t paste; **not** before M1.7 playtest |
 | **M2 — Taste pillars** | Planned (after M1.7 or parallel late playtest) | **P1.1** + P3 taste job wiring + **structured user profile** for retrieve (preferred/avoid tropes & elements, pacing, profile query blob for open-ended rec) | “I hate horror” remembered; “next read” works without a crisp query | Pillar dislikes filter before top-k; profile blob drives M1.6 when user has history |
 | **M2.5 — Taste follow-up UX** | Planned (after M2) | **P1.6** taste-reply routing + discuss/justify last picks | “Why I enjoyed X” connects to last recs, not auto–new search | User answers taste follow-up → discuss on prior picks; optional “search again” |
@@ -574,10 +580,12 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | 2 | ~~M1.75f + M1.6f core~~ ✅ Shipped | M1.75f / M1.6f |
 | 3 | ~~M1.68~~ ✅ Phases 1–9 complete | M1.68 |
 | 4 | ~~M1.69~~ — `find_book` ✅ **frozen** | M1.69 |
-| 5 | **M1.696** — Whisper (Phases **1–2.2 ✅** → **3a→3b→3c** → 4.1 → 4.2) | **M1.696** ← **active** (local Telegram polling) |
+| 5 | **M1.696** — Whisper (Phases **1–4.1 ✅** → **4.2** → 5) | **M1.696** ← **active** (local Telegram polling) |
 | 6 | **M1.67** — Oracle Cloud deploy *(optional)* | M1.67 — only if 24/7 needed before/during playtest |
 | 7 | **M1.7** — friend playtest (20–50) — **memory hypothesis** | M1.7 |
 | 9 | **M1.7b** — backlog decision surface (Telegram UX) — **if playtest retention** | M1.7b |
+| 9b | **M1.7d** — reading memory timeline & search — **if playtest retention + history appetite** | M1.7d |
+| 9c | **M1.696 v0.2** — whisper sender outbox — **if whisper adoption** | M1.696 v0.2 |
 | 10 | **M1.65** — catalog miss fallback — **post-playtest, deprioritized** | M1.65 |
 | — | ~~M1.6 validation backlog~~ — **frozen** until retention | M1.6 |
 | — | **M1.9** bookshelf photo import — **P2**, post-retention | M1.9 |
@@ -586,6 +594,7 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | 11 | P1.1 ambient taste pillars + `read_why` (D17) | M2 |
 | 12 | P3 background taste extraction job | M2 |
 | 13 | P1.6 taste follow-up routing | M2.5 |
+| 13b | **M2.6** — proactive memory nudges — **if 7-day return + interview appetite** | M2.6 |
 | 14 | Franchise **series graph** + reading order (Hardcover/Google optional) | M2b |
 | 15 | P1.5 full experiential retrieve + works schema | M2b |
 | 16 | P1.2 missed-search log + backfill hardening | M3 |
@@ -741,7 +750,7 @@ python scripts/init_db_ol.py --append
 - [x] **M1.68** — Phases 1–9 ✅ (capture, notes, welcome, whisper API)
 - [ ] **M1.68b** Goodreads CSV — **deferred** ([M1_68b_GOODREADS_IMPORT.md](./M1_68b_GOODREADS_IMPORT.md))
 - [x] **M1.69** `find_book` route + acquisition links v0 (`ENABLE_PURCHASE_LINKS=1`) — **frozen**
-- [ ] **M1.696** Whisper — Phases **1–2.2 ✅** → **3a→3b→3c** → 4.1 → 4.2 ← **active** (next: Phase 3a)
+- [ ] **M1.696** Whisper — Phases **1–4.1 ✅** → **4.2** → 5 ← **active** ([M1_696_WHISPER.md](./M1_696_WHISPER.md) § 2026-07-13 checkpoint)
 - [ ] **M1.67** Oracle Cloud deploy — 24/7 Telegram (**optional** — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md))
 - [x] **M1.7a** reading memory first Phases 1–3 — backlog rec, `reading_events`, memory discuss ([M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md)) — **paused**; Phase 4 via M1.696
 - [ ] M1.7 friend playtest — **after M1.68 + M1.7a 1–3 + M1.696** (M1.67 optional)
@@ -777,6 +786,52 @@ python scripts/init_db_ol.py --append
 **Before:** M2b (experiential matching builds on stable taste + conversation UX).
 
 **Exit criteria:** User answers “why I enjoyed X” → bot explains fit of last 2–3 picks; no surprise full re-rec unless requested.
+
+---
+
+## M2.6 — Proactive memory nudges (post-retention)
+
+**Problem:** **M1.7a** is **pull-only** — users must open the bot and ask. GPT suggested **proactive** “I remembered something for you” messages to drive **7-day return** and backlog completion without feeling like marketing spam.
+
+**Goal:** Lightweight, **memory-grounded** nudges — always cite **their** data (note, friend, date), never generic catalog pitches.
+
+**Job:** “Remind me what I already care about” · “Don’t let friend recs go stale.”
+
+**Includes (v1):**
+
+- **Stale backlog nudge:** want-list title untouched ≥ N days + optional `want_note` excerpt
+- **Friend rec nudge:** `friend_recommendations` unredeemed/unread ≥ N days — “Steve suggested *X* because …”
+- **Post-import follow-up:** 48h after first import — “Want help choosing from your N unread?”
+- Delivery: Telegram scheduled message (cron / polling job); **opt-in** or soft default with `/quiet` escape
+- Cap: max 1 proactive message / user / week (configurable)
+
+**Includes (v2 — optional):**
+
+- Mood-aware nudge (“something lighter from your backlog” — reuses M1.7a rank on small set)
+- Whisper sender follow-up (“Simon hasn’t opened your whisper yet”) — only with privacy care
+
+**Out of scope:**
+
+- Catalog “new releases for you” digests
+- Push without user history (cold acquisition)
+- Email/SMS (Telegram-only for beta)
+
+**Depends on:** **M1.7** positive retention signal; **M1.7d** optional but helpful for “view timeline” CTA in nudge footer; **M1.696 4.2** for friend rec nudges.
+
+**Trigger to start:** Playtest **7-day return ≥ target** **and** exit interview question: “Would weekly reading reminders from *your* backlog help?” — majority yes.
+
+**Playtest probe (capture appetite, do not build yet):** Add to M1.7 exit interview — “If the bot occasionally reminded you about a book you saved or a friend recommendation, would that feel helpful or annoying?”
+
+**Effort:** v1 ≈ 2 sessions (scheduler + templates + caps); v2 mood ≈ +1 session.
+
+**Exit criteria:**
+
+- [ ] Nudge cites real `want_note` or friend reason — never hallucinated context
+- [ ] User `/quiet` suppresses nudges for 30 days
+- [ ] No nudge fires without ≥1 reading memory event on account
+- [ ] Weekly cap enforced in tests
+
+**Source:** GPT playtest synthesis 2026-06 — proactive weekly nudges; **after** timeline (M1.7d) if both rank high, ship timeline first (pull) then nudges (push).
 
 ---
 
@@ -1192,7 +1247,7 @@ User: "help me find The Martian" / "where can I get #2?"
 
 ## M1.696 — Whisper (Telegram social share)
 
-**Implementation plan:** [M1_696_WHISPER.md](./M1_696_WHISPER.md) — phased build; **Phases 1–2.2 ✅** shipped on CLI + Telegram text flow.
+**Implementation plan:** [M1_696_WHISPER.md](./M1_696_WHISPER.md) — **2026-07-13:** Phases **1–4.1 ✅**. **Next:** 4.2 → 5.
 
 **Problem:** Survey job #5 — trusted network effect (Benny → Brandon). Users want to send a **personalized** book pick to a friend, not a generic link dump. Copy-paste acquisition snippets (M1.695) do not capture the “why you’ll love this” social moment.
 
@@ -1228,11 +1283,11 @@ User B opens the whisper (in-bot or via deep link), sees a **whisper card**, one
 | 1 | `book_whispers` + `friend_recommendations` schema; CRUD + tests | pytest ✅ |
 | **2.1** | LangGraph route; core resolution (want/read title + last rec ordinal); sender text flow | **G5** ✅ |
 | **2.2** | List ordinal + conversation focus + ambiguous clarifier | **G6** ✅ |
-| **3a** | Recipient context + RequestUsers + Telegram client basics | — |
-| **3b** | Dual delivery (warm in-bot + cold share path) | Manual warm + cold |
-| **3c** | Share UI polish + polling callbacks | — |
-| **4.1** | Recipient deep link → TBR → whisper welcome (Telegram) | Manual E2E |
-| **4.2** | Friend memory writes + “what did [name] recommend?” discuss | **G7** |
+| **3a** | Recipient context + RequestUsers + Telegram client basics | — ✅ |
+| **3b** | Dual delivery (warm in-bot + cold share path) | Manual warm + cold ✅ (2026-07-10) |
+| **3c** | Share UI polish + polling callbacks | — ✅ |
+| **4.1** | Recipient deep link → TBR → next-step confirmation (Telegram) | Manual E2E ✅ (2026-07-13) |
+| **4.2** | Friend memory writes + “what did [name] recommend?” discuss + list footers | **G7** |
 | 5 | Polish + M1.7 demo gate | E1 regression optional |
 
 **Research gates 🔬** ([RESEARCH_GATES.md](../research/RESEARCH_GATES.md) · **E7** · `whisper_gold.json`): **G5** before 2.1 ✅ · **G6** after 2.2 ✅ · **G7** after 4.2 · **G4** (E6) before M1.7. **M1.7a:** G1–G2 ✅ · G3 ⬜ E2 TBD.
@@ -1243,7 +1298,7 @@ User B opens the whisper (in-bot or via deep link), sees a **whisper card**, one
 - Multi-source resolution: **read list**, **want list** (incl. custom import rows), **last rec ordinals** — no fresh rec required ✅
 - Pending note collection (≥3 words) → whisper row → **warm or cold delivery** (Phase 3b–3c)
 - Optional recipient label before note (Phase 3a′)
-- `/start whisper_{token}` → whisper card → **Add to TBR** → M1.68 welcome + whisper CTAs
+- `/start whisper_{token}` → whisper card → **Add to TBR** → consolidated next-step confirmation
 - Token expiry (30 days); basic logging
 - **Telegram-only** for delivery UI (CLI playtesters complete text flow; skip share UI)
 
@@ -1252,6 +1307,7 @@ User B opens the whisper (in-bot or via deep link), sees a **whisper card**, one
 | Item | Target |
 |------|--------|
 | **“Say Thanks”** relay to sender | v0.2 |
+| **Sender whisper outbox** (“what did I tell X?”) | **M1.696 v0.2** — see § M1.696 v0.2 |
 | LLM-paraphrase routing (“tell my friend about that sci-fi one”) | Post-playtest |
 | Title with **no** list/rec/catalog match | v0.2 — clarifier + suggest list |
 | Auto-popup whisper after every recommend | Rejected — optional footer hint only |
@@ -1282,7 +1338,7 @@ User B opens the whisper (in-bot or via deep link), sees a **whisper card**, one
 | 6 | `whisper Code of Capital to a friend` → note → deliver *(Telegram)* | From **want list** — warm or cold path per friend |
 | 7 | Friend opens link / in-bot card → Add to TBR; sender asks “what did [name] recommend?” | Memory stored; **M1.7a** friend-rec query works |
 
-**Effort:** ~6–7 focused sessions (Phases 1–2.2 ✅ + **3a→3b→3c** + 4.1 → 4.2 → 5 per [M1_696_WHISPER.md](./M1_696_WHISPER.md)).
+**Effort:** ~6–7 focused sessions (Phases 1–4.1 ✅ + **4.2** → 5 per [M1_696_WHISPER.md](./M1_696_WHISPER.md)).
 
 **M1.7a alignment:** **M1.696 Phase 4.2** completes **M1.7a Phase 4** — `friend_recommendations` + `reading_events` + friend-rec discuss. Phase 4.1 ships recipient onboarding first.
 
@@ -1403,6 +1459,94 @@ User message (+ mood) → memory_retrieve (SQL, ≤15 BacklogCandidate + evidenc
 
 ---
 
+## Post-playtest idea backlog — GPT synthesis (2026-06)
+
+**Purpose:** Single parking lot for ideas from external playtest review (GPT) that **align with D21** but are **not yet scheduled**. Pull by iteration signal after **M1.7** — do **not** build before retention validates.
+
+**Already covered elsewhere (not duplicated here):** friend recipient memory → **M1.696 4.2**; backlog decision prose engine → **M1.7a**; structured backlog UX → **M1.7b**; catalog retrieve polish → **M1.6 / M1.75d frozen**; acquisition links → **M1.69 frozen**.
+
+| Idea (GPT) | Milestone | Trigger to start |
+|------------|-----------|------------------|
+| Reading Memory Timeline UI | **M1.7d** | Users ask to “see my history” or unprompted memory browsing |
+| Searchable rich memory cards | **M1.7d** | Same + heavy use of “why did I save/love X?” discuss |
+| Proactive weekly nudges | **M2.6** | Positive **7-day return** + exit interview wants reminders |
+| Sender “who I told what” outbox | **M1.696 v0.2** | Whisper sends ≥ N per user; Nick-style “what did I tell Simon?” |
+
+---
+
+## M1.7d — Reading memory timeline & search (post-playtest)
+
+**Problem:** **M1.7a** writes `reading_events` (import, finish, whisper, ask) and discuss answers from notes — but there is **no user-facing life story**. Users cannot browse, search, or skim “what happened in my reading life this year.” GPT flagged this as the natural complement to memory-first positioning.
+
+**Goal:** Make accumulated reading memory **visible and searchable** — not a new recommend pipeline.
+
+**Job:** “Show me my reading story” · “Find that note about why I loved X.”
+
+**Includes (v1 — Telegram):**
+
+- Chronological **memory timeline** reply: added / finished / whispered / asked events with date + one-line summary
+- **Search** over `want_note`, `read_note`, `friend_recommendations.reason`, event payloads — ranked snippets with source (self · friend · import)
+- Rich **memory card** format: title, author, note excerpt, date, source label, optional “similar reads from your history” (SQL on same user, no catalog retrieve)
+- Triggers: `show my reading timeline` · `what did I read this year?` · `find my note about [title]` (rule-based intake, like `find_book`)
+
+**Includes (v2 — optional):**
+
+- Filter chips: finished only · friend recs · backlog adds
+- Export snippet (copy-paste block for journaling apps)
+
+**Out of scope:**
+
+- Social feed / public profiles
+- Replacing discuss for deep “why” questions (timeline = browse; discuss = reasoning)
+- Catalog discovery as default on this surface
+
+**Depends on:** **M1.7a** Phases 1–3 ✅; **M1.696 4.2** for friend-sourced events; **M1.7** playtest shows retention on memory, not just one-session wow.
+
+**Trigger to start:** Playtesters use memory discuss **and** ask for history view **or** exit interview ranks “see my reading life in one place” highly.
+
+**Effort:** v1 Telegram ≈ 2–3 sessions; v2 filters ≈ +1 session.
+
+**Exit criteria:**
+
+- [ ] User with import + whispers gets ordered timeline without manual SQL
+- [ ] Search returns correct note for golden title within top 3
+- [ ] No catalog retrieve on timeline/search routes
+- [ ] TW-REG extended for timeline + search golden cases
+
+**Source:** GPT playtest synthesis 2026-06 — “Reading Memory Timeline”; complements **M1.7b** (decision surface) without duplicating backlog pick UX.
+
+---
+
+## M1.696 v0.2 — Whisper sender outbox (post-playtest)
+
+**Problem:** **M1.696** v0 optimizes **recipient** redeem + friend memory (“what did Steve recommend?”). Senders have no recall of **what they told whom** — Nick survey signal.
+
+**Goal:** Sender-side **outbox** of whispers sent: book, recipient label, note snippet, date, delivery path (warm/cold).
+
+**Job:** “What did I tell Simon?” · “Did I already whisper *Code of Capital*?”
+
+**Includes:**
+
+- Query `book_whispers` by `sender_tg_user_id`; list recent with recipient label + title + note preview
+- Intake triggers: `what did I tell [name]?` · `my whispers` · `who did I whisper to?`
+- Optional: tap to **resend** or **whisper again** to same label (reuses Phase 3 delivery)
+
+**Out of scope:** Read receipts; “Say Thanks” relay (separate v0.2 item in [M1_696_WHISPER.md](./M1_696_WHISPER.md)).
+
+**Depends on:** **M1.696** Phases **3b–4.1** (whispers persisted + redeem path live).
+
+**Trigger to start:** ≥2 whispers sent per active playtester **or** unprompted sender recall questions.
+
+**Effort:** Small (1 session).
+
+**Exit criteria:**
+
+- [ ] Sender sees last N whispers with correct recipient + book
+- [ ] Name filter matches `recipient_label` case-insensitively
+- [ ] No leak of other users’ whispers
+
+---
+
 ## M1.9 — Bookshelf photo import (P2 onboarding)
 
 **Problem:** Physical-book readers won’t type or paste 40+ titles — friction blocks memory investment even when paste works for Notes users.
@@ -1492,6 +1636,15 @@ User sends photo(s) of bookshelf (vertical spines)
 - Did you save friend recommendations?
 - Did TomeWhisperer help you choose from books you **already knew about**?
 - Would you be annoyed if your reading history disappeared?
+- Would you want to **browse or search** your reading history in one place? *(→ **M1.7d** appetite)*
+- If the bot occasionally reminded you about a saved book or friend recommendation, would that feel **helpful or annoying**? *(→ **M2.6** appetite — do not build until signal)*
+
+### Playtest tiers (2026-07)
+
+| Tier | Scope | Validates |
+|------|-------|-----------|
+| **Tier 1** | Acts 1–7 minus whisper (or whisper optional) | Memory import, backlog rec, discuss, find_book — **retention hypothesis core** |
+| **Tier 2** | Full script incl. whisper + friend memory | GPT Q5 “whisper context” + **M1.696 4.1 / 4.2** required |
 
 **Exit criteria:**
 
@@ -1650,12 +1803,12 @@ User sends photo(s) of bookshelf (vertical spines)
 
 ## Next step (start here)
 
-**Immediate:** **M1.696 Whisper** (local Telegram polling) → **M1.67** *(optional, pre-playtest)* → **M1.7** playtest.
+**Immediate:** **M1.696** Phase **4.2** → Phase 5 → **M1.67** *(optional)* → **M1.7** video playtest.
 
-1. **M1.696:** Whisper + friend memory events — [M1_696_WHISPER.md](./M1_696_WHISPER.md) ← **active**
+1. **M1.696:** Whisper friend memory + discuss — [M1_696_WHISPER.md](./M1_696_WHISPER.md) ← **active** (4.1 ✅)
 2. **M1.67:** Oracle deploy *(optional)* — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) · quick ref [DEPLOY_ORACLE.md](./DEPLOY_ORACLE.md)
 3. **M1.7:** friend playtest — [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md)
-4. **Post-playtest:** M1.7b (if retention), M1.9 or M1.68b (per cohort), M1.65, M1.75d — only if retention validates
+4. **Post-playtest (pull by signal):** M1.7b · **M1.7d** · **M1.696 v0.2** · M1.9 / M1.68b · M1.65 · M1.75d · **M2.6** — only if retention validates; see § Post-playtest idea backlog
 
 ---
 
@@ -1663,11 +1816,11 @@ User sends photo(s) of bookshelf (vertical spines)
 
 > **Where we are (2026-07-02):** M1 + M1.5 + M1.75 + **M1.6** + **M1.75f** + **M1.6f** + **M1.69** + **M1.68** ✅ + **M1.7a Phases 1–3** ✅. **Product refocus:** reading memory / **decision support** (D21).
 >
-> **You are here:** **M1.696 Whisper** ([M1_696_WHISPER.md](./M1_696_WHISPER.md)) — Phases **1–2.2 ✅**; next **3a→3b→3c** hybrid delivery on **local Telegram polling** → **M1.67** *(optional)* → **M1.7** playtest.
+> **You are here:** **M1.696 Whisper** ([M1_696_WHISPER.md](./M1_696_WHISPER.md)) — **Phase 4.1 ✅ signed off 2026-07-13** (Simon warm + cold redeem). Phases **1–4.1 ✅** on branch `m696-whisper-phases-1-2` (uncommitted). **Next:** **4.2** (friend memory + list footers) → Phase 5 → **M1.67** *(optional)* → **M1.7** video playtest.
 >
 > **Key files:** `app/onboarding.py`, `app/memory_retrieve.py` (new), `app/paste_import.py`, `scripts/verify_m168_phase89.py`, `docs/M1_67_ORACLE_DEPLOY.md`, `docs/M1_7a_MEMORY_FIRST.md`.
 >
-> **Deferred:** Goodreads CSV → **M1.68b**; lazy enrichment → **M1.7c**; bookshelf photo → **M1.9**; backlog decision UI → **M1.7b**. Catalog retrieve = fallback tier.
+> **Deferred:** Goodreads CSV → **M1.68b**; lazy enrichment → **M1.7c**; bookshelf photo → **M1.9**; backlog decision UI → **M1.7b**; memory timeline → **M1.7d**; whisper sender outbox → **M1.696 v0.2**; proactive nudges → **M2.6**. Catalog retrieve = fallback tier. GPT synthesis backlog → § Post-playtest idea backlog.
 >
 > **Survey priority (post-interview):** (1) reading memory capture → **M1.68**, (2) backlog decisions → **M1.7a**, (3) friend network → **M1.696**, (4) catalog discovery → **M1.6 fallback**, (5) find book → **M1.69** frozen.
 >

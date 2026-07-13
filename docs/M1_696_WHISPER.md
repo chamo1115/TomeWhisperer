@@ -1,10 +1,187 @@
 # M1.696 — Whisper (Telegram social share)
 
-**Status:** **Active** — **M1.68 ✅** · **M1.7a Phases 1–3 ✅** · **Phases 1, 2.1, 2.2 ✅** complete. **Next:** Phase **3a** (recipient context + Telegram client basics). Build on **local Telegram polling**; M1.67 optional.
+**Status:** Phase **4.1 ✅ signed off** (2026-07-13 playtest) — Phases **1, 2.1, 2.2, 3a, 3b, 3c, 4.1 ✅** · **Next:** **4.2** (friend memory + discuss) → Phase 5 polish → M1.7 playtest.
 
-**Last updated:** 2026-07-03 — Whisper is a **first-class LangGraph route** (like `find_book` / `discuss`), callable **any time**. Book can come from **read list**, **want list**, or **last catalog rec** — not only immediately after a recommend reply. **Delivery** uses a **hybrid model**: in-bot delivery for friends already on the bot; native Telegram share sheet for cold friends (acquisition).
+**Last updated:** 2026-07-13 — Phase 4.1 manual sign-off (Simon warm + cold deep link); post-redeem copy + HTML formatting polish.
 
 **Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.696, D15 (onboarding), D21 (reading memory). **M1.7a:** whisper must persist `friend_recommendations` + `reading_events` — see [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) Phase 4.
+
+---
+
+## Session checkpoint — 2026-07-13 (Phase 4.1 sign-off)
+
+**Branch:** `m696-whisper-phases-1-2` (**uncommitted** — 3c + 4.1 + playtest polish; commit before push).
+
+**Runtime:** `python scripts/run_telegram_polling.py` on Mac · bot `@TomeWhispererBot` · DB `data/tomewhisperer.db`.
+
+**Playtest accounts:** Sender `tg:5988752925` · Warm/cold recipient **Simon** `tg:8833180717`.
+
+| Test | Result |
+|------|--------|
+| **Warm path** — card → **Add to TBR** | ✅ |
+| **Cold path** — `/start whisper_{token}` deep link → **Add to TBR** | ✅ (Simon as stand-in for cold recipient) |
+| **Already redeemed** — second open of same token | ✅ Friendly error |
+| **Want list** — books + sender notes after redeem | ✅ *The Alchemist*, *El Amor en los Tiempos del Colera* |
+| **DB spot-check** | ✅ 2 redeemed · 2 want rows · 2 `added_to_tbr` events · 0 `friend_recommendations` (4.2 not yet) |
+
+**Post-playtest polish (same session):**
+
+| Item | Status |
+|------|--------|
+| Whisper card HTML formatting (warm delivery) | ✅ `send_markdown_reply` in `whisper_delivery.py` |
+| Single post-redeem confirmation (no redundant whisper welcome) | ✅ `whisper_redeem.py` |
+| Shelf ingest script (playtest catalog prep) | 🟡 `scripts/ingest_shelf_ol.py` — blocked on OL network from dev Mac |
+
+**Automated gate (2026-07-13):** `pytest tests/test_whisper_redeem.py tests/test_whisper_delivery.py tests/test_whisper_share.py tests/test_telegram_whisper_3a.py -q` → **73+ passed**.
+
+**Resume checklist:**
+
+```
+[x] Phase 3c — copy polish
+[x] Phase 4.1 — recipient redeem (Simon playtest 2026-07-13)
+[x] DB spot-check (Simon tg:8833180717)
+[ ] git commit + push 3c/4.1
+[ ] Phase 4.2 — friend memory (M1.7a Phase 4)
+[ ] Phase 4.2.6 — read/want list footers
+[ ] M1.7 video playtest / demo script
+[ ] M1.67 Oracle deploy (optional)
+```
+
+---
+
+## Session checkpoint — 2026-07-10 (Phase 3b sign-off)
+
+**Branch:** `m696-whisper-phases-1-2` (**uncommitted** playtest fixes — commit when ready).
+
+**Runtime:** `python scripts/run_telegram_polling.py` on Mac · bot `@TomeWhispererBot` · DB `data/tomewhisperer.db`.
+
+**Playtest account:** `tg:5988752925` (+13059045141).
+
+| Recipient | Telegram ID | Path | Jul 10 result |
+|-----------|-------------|------|---------------|
+| **Simon** (brother, on bot) | `tg:8833180717` | **Warm** | ✅ Jul 10 card; **Jul 13** full 4.1 redeem (Add to TBR + want list) |
+| **Fabio** (not on bot) | `tg:7777163531` | **Cold `dm_link`** | ✅ Sender-side: name resolved (~Fabio), **Send to Fabio** opens pre-filled DM; Fabio receipt **not re-verified** on his phone |
+
+**Automated gate (2026-07-10):** `pytest tests/test_whisper_share.py tests/test_whisper_delivery.py tests/test_telegram_whisper_3a.py tests/test_playtest_routing.py tests/test_list_utils.py -q` → **86 passed**.
+
+**Product decision P1 (cold transport):** **Signed off** — Option A: warm in-bot delivery + cold **Send to {name}** (when `@username` known) or **Share whisper** fallback. Bots cannot auto-DM without sender tap.
+
+**Known deferrals (non-blocking for 3b → 3c):**
+
+| Item | Notes |
+|------|--------|
+| Fabio cold E2E | Sender path verified; recipient tap-through not double-checked |
+| Inline button label “Fabo” | Telegram button text truncation; message body uses full name |
+| `pending_whisper_ui_cleanup` stale | One orphaned cleanup row on sender profile — clears on next text message (W8) |
+| Orphan whispers (no recipient) | Test-session artifacts (e.g. *Fahrenheit 451*, *Lost Symbol* note saved but friend not picked) |
+| Recipient **Add to TBR** | ✅ **Phase 4.1** — signed off Jul 13 (Simon) |
+| `sendChatAction` ConnectTimeout | Transient VPN/proxy; bot continues without typing indicator |
+
+---
+
+## Session checkpoint — 2026-07-07 (historical)
+
+**Branch:** `m696-whisper-phases-1-2` (pushed; **local uncommitted changes** on top — commit before long break if you want a clean restore point).
+
+**Runtime:** `python scripts/run_telegram_polling.py` on Mac · bot `@TomeWhispererBot` · DB `data/tomewhisperer.db`.
+
+**Playtest account:** `tg:5988752925` (+13059045141). Warm recipient tested: **Simon** (brother, on bot). Cold recipient tested: **John Scott** (not on bot).
+
+### Completed ✅
+
+| Area | What shipped |
+|------|----------------|
+| **Phase 1** | `book_whispers` + `friend_recommendations` schema; CRUD; `tests/test_book_whispers.py` |
+| **Phase 2.1** | LangGraph whisper route; core resolution (want/read title, last-rec ordinal); pending note; `_run_whisper` |
+| **Phase 2.2** | List ordinal (`#N from read/want list`), conversation focus (`whisper this`), clarifier; `last_list_kind` for bare `number N` |
+| **Phase 3a** | `KeyboardButtonRequestUsers` **Choose friend** after note; `pending_whisper_send`; `users_shared` handler; reply markup on Telegram |
+| **Phase 3b** | `deliver_whisper()` warm + cold; DM deep link (Improvement A); friend name from `user_shared` merge; keyboard cleanup | ✅ signed off 2026-07-10 |
+
+### Playtested manually (2026-07-03 / 07-04 / **07-10**)
+
+| Flow | Result |
+|------|--------|
+| Warm → Simon (*Brave New World*, Jul 4) | ✅ Card in Simon's bot chat; “Sent to *Simon* in TomeWhisperer” |
+| Warm → Simon (*Why Fish Don't Exist*, *Siddhartha*, Jul 10) | ✅ Repeat warm deliveries; Simon received card + welcome |
+| Cold → Fabio (`dm_link`, Jul 10) | ✅ **Send to Fabio** + confirmation with name in italics; Fabio receipt not re-checked |
+| Read list → `whisper #6 from read list` → note | ✅ Book locked (*Blue Ocean Strategy*); note saved |
+| Note with “highly recommend…” (*Lost Symbol*, Jul 10) | ✅ Stays on whisper route (whisper row created); friend pick optional / session abandoned |
+| Cold → John Scott (Jul 4) | ✅ Share sheet worked; keyboard cleanup fixed in later builds |
+| `whisper number 12 to friend` after list | ✅ Fixed — resolves read-list ordinal |
+
+**Overnight idle (Jul 3 ~4:02 PM → Jul 4 morning):** No new users; polling healthy.
+
+### Remaining before M1.7 playtest ⬜
+
+**Phase 4.2 — Friend memory (next):**
+
+- On redeem: `friend_recommendations` + `reading_events` (`recommended_by_friend`); “What did [name] recommend?” discuss.
+- Read/want list footers (4.2.6) — compact “try next” hints incl. friend-rec query.
+
+**Phase 5 — Polish + M1.7 demo gate (not started).**
+
+**Playtest prep (parallel):** Personal shelf OL enrichment via `scripts/ingest_shelf_ol.py` for video demo quality (optional; OL fetch may need VPN).
+
+### Open product / API decision
+
+**P1 — Cold path transport:** ✅ **Decided 2026-07-10** — Option A (Share sheet + **Send to {name}** when `@username` known). See § Locked product decisions.
+
+### Key files touched (uncommitted — 3c + 4.1)
+
+`app/whisper_redeem.py` · `app/whisper_share.py` · `app/whisper_delivery.py` · `app/telegram_handlers.py` · `app/telegram_format.py` · `app/action_runner.py` · `tests/test_whisper_redeem.py` · `scripts/ingest_shelf_ol.py` (playtest prep)
+
+### Resume checklist (copy when back)
+
+```
+[x] pytest whisper + routing suite (86 passed, 2026-07-10)
+[x] manual: warm (Simon) + cold (Fabio dm_link) on tg:5988752925
+[x] P1 cold-path transport — Option A signed off
+[x] Phase 3c — copy polish
+[x] Phase 4.1 — recipient redeem (Simon playtest 2026-07-13)
+[ ] git commit + push 3c/4.1
+[ ] Phase 4.2 — friend memory (M1.7a Phase 4)
+[ ] M1.67 Oracle deploy (optional, pre-playtest)
+[ ] M1.7 friend playtest
+```
+
+---
+
+## Locked product decisions (agreed in build + playtest)
+
+These were agreed during M1.696 implementation or Jul 3–4 Telegram playtest. **Do not revert without explicit product sign-off.**
+
+| # | Decision | Status |
+|---|----------|--------|
+| **D1** | **Turn order:** book resolve → personal note → **Choose friend** (RequestUsers). **No** typed recipient-name step (Phase **3a′ skipped**). | ✅ Shipped |
+| **D2** | **Single action after note:** show **Choose friend** reply keyboard only — **no** Share button before contact pick. | ✅ Shipped |
+| **D3** | **Path routing after friend pick:** warm = bot delivers card to recipient's bot chat; cold = sender gets **[Share whisper]** inline → `t.me/share/url`. Share **only** on cold path, **after** friend is chosen. | ✅ Shipped (keyboard cleanup bug remains) |
+| **D4** | **Share preview copy:** `{sender} thinks you'll love {title} by {author}. Note: {note}` — **no em-dash** between title and note. | ✅ Shipped (`whisper_share_preview_text`) |
+| **D5** | **Warm sender confirmation:** use friend's display name (RequestUsers payload + `getChat` fallback), not generic “your friend”. | ✅ Shipped (uncommitted); re-test |
+| **D6** | **Bot profile text:** `TELEGRAM_BOT_ABOUT` in `app/onboarding.py`, synced on polling startup via `set_my_description()`. | ✅ Shipped |
+| **D7** | **List ordinals:** after `list read/want`, bare `whisper number N` / `#N` resolves from **last viewed list** (`last_list_kind`); max ordinal = `LIST_PAGE_SIZE` (100). Out-of-range ordinals **must not** become literal titles (e.g. “number 12”). | ✅ Shipped (uncommitted); re-test |
+| **D8** | **Pending note capture:** while `pending_whisper` is set, free-text notes stay on whisper route even if they contain “recommend”. Only **command-prefix** interrupts clear pending (not substring backlog/vague-rec heuristics). | ✅ Shipped (uncommitted); re-test |
+| **D9** | **List footer hints:** paginated lists suggest `whisper #N` / `whisper number N to a friend`. | ✅ Shipped |
+| **D10** | **User-facing copy language:** English only (Telegram + CLI). | ✅ Policy |
+| **D11** | **Whisper is any-time LangGraph route** — not post-recommend-only; resolves from read / want / last rec / focus. | ✅ Shipped (Phases 2.1–2.2) |
+| **D12** | **Hybrid delivery model** (warm in-bot + cold share sheet) — not share-URL-only, not bot-in-DM impersonation. | ✅ Architecture |
+
+---
+
+## Pending decisions — resolve when you return
+
+**Start here if blocked on product direction.** Engineering recommendation in parentheses.
+
+| # | Question | Context | Recommendation |
+|---|----------|---------|----------------|
+| **P1** | **Cold path UX without Share button?** | Jul 4 playtest: you asked for saved whisper → choose friend → auto-send to friend's **personal chat** with confirmation like “sent directly to chat” — **no** separate Share button. | **Not Bot API–feasible.** Bots cannot post into A↔B DMs as the sender. **Choose one:** (A) keep **[Share whisper]** + `t.me/share/url` after friend pick; (B) warm-only for friends on bot, tell sender to invite cold friends to `/start` first; (C) defer auto-DM to post-v0 (MTProto / out of scope). **Do not block 4.1** on P1 — fix keyboard cleanup under Option A unless you pick B. |
+| **P2** | **`whisper_redeem_book_id` in profile?** | One-turn discuss/find default after recipient redeems. | Decide in **4.1** planning. |
+| **P3** | **Whisper welcome copy** | Exact `render_welcome("whisper", …)` wording + CTAs. | Product sign-off after **4.1** E2E. |
+| **P4** | **List ordinal help text** | Canonical: `#2 from want list` vs `#2 from my want list` (both work in code). | Pick one for help/onboarding; low priority. |
+| **P5** | **Read-list whisper tone** | Preview says “you'll love this” — OK for DNF/abandoned reads? | Optional rating gate or softer copy — **Phase 5** polish. |
+| **P6** | **Warm-path privacy** | Should recipient see full sender note on whisper card before Add to TBR? | Current: note visible on card. Confirm or redact for **4.1**. |
+| **P7** | **Transport for playtest** | Webhook vs local polling. | **Decided:** polling on Mac (+ optional `TELEGRAM_HTTP_PROXY` / ZionLadder). No change unless M1.67. |
+
+**Implementation debt tied to P1 (not a product decision — just do it):** On cold path, call `remove_keyboard()` when sending Share confirmation so **Choose friend** does not persist alongside inline Share (Jul 4 screenshot bug).
 
 ---
 
@@ -54,7 +231,7 @@ These constraints drive the hybrid delivery design — **not** a preference for 
 
 **Does not depend on:** M1.65 catalog miss (post-playtest), M2 taste pillars, M1.67 (for development).
 
-**Start here:** Phase **3a** (recipient context + Telegram client) — Phases 1–2.2 complete on CLI/Telegram text flow.
+**Start here when you return:** Phase **4.2** (friend memory + discuss + list footers). Phases **1–4.1 ✅** on branch `m696-whisper-phases-1-2` (see § 2026-07-13 checkpoint).
 
 ---
 
@@ -178,7 +355,7 @@ Friend taps Add to TBR
 
 ## Sender flow (v0)
 
-Whisper is a **multi-turn LangGraph action**: resolve book → (optional recipient label) → collect note → create token → **deliver** (warm or cold).
+Whisper is a **two-turn LangGraph action** on all channels: resolve book → collect note → create token → (Telegram only) optional **Choose friend** at send prep time.
 
 ### Turn 1 — route + resolve book
 
@@ -192,37 +369,23 @@ User A (any time):
   → intake: pending_whisper check OR looks_like_whisper_request()
   → action_plan: ["whisper"]
   → resolve_whisper_target() → book locked in pending_whisper
-  → Bot (Phase 3a): “Who is this for?” — optional skip / defer to send-time picker
-     OR (Phase 2.x today): “What would you like to tell them about *{title}*?”
+  → Bot: “What would you like to tell them about *{title}*?”
 ```
 
-### Turn 2 — recipient label (Phase 3a — optional sub-flow)
-
-```
-User A:
-  “Alex”   (or taps RequestUsers contact — sets recipient_tg_user_id when available)
-
-  → pending_whisper.recipient_label = "Alex"
-  → Bot: “What would you tell *Alex* about *{title}*?”
-```
-
-**3a′ recipient-context-first:** Ask “Who is this for?” **before** the note so the note prompt is personalized. Actual Telegram contact may still be chosen at send time if not resolved via RequestUsers.
-
-### Turn 3 — note + deliver
+### Turn 2 — note + (Telegram) choose friend
 
 ```
 User A:
   “the nested stories blew my mind”   (≥3 words)
 
   → intake: pending_whisper note capture
-  → create book_whispers row (token + optional recipient_tg_user_id)
-  → Bot: preview + delivery UI
+  → create book_whispers row
+  → Bot: preview saved
 
-  Path A (warm): bot pushes whisper card to recipient's bot chat → confirm to sender
-  Path B (cold): inline [Share whisper] → t.me/share/url → native contact picker
+  CLI: token logged; share UI skipped
+  Telegram: **Choose friend** button (RequestUsers) — optional; stores recipient_tg_user_id
+            Delivery (warm/cold) ships in Phase 3b
 ```
-
-**CLI / non-Telegram:** Text flow completes through note + token; delivery UI skipped (token logged for manual testing). Same as Phase 2.x today.
 
 ### Example journeys (not post-rec only)
 
@@ -257,10 +420,10 @@ User A:
 | 1 | Data layer | 1 session | `pytest tests/test_book_whispers.py` ✅ |
 | **2.1** | Sender route + core resolution (title + last rec) | 1 session | **G5** baseline → interim pytest ✅ |
 | **2.2** | Contextual resolution (list ordinal + focus + clarifier) | ½–1 session | **G6** pass ✅ |
-| **3a** | Recipient context + RequestUsers + Telegram client basics | 1 session | — |
-| **3b** | Dual delivery (warm in-bot + cold share path) | 1 session | Manual warm + cold |
-| **3c** | Share UI polish + polling callbacks | ½ session | — |
-| **4.1** | Recipient redeem + TBR + welcome (Telegram) | 1 session | Manual two-phone TBR |
+| **3a** | Recipient context + RequestUsers + Telegram client basics | 1 session | — ✅ |
+| **3b** | Dual delivery (warm in-bot + cold share path) | 1 session | Manual warm + cold ✅ |
+| **3c** | Share UI polish + polling callbacks | ½ session | — ✅ |
+| **4.1** | Recipient redeem + TBR + next-step copy (Telegram) | 1 session | Manual E2E ✅ (2026-07-13) |
 | **4.2** | Friend memory + discuss (M1.7a Phase 4) | ½–1 session | **G7** pass |
 | 5 | Polish + playtest gate | ½ session | E1 regression optional |
 
@@ -391,73 +554,81 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 
 ---
 
-### Phase 3a — Recipient context + Telegram client basics (~1 session)
+### Phase 3a — Telegram client basics + send-time friend pick (~1 session) ✅
 
-**Separation rationale:** Friend picker and personalized note framing are **UX-only** additions on the working sender route — no delivery logic yet. Keeps Telegram client work reviewable in isolation.
+**Separation rationale:** Telegram client and optional contact picker are **UX plumbing** on the existing book → note flow — no delivery logic yet. **No recipient name step** (3a′ skipped — avoids double work).
 
-| Step | Task |
-|------|------|
-| 3a.1 | Extend `telegram_client.py` — inline keyboards, `answerCallbackQuery`, `editMessageText` foundation |
-| 3a.2 | `KeyboardButtonRequestUsers` — “Choose friend” button after note (or before note for 3a′ flow) |
-| 3a.3 | `pending_whisper.recipient_label` + optional `recipient_tg_user_id` on contact pick |
-| 3a.4 | **3a′ (recommended):** Turn order book → “Who is this for?” → “What would you tell *{name}* about *{title}*?” |
-| 3a.5 | Schema migration: `recipient_label`, `recipient_tg_user_id` on `book_whispers` (nullable) |
-| 3a.6 | pytest: pending payload with recipient fields; mocked RequestUsers callback |
+| Step | Task | Status |
+|------|------|--------|
+| 3a.1 | Extend `telegram_client.py` — `reply_markup`, `answerCallbackQuery`, `editMessageText`; `callback_query` in `allowed_updates` | ✅ |
+| 3a.2 | Post-note **Choose friend** via `KeyboardButtonRequestUsers` (send-time only — not before note) | ✅ |
+| 3a.3 | `pending_whisper_send` + `recipient_tg_user_id` on `book_whispers` when contact picked | ✅ |
+| 3a.4 | ~~3a′ recipient before note~~ — **skipped** (product: keep book → note as-is) | — |
+| 3a.5 | pytest: keyboard builders, users_shared handler, reply_markup on Telegram whisper | ✅ |
 
-**Exit:** Sender can name a friend before the note; contact picker stores `recipient_tg_user_id` when Telegram provides it. **No send yet** — post-note still placeholder or token-only confirm.
+**Exit:** ✅ Book → note unchanged. On Telegram, post-note shows **Choose friend**; picking a contact stores `recipient_tg_user_id`. Delivery wired in 3b.
 
-**Manual test:** Telegram — `whisper Dune to a friend` → “Alex” → note → confirm token created with label.
+**Manual test:** ✅ Telegram — note → **Choose friend** → recipient attached.
 
 ---
 
-### Phase 3b — Dual delivery (~1 session)
+### Phase 3b — Dual delivery (~1 session) ✅ SIGNED OFF (2026-07-10)
 
 **Separation rationale:** Warm vs cold path is the core product decision — ship and test **before** share-button polish.
 
-| Step | Task |
-|------|------|
-| 3b.1 | `deliver_whisper()` — if `recipient_tg_user_id` and user exists in bot DB → **Path A** |
-| 3b.2 | Path A: `sendMessage` whisper card (preview) to recipient's bot chat; confirm to sender |
-| 3b.3 | Path B: build share URL + show [Share whisper] inline button → `t.me/share/url` |
-| 3b.4 | Lookup: map RequestUsers id → prior `/start` row; fallback to cold if unknown |
-| 3b.5 | pytest: warm-path mock send; cold-path URL builder; path selection matrix |
+**Cold path UX (Improvement A — locked 2026-07-10):**
 
-**Exit:** Two-phone manual test — **warm:** friend with bot receives card in bot chat; **cold:** share picker sends preview + link from sender account.
+| Step | Behavior |
+|------|----------|
+| After **Choose friend** | Warm → bot card in recipient bot chat. Cold → if `@username` known: inline **Send to {name}** opens `t.me/{username}?text=…` (preview + deep link pre-filled). Else: **Share whisper** → `t.me/share/url`. |
+| Stale button cleanup | On sender's **next text message**, `editMessageReplyMarkup` removes cold-path inline button from the last whisper handoff message. |
 
-**Manual test:** Account B has `/start`ed → Account A whispers → B sees card in bot. Account C has not → A gets share picker.
+| Step | Task | Status |
+|------|------|--------|
+| 3b.1 | `deliver_whisper()` — if `recipient_tg_user_id` and user exists in bot DB → **Path A** | ✅ |
+| 3b.2 | Path A: `sendMessage` whisper card (preview) to recipient's bot chat; confirm to sender | ✅ playtested (Simon, Jul 4 + Jul 10) |
+| 3b.3 | Path B: DM deep link + Share fallback; `remove_keyboard()` on confirmation | ✅ playtested (Fabio `dm_link`, Jul 10) |
+| 3b.4 | Lookup: map RequestUsers id → prior `/start` row; fallback to cold if unknown | ✅ |
+| 3b.5 | pytest: warm-path mock send; cold-path URL builder; path selection matrix | ✅ (86 tests incl. routing) |
+| 3b.6 | Friend display name from `users_shared` + `user_shared` merge (iOS) | ✅ Jul 10 |
+
+**Exit:** ✅ Two-phone manual test — warm: Simon receives card in bot chat; cold: Fabio sender-side `dm_link` confirmed. P1 signed off.
+
+**Deferred to 4.1:** Recipient one-tap **Add to TBR** from deep link (Simon currently needs `/start` manually).
 
 ---
 
-### Phase 3c — Share UI polish (~½ session)
+### Phase 3c — Share UI polish (~½ session) ✅ SIGNED OFF (2026-07-11)
 
 **Separation rationale:** Polling wiring and copy polish — low risk once 3a/3b behavior is correct.
 
-| Step | Task |
-|------|------|
-| 3c.1 | Post-note preview message formatting (title, note snippet, delivery path hint) |
-| 3c.2 | `callback_query` in `allowed_updates` — polling/webhook script |
-| 3c.3 | Sender confirmation copy: “Sent to *Alex*” vs “Tap Share to send via Telegram” |
-| 3c.4 | Edge: re-tap Share for cold path; expired token not shown in preview |
+| Step | Task | Status |
+|------|------|--------|
+| 3c.1 | Post-note preview: book + author + note snippet + Choose friend hint | ✅ |
+| 3c.2 | `callback_query` in `allowed_updates` — polling/webhook script | ✅ (verified in tests) |
+| 3c.3 | Sender confirmation copy (warm / cold DM / Share + cold handoff nudge) | ✅ |
+| ~~3c.4~~ | ~~Cold re-tap Share edge~~ → **Done in 3b** | ✅ |
 
-**Exit:** Full sender delivery UX on Telegram matches § Delivery model. Ready for Phase 4.1 recipient redeem.
+**Exit:** ✅ Sender-facing copy centralized in `app/whisper_share.py`; delivery logic unchanged.
 
 ---
 
-### Phase 4.1 — Recipient redeem + TBR + welcome (~1 session)
+### Phase 4.1 — Recipient redeem + TBR + next steps (~1 session) ✅ SIGNED OFF (2026-07-13)
 
-**Separation rationale:** Telegram recipient plumbing (deep link, inline callback, want-list add, welcome) is testable **without** memory tables being written. Validates friend onboarding before layering M1.7a friend-rec memory in Phase 4.2.
+**Separation rationale:** Telegram recipient plumbing (deep link, inline callback, want-list add, onboarding flag) is testable **without** memory tables being written.
 
-| Step | Task |
-|------|------|
-| 4.1.1 | Pre-router in `telegram_handlers.py`: `/start whisper_{token}` before `run_agent`; handle `callback_query` updates (extend polling `allowed_updates`) |
-| 4.1.2 | Whisper card message + inline **[Add to TBR]** — `app/whisper_share.py` |
-| 4.1.3 | Callback: `add_to_want_list` (catalog `book_id` **or** custom want row), confirm, `mark_whisper_redeemed`, **`render_welcome("whisper", …)`** from M1.68 |
-| 4.1.4 | Expired / invalid / already-redeemed token → friendly error |
-| 4.1.5 | pytest with mocked Telegram updates (card, TBR callback, welcome, errors) |
+| Step | Task | Status |
+|------|------|--------|
+| 4.1.1 | Pre-router: `/start whisper_{token}` before `run_agent`; `callback_query` handler | ✅ |
+| 4.1.2 | Whisper card + inline **[Add to TBR]** callback (`app/whisper_redeem.py`) | ✅ |
+| 4.1.3 | Redeem: want list add, `mark_whisper_redeemed`, `mark_welcome_sent`, consolidated next-step confirmation | ✅ |
+| 4.1.4 | Expired / invalid / already-redeemed → friendly error | ✅ |
+| 4.1.5 | pytest: redeem unit + mocked Telegram start/callback | ✅ |
+| 4.1.6 | Manual E2E: Simon warm + cold deep link + double-redeem block + DB spot-check | ✅ (2026-07-13) |
 
-**Exit:** Two-phone E2E — friend opens link → **Add to TBR** → book on want list → whisper welcome with discuss/find/recommend CTAs. **Memory query not required yet.**
+**Exit:** Friend opens link or warm card → **Add to TBR** → book on want list + sender note → single confirmation with next-step CTAs.
 
-**Manual test:** Account A shares via **Path B** (Phase 3b) or **Path A** warm delivery → Account B redeems → `list want books` shows title.
+**Playtest note:** Post-redeem copy uses one message (not separate `render_welcome("whisper")`). Warm card uses Telegram HTML parse mode.
 
 ---
 
@@ -472,6 +643,7 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 | 4.2.3 | Optional: `whisper_redeem_book_id` in profile for one-turn discuss/find default |
 | 4.2.4 | pytest: memory rows after redeem; `What did [name] recommend?` returns whispered title |
 | 4.2.5 | Two-phone E2E — recipient redeem → sender/recipient memory query (M1.7 demo step 7) |
+| 4.2.6 | **Read + want list footers** — unified compact “try next” hints in `app/list_display.py`; include whisper ordinals **and** Phase 4.2 capabilities (e.g. *What did [name] recommend?*, discuss saved note, mood backlog pick, find, whisper to friend); show once or on first list view — avoid repeat noise |
 
 **Exit:** M1.7a Phase 4 complete. “What did Alex recommend?” answered from `friend_recommendations`.
 
@@ -507,13 +679,14 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 - [x] **Read list:** `whisper {title} to a friend` from read shelf → same text flow (Phase 2.1 ✅).
 - [x] **Last rec:** `whisper second to a friend` → same text flow (Phase 2.1 ✅).
 - [x] **List ordinal + focus + clarifier** (Phase 2.2 ✅).
-- [ ] **Warm delivery:** Friend on bot receives whisper card in bot chat (Phase 3b).
-- [ ] **Cold delivery:** Share picker sends preview + deep link — not manual copy-paste (Phase 3b–3c).
-- [ ] Recipient: link or in-bot card → **Add to TBR** → book on want list (Phase 4.1).
-- [ ] Recipient: **welcome + next-step CTAs** (discuss / find / recommend similar) — not dead-end (Phase 4.1).
-- [ ] Invalid/expired token → friendly error (Phase 4.1).
-- [ ] pytest: whisper CRUD, multi-source resolution, delivery path selection, TBR callback, welcome after redeem.
-- [ ] Manual Telegram E2E on two test accounts (warm + cold paths).
+- [x] **Warm delivery:** Friend on bot receives whisper card in bot chat (Phase 3b — playtested Simon).
+- [x] **Cold delivery:** Deep link `/start whisper_{token}` → card → Add to TBR (Phase 4.1 — Simon Jul 13).
+- [x] Recipient: link or in-bot card → **Add to TBR** → book on want list (Phase 4.1 ✅).
+- [x] Recipient: **next-step CTAs** after redeem — single confirmation message (Phase 4.1 ✅).
+- [x] Invalid/expired/already-redeemed token → friendly error (Phase 4.1 ✅).
+- [x] pytest: whisper CRUD, delivery, TBR callback, redeem flow (`test_whisper_redeem.py` ✅).
+- [x] Manual Telegram E2E warm + cold redeem (Simon, 2026-07-13).
+- [ ] Friend memory: “What did [name] recommend?” (Phase **4.2**).
 
 ---
 
@@ -527,7 +700,7 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 | PR4 | Phase 3a — recipient context + Telegram client basics |
 | PR5 | Phase 3b — dual delivery (warm + cold) |
 | PR6 | Phase 3c — share UI polish + polling |
-| PR7 | Phase 4.1 — recipient redeem + TBR + welcome |
+| PR7 | Phase 4.1 — recipient redeem + TBR + next steps ✅ |
 | PR8 | Phase 4.2 — friend memory + discuss |
 | PR9 | Phase 5 — polish |
 
@@ -537,13 +710,16 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 
 ## Open questions
 
-1. **Transport:** webhook vs `scripts/run_telegram_polling.py` for playtest? *(Default: polling — unchanged.)*
-2. **3a′ turn order:** Recipient label **before** note (recommended) vs label at send-time only — product sign-off before Phase 3a.
-3. **`whisper_redeem_book_id`:** One-turn default for discuss/find — yes/no?
-4. **Welcome copy:** Exact whisper-flavored variant — product sign-off after Phase 4.1 E2E.
-5. **List ordinal syntax:** `#2 from want list` vs `#2 from my want list` — canonical form in help text (both work in code).
-6. **Read-list whispers:** Default copy assumes “you'll love this” — OK for DNF/abandoned titles or gate with rating?
-7. **Warm-path privacy:** Should recipient see sender note before tapping Add to TBR, or card-only preview?
+*(Superseded by § Locked product decisions and § Pending decisions — kept for traceability.)*
+
+1. ~~**Transport:**~~ → **P7 decided:** polling.
+2. ~~**3a′ turn order:**~~ → **D1 decided.**
+3. **`whisper_redeem_book_id`** → **P2** (4.1).
+4. **Welcome copy** → **P3** (4.1 E2E).
+5. **List ordinal syntax in help** → **P4**.
+6. **Read-list whispers tone** → **P5**.
+7. **Warm-path privacy** → **P6**.
+8. **Cold-path transport** → **P1** — user preference (Jul 4) vs Bot API limits; **must decide before calling 3b done** if rejecting Share button.
 
 ---
 
@@ -557,9 +733,11 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 | `app/nodes/intake.py` | Early route → `action_plan: ["whisper"]`; pending note capture |
 | `app/action_runner.py` | `_run_whisper` action handler |
 | `app/store.py` | `book_whispers`, `friend_recommendations` tables |
-| `app/telegram_handlers.py` | Pre-router: `/start whisper_*`, callbacks (recipient only) |
-| `app/telegram_client.py` | Inline keyboards, RequestUsers, callback API, **`sendMessage`** for warm path |
-| `app/onboarding.py` | Shared welcome + whisper CTAs |
+| `app/whisper_redeem.py` | Recipient redeem: deep link parse, Add to TBR callback, want list + confirmation (**Phase 4.1 ✅**) |
+| `app/telegram_format.py` | Markdown → Telegram HTML; **`send_markdown_reply`** for warm card |
+| `app/telegram_handlers.py` | Pre-router: `/start whisper_*`, TBR callback (recipient only) |
+| `app/telegram_client.py` | Inline keyboards, RequestUsers, callback API |
+| `app/onboarding.py` | Welcome variants; `mark_welcome_sent` on whisper redeem |
 
 ---
 

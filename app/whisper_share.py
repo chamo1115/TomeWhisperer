@@ -43,7 +43,15 @@ _AMBIGUOUS_FRAGMENTS = frozenset(
     {"a book", "one", "something", "anything", "some book", "book"}
 )
 
+from app.list_display import LAST_LIST_KIND_KEY, LIST_PAGE_SIZE
+
+_MAX_LIST_ORDINAL = LIST_PAGE_SIZE
+
 ListOrdinalKind = Literal["want", "read"]
+
+
+def _valid_list_ordinal(n: int) -> int | None:
+    return n if 1 <= n <= _MAX_LIST_ORDINAL else None
 
 
 @dataclass
@@ -104,8 +112,7 @@ def parse_whisper_ordinal(fragment: str) -> int | None:
     s = re.sub(r"^#", "", s)
     m = re.match(r"^number\s+(\d+)\s*$", s)
     if m:
-        n = int(m.group(1))
-        return n if 1 <= n <= 10 else None
+        return _valid_list_ordinal(int(m.group(1)))
     m = re.match(
         r"^(first|second|third|fourth|1st|2nd|3rd|4th|\d+)\s*(?:one|pick|book)?\s*$",
         s,
@@ -113,13 +120,11 @@ def parse_whisper_ordinal(fragment: str) -> int | None:
     if not m:
         m = re.match(r"^#\s*(\d+)\s*$", fragment.strip())
         if m:
-            n = int(m.group(1))
-            return n if 1 <= n <= 10 else None
+            return _valid_list_ordinal(int(m.group(1)))
         return None
     token = m.group(1)
     if token.isdigit():
-        n = int(token)
-        return n if 1 <= n <= 10 else None
+        return _valid_list_ordinal(int(token))
     return _ORDINAL_WORDS.get(token)
 
 
@@ -146,8 +151,7 @@ def parse_whisper_list_ordinal(user_msg: str) -> tuple[ListOrdinalKind, int] | N
     if ordinal is None:
         m = re.search(r"#\s*(\d+)", fragment)
         if m:
-            n = int(m.group(1))
-            ordinal = n if 1 <= n <= 10 else None
+            ordinal = _valid_list_ordinal(int(m.group(1)))
     if ordinal is None:
         return None
     return list_kind, ordinal
@@ -187,6 +191,119 @@ def whisper_sender_display_name(user: dict[str, Any], phone: str) -> str:
     if phone.startswith("tg:"):
         return "A friend"
     return phone
+
+
+def _truncate_whisper_note(note: str, *, max_words: int = 28) -> str:
+    text = (note or "").strip()
+    if not text:
+        return text
+    words = text.split()
+    if len(words) <= max_words:
+        return text
+    return " ".join(words[:max_words]).rstrip() + "…"
+
+
+def format_whisper_book_ref(title: str, author: str | None = None) -> str:
+    """Bold book reference for sender-facing Telegram copy."""
+    book = (title or "").strip() or "this book"
+    author_name = (author or "").strip()
+    if author_name and author_name != "Unknown":
+        return f"*{book}* by *{author_name}*"
+    return f"*{book}*"
+
+
+def whisper_note_saved_reply(
+    *,
+    display_title: str,
+    note: str,
+    telegram: bool,
+    display_author: str | None = None,
+) -> str:
+    book_ref = format_whisper_book_ref(display_title, display_author)
+    snippet = _truncate_whisper_note(note)
+    lines = [
+        f"**Whisper saved** for {book_ref}",
+        "",
+        "Your note:",
+        f"_{snippet}_",
+    ]
+    if telegram:
+        lines.extend(
+            [
+                "",
+                "Tap **Choose friend** below — they'll receive the book and your note.",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "_(Telegram delivery UI skipped in CLI.)_",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def whisper_sender_warm_confirmation(
+    *,
+    friend_label: str,
+    title: str,
+    author: str | None = None,
+) -> str:
+    label = (friend_label or "your friend").strip()
+    book_ref = format_whisper_book_ref(title, author)
+    return (
+        f"Sent {book_ref} to *{label}* — they'll see your whisper in their "
+        "TomeWhisperer chat."
+    )
+
+
+def whisper_sender_cold_dm_confirmation(
+    *,
+    friend_label: str,
+    title: str,
+    author: str | None = None,
+) -> str:
+    label = (friend_label or "your friend").strip()
+    book_ref = format_whisper_book_ref(title, author)
+    return (
+        f"*{label}* isn't on TomeWhisperer yet.\n\n"
+        f"Your whisper for {book_ref} is ready. "
+        f"Tap **Send to {label}** below — their chat opens with your message "
+        "pre-filled. Hit Send in that chat."
+    )
+
+
+def whisper_sender_cold_share_confirmation(
+    *,
+    friend_label: str,
+    title: str,
+    author: str | None = None,
+) -> str:
+    label = (friend_label or "your friend").strip()
+    book_ref = format_whisper_book_ref(title, author)
+    return (
+        f"*{label}* isn't on TomeWhisperer yet.\n\n"
+        f"Your whisper for {book_ref} is ready. "
+        "Tap **Share whisper** below to send it through Telegram."
+    )
+
+
+def whisper_cold_handoff_reply(*, friend_label: str) -> str:
+    label = (friend_label or "your friend").strip()
+    return f"Ready when you are — tap below to send your whisper to *{label}*."
+
+
+def whisper_cold_dm_button_text(friend_label: str) -> str:
+    """
+    Short inline button label — iOS truncates long URL button text (~13 visible chars).
+
+    Full name stays in the confirmation message (**Send to {name}**).
+    """
+    label = (friend_label or "friend").strip()
+    if len(label) > 18:
+        label = label[:15].rstrip() + "…"
+    return f"DM {label}"
 
 
 def _row_to_whisper_target(
@@ -249,6 +366,31 @@ async def _ordinal_list_target(
     idx = start + ordinal - 1
     if 0 <= idx < len(rows):
         return _row_to_whisper_target(rows[idx], source=source)
+    return None
+
+
+async def _ordinal_from_list_context(
+    store: Store,
+    phone: str,
+    ordinal: int,
+) -> WhisperTarget | None:
+    """Resolve bare `#N` / `number N` using the last list the user viewed."""
+    user = await store.get_or_create_user(phone)
+    profile = user.get("profile_json") or {}
+    last_kind = profile.get(LAST_LIST_KIND_KEY)
+
+    kinds: list[ListOrdinalKind] = []
+    if last_kind == "read":
+        kinds = ["read", "want"]
+    elif last_kind == "want":
+        kinds = ["want", "read"]
+    else:
+        kinds = ["read", "want"]
+
+    for kind in kinds:
+        target = await _ordinal_list_target(store, phone, kind, ordinal)
+        if target:
+            return target
     return None
 
 
@@ -414,7 +556,14 @@ async def resolve_whisper_target(
 
     ordinal = parse_whisper_ordinal(fragment)
     if ordinal is not None:
-        return await _ordinal_last_rec_target(store, phone, ordinal)
+        from_list = await _ordinal_from_list_context(store, phone, ordinal)
+        if from_list:
+            return from_list
+        from_last = await _ordinal_last_rec_target(store, phone, ordinal)
+        if from_last:
+            return from_last
+        # Ordinal-shaped fragment but out of range — never treat as a literal title.
+        return None
 
     title = fragment.strip().strip("\"'")
     if not title or title.lower() in _AMBIGUOUS_FRAGMENTS:

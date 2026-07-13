@@ -89,14 +89,25 @@ DISCUSS_PHRASES = (
 def looks_like_new_rec_request(user_msg: str) -> bool:
     """User wants fresh picks — not Q&A about the last recommendation."""
     from app.discuss_utils import refers_to_prior_recommendation
-    from app.taste import wants_rec_from_reading_history
+    from app.memory_retrieve import looks_like_backlog_rec_request, looks_like_vague_rec_request
+    from app.taste import _looks_like_list_display, wants_rec_from_reading_history
 
     from app.discuss_utils import looks_like_alternate_rec_request, looks_like_refined_rec_request
+
+    from app.memory_retrieve import looks_like_memory_discuss_query
+
+    if _looks_like_list_display(user_msg.lower().strip()):
+        return False
+
+    if looks_like_memory_discuss_query(user_msg):
+        return False
 
     if (
         wants_rec_from_reading_history(user_msg)
         or looks_like_alternate_rec_request(user_msg)
         or looks_like_refined_rec_request(user_msg)
+        or looks_like_backlog_rec_request(user_msg)
+        or looks_like_vague_rec_request(user_msg)
     ):
         return True
 

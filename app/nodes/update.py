@@ -17,4 +17,6 @@ async def update_node(state: AgentState) -> AgentState:
     out: AgentState = {**state, "bot_reply": bot_reply, **observability}
     if state.get("reply_parse_mode"):
         out["reply_parse_mode"] = state["reply_parse_mode"]
+    if state.get("reply_markup"):
+        out["reply_markup"] = state["reply_markup"]
     return out

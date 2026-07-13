@@ -217,6 +217,7 @@ class Store:
             await self._migrate_books_ol_enrichment(conn)
             await self._migrate_reading_events(conn)
             await self._migrate_book_whispers(conn)
+            await self._migrate_book_whispers_recipient(conn)
             await self._migrate_friend_recommendations(conn)
             await conn.commit()
 
@@ -278,7 +279,8 @@ class Store:
                 created_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 redeemed_at TEXT,
-                redeemed_by_user_id TEXT
+                redeemed_by_user_id TEXT,
+                recipient_tg_user_id TEXT
             )
             """
         )
@@ -291,6 +293,19 @@ class Store:
             ON book_whispers (expires_at)
             """
         )
+
+    async def _migrate_book_whispers_recipient(self, conn: aiosqlite.Connection) -> None:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='book_whispers'"
+        )
+        if not await cur.fetchone():
+            return
+        cur = await conn.execute("PRAGMA table_info(book_whispers)")
+        columns = {row[1] for row in await cur.fetchall()}
+        if "recipient_tg_user_id" not in columns:
+            await conn.execute(
+                "ALTER TABLE book_whispers ADD COLUMN recipient_tg_user_id TEXT"
+            )
 
     async def _migrate_friend_recommendations(self, conn: aiosqlite.Connection) -> None:
         cur = await conn.execute(
@@ -521,6 +536,14 @@ class Store:
             )
             await conn.commit()
             return {"phone": phone, "created_at": datetime.utcnow().isoformat(), "profile_json": {}}
+
+    async def user_exists(self, phone: str) -> bool:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT 1 FROM users WHERE phone = ?",
+                (phone,),
+            )
+            return await cur.fetchone() is not None
 
     async def update_profile(self, phone: str, profile: dict[str, Any]) -> None:
         async with self.connection() as conn:
@@ -1163,6 +1186,9 @@ class Store:
             "expires_at": row["expires_at"],
             "redeemed_at": row["redeemed_at"],
             "redeemed_by_user_id": row["redeemed_by_user_id"],
+            "recipient_tg_user_id": row["recipient_tg_user_id"]
+            if "recipient_tg_user_id" in row.keys()
+            else None,
         }
 
     async def create_book_whisper(
@@ -1178,6 +1204,7 @@ class Store:
         custom_title: str | None = None,
         custom_author: str | None = None,
         created_at: str | None = None,
+        recipient_tg_user_id: str | None = None,
     ) -> dict[str, Any]:
         ts = created_at or datetime.utcnow().isoformat()
         async with self.connection() as conn:
@@ -1186,9 +1213,10 @@ class Store:
                 INSERT INTO book_whispers (
                     whisper_token, sender_user_id, sender_display_name,
                     book_id, custom_title, custom_author,
-                    source, sender_note, created_at, expires_at
+                    source, sender_note, created_at, expires_at,
+                    recipient_tg_user_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     whisper_token,
@@ -1201,6 +1229,7 @@ class Store:
                     sender_note.strip(),
                     ts,
                     expires_at,
+                    recipient_tg_user_id,
                 ),
             )
             await conn.commit()
@@ -1253,6 +1282,27 @@ class Store:
             )
             await conn.commit()
         return await self.get_book_whisper_by_token(whisper_token)
+
+    async def update_book_whisper_recipient(
+        self,
+        whisper_token: str,
+        recipient_tg_user_id: str,
+    ) -> dict[str, Any] | None:
+        token = whisper_token.strip()
+        recipient = recipient_tg_user_id.strip()
+        if not token or not recipient:
+            return None
+        async with self.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE book_whispers
+                SET recipient_tg_user_id = ?
+                WHERE whisper_token = ?
+                """,
+                (recipient, token),
+            )
+            await conn.commit()
+        return await self.get_book_whisper_by_token(token)
 
     async def count_reading_events(self, phone: str) -> int:
         async with self.connection() as conn:

@@ -13,6 +13,11 @@ def test_read_list_still_resolves_read():
 
 def test_list_my_want_list_is_list_not_backlog_rec():
     assert looks_like_list_request("list my want list")
+    from app.intent_utils import looks_like_rec_request
+    from app.memory_retrieve import looks_like_backlog_rec_request
+
+    assert not looks_like_rec_request("list my want list")
+    assert not looks_like_backlog_rec_request("list my want list")
 
 
 def test_pick_from_want_list_is_not_list_display():

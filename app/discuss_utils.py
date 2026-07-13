@@ -101,7 +101,6 @@ DISCUSS_QUESTION_SIGNALS = (
     "compare",
     "difference between",
     "worth reading",
-    "should i read",
     "why did you",
     "why do you",
     "why would you",
@@ -115,6 +114,9 @@ DISCUSS_QUESTION_SIGNALS = (
     "reading profile",
     "align with my",
     "makes you think",
+    "make me think",
+    "reflect on",
+    "reflect",
     "think i'll like",
     "think i will like",
     "what about",
@@ -223,11 +225,16 @@ def looks_like_rec_refinement_request(user_msg: str) -> bool:
             r"\b(recommend(?:ation)?s?|suggest(?:ion)?s?|more options|more picks|more books|give me)\b",
             lower,
         )
+        or (
+            "adjust" in lower
+            and re.search(r"\b(?:recommend(?:ation)?|pick|suggestion|rec)\b", lower)
+        )
     )
     if not wants_new_picks:
         return False
 
     tweak_markers = (
+        "adjust",
         "more ",
         "less ",
         "different",
@@ -250,6 +257,13 @@ def looks_like_rec_refinement_request(user_msg: str) -> bool:
         "same vein",
         "closer to",
         "similar to",
+        "short",
+        "shorter",
+        "longer",
+        "light",
+        "lighter",
+        "educative",
+        "educational",
     )
     return any(m in lower for m in tweak_markers)
 
@@ -328,8 +342,14 @@ def looks_like_alternate_rec_request(user_msg: str) -> bool:
     """User is asking for different/new books (often after rejecting a prior pick)."""
     import re
 
+    from app.memory_retrieve import looks_like_compare_backlog_query, looks_like_memory_discuss_query
+
     lower = user_msg.strip().lower()
     if not lower:
+        return False
+    if looks_like_compare_backlog_query(user_msg) or looks_like_memory_discuss_query(user_msg):
+        return False
+    if lower.startswith("compare"):
         return False
 
     # "Other books like this one" is a new rec — even though it references the current pick.
@@ -469,6 +489,9 @@ def looks_like_discuss_continuation_question(user_msg: str) -> bool:
         "what might i not like",
         "hook me",
         "engaging read",
+        "reflect on",
+        "make me reflect",
+        "make me think",
     )
     if any(s in lower for s in continuation_signals):
         return True
@@ -562,6 +585,11 @@ async def should_route_to_discuss(
     """
     Stay on discuss across multi-turn Q&A until the user explicitly asks for another route.
     """
+    from app.pending_whisper import get_pending_whisper
+
+    if await get_pending_whisper(store, phone):
+        return False
+
     from app.find_book_context import load_find_book_session, parse_discuss_pick_ordinal
     from app.find_book_utils import looks_like_find_book_request
     from app.intent_utils import looks_like_rec_request
@@ -920,10 +948,15 @@ def redirect_discuss_to_recommend_topic(
     return a rec_want topic for catalog search instead.
     """
     from app.find_book_context import parse_discuss_pick_ordinal
+    from app.memory_retrieve import looks_like_memory_discuss_query
 
     if parse_discuss_pick_ordinal(user_msg):
         return None
     if looks_like_named_title_discuss(user_msg):
+        return None
+    if looks_like_discuss_content(user_msg):
+        return None
+    if looks_like_memory_discuss_query(user_msg):
         return None
 
     topic = extract_named_book_for_search(user_msg)
@@ -941,7 +974,13 @@ def apply_discuss_override(
 ) -> list[str]:
     """Force discuss-only when user is clearly continuing the last recommendation thread."""
     from app.compound_actions import looks_like_compound_log_and_recommend
+    from app.intent_utils import looks_like_rec_request
     from app.list_utils import looks_like_list_request
+
+    if looks_like_rec_request(user_msg):
+        if "recommend" not in actions:
+            actions = ["recommend", *actions]
+        return [a for a in actions if a != "discuss"] or ["recommend"]
 
     if looks_like_compound_log_and_recommend(user_msg):
         merged = set(actions or [])

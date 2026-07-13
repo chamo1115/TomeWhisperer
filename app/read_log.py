@@ -120,6 +120,32 @@ def strip_read_log_sentiment_tail(clause: str) -> str:
     return _READ_SENTIMENT_COMMA_TAIL.sub("", (clause or "").strip()).strip()
 
 
+# Contrast / in-progress tails after a finished-book clause — not additional finished reads.
+_READ_LOG_CONTRAST_TAIL = re.compile(
+    r"\.\s+(?:"
+    r"the rest\b.+"
+    r"|(?:everything|the others?)\s+(?:else\s+)?(?:i\s+)?(?:have\s+)?not\b.+"
+    r"|(?:i\s+)?(?:have\s+)?not\s+read\b.+"
+    r"|(?:i\s+'m|i am)\s+(?:currently\s+|in the process of\s+)?reading\b.+"
+    r")",
+    re.I | re.DOTALL,
+)
+
+
+def strip_read_log_contrast_tail(clause: str) -> str:
+    """
+    Drop contrast tails like 'The rest I have not read' or 'I am reading Morning Star'.
+    Keeps only the finished-book portion for title extraction.
+    """
+    text = (clause or "").strip()
+    if not text:
+        return ""
+    match = _READ_LOG_CONTRAST_TAIL.search(text)
+    if match and match.start() > 0:
+        text = text[: match.start()]
+    return text.strip().rstrip(".,;—–-?! ")
+
+
 def _looks_like_discuss_read_question(user_msg: str) -> bool:
     """Questions about saved or recommended books — not read-log statements."""
     lower = normalize_read_log_text(user_msg).lower()
@@ -244,6 +270,10 @@ def looks_like_chat_single_log_read(user_msg: str) -> bool:
     if _looks_like_discuss_read_question(text):
         return False
     if not message_mentions_read_log(text):
+        return False
+    from app.multi_book_log import looks_like_multi_book_log
+
+    if looks_like_multi_book_log(text, {}):
         return False
     return infer_finished_title(text) is not None
 

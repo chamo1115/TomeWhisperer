@@ -47,6 +47,7 @@ class AgentState(TypedDict, total=False):
     rerank_locked: bool
     recall_candidates: list[dict[str, Any]]
     reply_parse_mode: str | None
+    reply_markup: dict[str, Any] | None
     recommend_mode: str | None
     backlog_candidates: list[dict[str, Any]]
     backlog_llm_out: Any | None
