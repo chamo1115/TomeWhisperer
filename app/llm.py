@@ -327,6 +327,7 @@ async def discuss_recommendations(
     recommended_books: list[dict[str, Any]],
     *,
     read_books: list[dict[str, Any]] | None = None,
+    read_context_section: str | None = None,
     discuss_intent: str | None = None,
 ) -> tuple[DiscussOut | None, bool]:
     if not recommended_books:
@@ -337,6 +338,7 @@ async def discuss_recommendations(
         conversation_context,
         recommended_books,
         read_books=read_books,
+        read_context_section=read_context_section,
         discuss_intent=discuss_intent,
     )
     return await parse_with_retry(get_discuss_system(discuss_intent), prompt, DiscussOut)
@@ -348,6 +350,7 @@ def _discuss_books_prompt(
     recommended_books: list[dict[str, Any]],
     *,
     read_books: list[dict[str, Any]] | None = None,
+    read_context_section: str | None = None,
     discuss_intent: str | None = None,
 ) -> str:
     books_text = "\n".join(
@@ -356,8 +359,8 @@ def _discuss_books_prompt(
         f"  Description: {(b.get('description') or 'No description in catalog.')[:900]}"
         for b in recommended_books
     )
-    read_section = ""
-    if read_books:
+    read_section = read_context_section or ""
+    if not read_section and read_books:
         read_lines = [
             f"- {b['title']} by {b.get('author') or 'unknown'}" for b in read_books[:25]
         ]
@@ -393,6 +396,22 @@ def _discuss_books_prompt(
         memory_section += (
             "\nCompare the listed want-list titles side by side using their notes and catalog blurbs."
         )
+    if discuss_intent == "justify_prior":
+        memory_section = (
+            "\n\nJUSTIFY MODE: Answer about the ONE recommended pick only. "
+            "Use read history as evidence — do NOT dump or list their read list. "
+            "Name 1–2 read titles with a specific connection. "
+            "Use the exact pick title from Recommended books above."
+        )
+    has_no_catalog_only = any(
+        "(No catalog entry on file" in (b.get("description") or "")
+        for b in recommended_books
+    )
+    if has_no_catalog_only and discuss_intent == "memory_query":
+        memory_section += (
+            "\nThis title is not in the catalog — use the saved note only; "
+            "do not invent catalog blurbs or plot."
+        )
     return (
         f"{conversation_context}\n\n"
         f"Recommended books:\n{books_text}"
@@ -408,6 +427,7 @@ async def discuss_recommendations_stream(
     recommended_books: list[dict[str, Any]],
     *,
     read_books: list[dict[str, Any]] | None = None,
+    read_context_section: str | None = None,
     discuss_intent: str | None = None,
 ) -> AsyncIterator[str]:
     """Stream a plain-text discuss reply (for CLI)."""
@@ -420,6 +440,7 @@ async def discuss_recommendations_stream(
         conversation_context,
         recommended_books,
         read_books=read_books,
+        read_context_section=read_context_section,
         discuss_intent=discuss_intent,
     )
     async for token in stream_ollama_tokens(

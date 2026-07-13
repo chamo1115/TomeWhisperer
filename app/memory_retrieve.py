@@ -38,6 +38,19 @@ _CATALOG_DISCOVERY_PHRASES = (
     "from the catalog",
     "from your catalog",
     "in the catalog",
+    "not in my catalog",
+    "not in the catalog",
+    "not in catalog",
+    "outside the catalog",
+    "outside catalog",
+    "not my backlog",
+    "not my tbr",
+    "not my want list",
+    "not from my backlog",
+    "not from my tbr",
+    "not from my want",
+    "catalog not my backlog",
+    "from the catalog not",
 )
 
 _ANCHOR_REC_PATTERNS = (
@@ -80,6 +93,12 @@ def looks_like_explicit_catalog_request(user_msg: str) -> bool:
     lower = user_msg.lower().strip()
     if not lower:
         return False
+    if re.search(
+        r"\bnot\s+in\s+my\s+(?:backlog|tbr|want(?:\s+list)?|catalog)\b", lower
+    ):
+        return True
+    if re.search(r"\bnot\s+from\s+my\s+(?:backlog|tbr|want)\b", lower):
+        return True
     if any(p in lower for p in _CATALOG_DISCOVERY_PHRASES):
         return True
     if any(pat.search(user_msg) for pat in _ANCHOR_REC_PATTERNS):
@@ -118,6 +137,12 @@ def looks_like_backlog_rec_request(user_msg: str) -> bool:
 
     lower = user_msg.lower().strip()
     if not lower:
+        return False
+    if re.search(
+        r"\bnot\s+in\s+my\s+(?:backlog|tbr|want(?:\s+list)?|catalog)\b", lower
+    ):
+        return False
+    if re.search(r"\bnot\s+from\s+my\s+(?:backlog|tbr|want)\b", lower):
         return False
     if _looks_like_list_display(lower):
         return False
@@ -833,6 +858,233 @@ def build_evidence_bundle(
     elif friend_note:
         lines.append(f"Friend recommended: {friend_note}")
     return lines
+
+
+READ_CONTEXT_FOR_DISCUSS_LIMIT = 15
+READ_CONTEXT_JUSTIFY_LIMIT = 5
+READ_NOTE_DISCUSS_CAP = 400
+READ_CATALOG_DISCUSS_CAP = 300
+
+_INCOMPLETE_READ_NOTE_MARKERS = (
+    "not finished",
+    "dnf",
+    "didn't finish",
+    "did not finish",
+    "forced myself",
+    "stopped reading",
+)
+
+
+def _read_row_has_discuss_signal(row: dict[str, Any]) -> bool:
+    return bool((row.get("read_note") or "").strip()) or row.get("rating") is not None
+
+
+def _read_note_suggests_incomplete(row: dict[str, Any]) -> bool:
+    note = (row.get("read_note") or "").lower()
+    return any(m in note for m in _INCOMPLETE_READ_NOTE_MARKERS)
+
+
+def _evidence_tokens(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9']+", (text or "").lower())
+    return {w for w in words if len(w) >= 4}
+
+
+def pick_read_evidence_rows(
+    read_rows: list[dict[str, Any]],
+    *,
+    pick: dict[str, Any] | None = None,
+    want_title_keys: set[str] | None = None,
+    limit: int = 4,
+) -> list[dict[str, Any]]:
+    """Choose diverse, thematic read rows for justify — not the same default every time."""
+    from app.list_match_utils import normalize_title_key
+
+    want_keys = want_title_keys or set()
+    eligible: list[dict[str, Any]] = []
+    for row in read_rows:
+        title = (row.get("title") or "").strip()
+        if not title:
+            continue
+        if normalize_title_key(title) in want_keys:
+            continue
+        if not _read_row_has_discuss_signal(row):
+            continue
+        if _read_note_suggests_incomplete(row):
+            continue
+        eligible.append(row)
+
+    if not eligible:
+        return read_rows[:limit]
+
+    if pick is None:
+        return _spread_read_sample(eligible, limit)
+
+    pick_text = " ".join(
+        str(pick.get(k) or "")
+        for k in ("title", "author", "description", "genres")
+    )
+    pick_toks = _evidence_tokens(pick_text)
+
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for row in eligible:
+        note = (row.get("read_note") or "")
+        row_text = f"{row.get('title', '')} {note} {row.get('author', '')}"
+        overlap = len(pick_toks & _evidence_tokens(row_text))
+        rating = float(row.get("rating") or 0)
+        scored.append((overlap + rating * 0.15, row))
+    scored.sort(key=lambda item: (-item[0], item[1].get("title") or ""))
+
+    chosen: list[dict[str, Any]] = []
+    seen_authors: set[str] = set()
+    for _, row in scored:
+        author = ((row.get("author") or "").split(",")[0]).strip().lower()
+        if author in seen_authors and len(chosen) >= 2:
+            continue
+        chosen.append(row)
+        if author:
+            seen_authors.add(author)
+        if len(chosen) >= limit:
+            break
+    if len(chosen) < limit:
+        for _, row in scored:
+            if row not in chosen:
+                chosen.append(row)
+            if len(chosen) >= limit:
+                break
+    return chosen
+
+
+def _spread_read_sample(rows: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    if len(rows) <= limit:
+        return rows
+    n = len(rows)
+    indices = sorted({0, n // 4, n // 2, (3 * n) // 4, n - 1})
+    step = max(1, n // limit)
+    for i in range(0, n, step):
+        indices.append(i)
+    out: list[dict[str, Any]] = []
+    for idx in sorted(set(indices)):
+        if idx < n and rows[idx] not in out:
+            out.append(rows[idx])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def format_want_list_guard_section(want_rows: list[dict[str, Any]]) -> str:
+    """Warn the LLM not to treat TBR titles as finished reads."""
+    titles = [(r.get("title") or "").strip() for r in want_rows if (r.get("title") or "").strip()]
+    if not titles:
+        return ""
+    lines = [f"- *{t}*" for t in titles[:30]]
+    return (
+        "\n\nWant list / TBR only (NOT finished — never say the user read, finished, "
+        "enjoyed, or \"did for you\" with these):\n"
+        + "\n".join(lines)
+    )
+
+
+def format_read_row_for_discuss(
+    row: dict[str, Any],
+    *,
+    catalog_blurb: str = "",
+) -> str:
+    """One read-list row for discuss prompts (note + rating + optional catalog)."""
+    title = row.get("title") or "Unknown"
+    author = row.get("author") or "unknown"
+    parts = [f"- *{title}* by {author}"]
+    rating = row.get("rating")
+    if rating is not None:
+        parts.append(f"  Rating: {rating}/5")
+    note = (row.get("read_note") or "").strip()
+    if note:
+        parts.append(f"  Read note: {note[:READ_NOTE_DISCUSS_CAP]}")
+    blurb = catalog_blurb.strip()
+    if blurb:
+        parts.append(f"  Catalog: {blurb[:READ_CATALOG_DISCUSS_CAP]}")
+    return "\n".join(parts)
+
+
+async def build_read_context_lines_for_discuss(
+    store: Store,
+    phone: str,
+    *,
+    limit: int = READ_CONTEXT_FOR_DISCUSS_LIMIT,
+    pick: dict[str, Any] | None = None,
+    discuss_intent: str | None = None,
+) -> list[str]:
+    """Read rows with notes/ratings; justify mode uses thematic, diverse evidence."""
+    from app.list_match_utils import normalize_title_key
+
+    rows = await store.get_read_list(phone)
+    want_rows = await store.get_want_list(phone)
+    want_keys = {normalize_title_key(r.get("title") or "") for r in want_rows if r.get("title")}
+
+    if discuss_intent == "justify_prior":
+        selected = pick_read_evidence_rows(
+            rows,
+            pick=pick,
+            want_title_keys=want_keys,
+            limit=min(limit, READ_CONTEXT_JUSTIFY_LIMIT),
+        )
+    else:
+        with_signal = [
+            r
+            for r in rows
+            if _read_row_has_discuss_signal(r) and not _read_note_suggests_incomplete(r)
+        ]
+        without_signal = [r for r in rows if r not in with_signal]
+        selected = _spread_read_sample(with_signal, min(limit, 10))
+        if len(selected) < limit:
+            selected.extend(without_signal[: limit - len(selected)])
+
+    lines: list[str] = []
+    for row in selected:
+        blurb = ""
+        book_id = row.get("id")
+        if book_id is not None and int(book_id) > 0:
+            full = await store.get_book_by_id(int(book_id))
+            if full:
+                blurb = (full.get("description") or full.get("llm_pitch_snippet") or "").strip()
+        lines.append(format_read_row_for_discuss(row, catalog_blurb=blurb))
+    return lines
+
+
+def format_read_context_section(
+    lines: list[str],
+    *,
+    discuss_intent: str | None = None,
+) -> str:
+    if not lines:
+        return ""
+    header = "Books they've read (use notes + catalog to explain fit — do not recommend new titles)"
+    if discuss_intent == "justify_prior":
+        header = (
+            "Finished reads with notes (cite 1–2 of THESE as evidence — vary your picks; "
+            "do not default to Crime and Punishment unless it is the best thematic match)"
+        )
+    return f"\n\n{header}:\n" + "\n".join(lines)
+
+
+async def build_read_context_section_for_discuss(
+    store: Store,
+    phone: str,
+    *,
+    limit: int = READ_CONTEXT_FOR_DISCUSS_LIMIT,
+    pick: dict[str, Any] | None = None,
+    discuss_intent: str | None = None,
+) -> str:
+    want_rows = await store.get_want_list(phone)
+    lines = await build_read_context_lines_for_discuss(
+        store,
+        phone,
+        limit=limit,
+        pick=pick,
+        discuss_intent=discuss_intent,
+    )
+    section = format_read_context_section(lines, discuss_intent=discuss_intent)
+    guard = format_want_list_guard_section(want_rows)
+    return section + guard
 
 
 async def fetch_read_memory_context(

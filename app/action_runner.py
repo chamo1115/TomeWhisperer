@@ -611,11 +611,21 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         stream.start_reply()
         parts: list[str] = []
         read_books = state.get("read_list") or await store.get_read_list(phone)
+        want_rows = await store.get_want_list(phone)
+        from app.memory_retrieve import build_read_context_section_for_discuss
+
+        read_context_section = await build_read_context_section_for_discuss(
+            store,
+            phone,
+            pick=books[0] if books else None,
+            discuss_intent=discuss_intent,
+        )
         async for token in discuss_recommendations_stream(
             state["user_msg"],
             state.get("conversation_context", ""),
             books,
             read_books=read_books,
+            read_context_section=read_context_section,
             discuss_intent=discuss_intent,
         ):
             stream.write(token)
@@ -626,7 +636,8 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
 
         await record_discuss_focus(store, phone, books, state["user_msg"])
         guarded, triggered = apply_discuss_guard(
-            reply, books, read_list=read_books, user_msg=state["user_msg"],
+            reply, books, read_list=read_books, want_list=want_rows,
+            user_msg=state["user_msg"],
             discuss_intent=discuss_intent,
         )
         if discuss_intent == "memory_query":
@@ -642,11 +653,21 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         return guarded, False
 
     read_books = state.get("read_list") or await store.get_read_list(phone)
+    want_rows = await store.get_want_list(phone)
+    from app.memory_retrieve import build_read_context_section_for_discuss
+
+    read_context_section = await build_read_context_section_for_discuss(
+        store,
+        phone,
+        pick=books[0] if books else None,
+        discuss_intent=discuss_intent,
+    )
     discuss_out, _ = await discuss_recommendations(
         state["user_msg"],
         state.get("conversation_context", ""),
         books,
         read_books=read_books,
+        read_context_section=read_context_section,
         discuss_intent=discuss_intent,
     )
     if discuss_out:
@@ -655,7 +676,8 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
 
         await record_discuss_focus(store, phone, books, state["user_msg"])
         guarded, triggered = apply_discuss_guard(
-            reply, books, read_list=read_books, user_msg=state["user_msg"],
+            reply, books, read_list=read_books, want_list=want_rows,
+            user_msg=state["user_msg"],
             discuss_intent=discuss_intent,
         )
         if discuss_intent == "memory_query":

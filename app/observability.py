@@ -282,16 +282,56 @@ def discuss_reply_recommends_read_books(
     return False
 
 
+def discuss_reply_cites_want_as_finished(
+    reply: str,
+    want_list: list[dict[str, Any]],
+    read_list: list[dict[str, Any]],
+) -> str | None:
+    """Detect when discuss treats a TBR title as a finished read."""
+    if not want_list or not reply.strip():
+        return None
+    from app.list_match_utils import normalize_title_key, title_matches_query
+
+    read_keys = {normalize_title_key(r.get("title") or "") for r in read_list if r.get("title")}
+    lower = reply.lower()
+    past_cues = (
+        "did for you",
+        "you enjoyed",
+        "you read",
+        "you finished",
+        "you loved",
+        "tore through",
+        "as you did with",
+        "like you did with",
+    )
+    for row in want_list:
+        title = (row.get("title") or "").strip()
+        if not title or len(title) < 4:
+            continue
+        if normalize_title_key(title) in read_keys:
+            continue
+        if not title_matches_query(title, reply) and title.lower() not in lower:
+            continue
+        if any(cue in lower for cue in past_cues):
+            return (
+                f"*{title}* is still on your want list — I don't have it logged as a finished read. "
+                "I can explain why it's saved, or connect it to books you've actually finished."
+            )
+    return None
+
+
 def apply_discuss_guard(
     reply: str,
     allowed_books: list[dict[str, Any]],
     *,
     read_list: list[dict[str, Any]] | None = None,
+    want_list: list[dict[str, Any]] | None = None,
     user_msg: str = "",
     discuss_intent: str = "",
 ) -> tuple[str, bool]:
     """Replace reply when discuss invented titles or behaved like a rec list."""
     read_list = read_list or []
+    want_list = want_list or []
 
     from app.list_match_utils import title_matches_query
     from app.memory_retrieve import looks_like_memory_discuss_query
@@ -299,7 +339,11 @@ def apply_discuss_guard(
     if discuss_intent in ("memory_query", "compare_backlog", "friend_rec_query"):
         return reply, False
 
-    skip_read_guard = looks_like_memory_discuss_query(user_msg)
+    from app.discuss_utils import looks_like_justify_prior_pick
+
+    skip_read_guard = discuss_intent == "justify_prior" or looks_like_justify_prior_pick(
+        user_msg
+    ) or looks_like_memory_discuss_query(user_msg)
     skip_foreign_guard = skip_read_guard
     if user_msg.strip():
         from app.find_book_context import parse_discuss_pick_ordinal
@@ -353,6 +397,10 @@ def apply_discuss_guard(
             "the catalog for unread titles.",
             True,
         )
+
+    want_as_read = discuss_reply_cites_want_as_finished(reply, want_list, read_list)
+    if want_as_read:
+        return want_as_read, True
 
     if not skip_read_guard and discuss_reply_recommends_read_books(reply, read_list):
         return (

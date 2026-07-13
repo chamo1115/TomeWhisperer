@@ -2,7 +2,7 @@
 
 Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite only; Ollama `qwen2.5:14b` for planner and recommend/discuss.
 
-**Last updated:** 2026-07-13 — **M1.696 Phase 4.1 ✅ signed off** (Jul 13 Simon playtest). **Next:** M1.696 **4.2** → Phase 5 polish → M1.67 *(optional)* → **M1.7** video playtest.
+**Last updated:** 2026-07-13 — **M1.696 Phase 4.2 ✅ signed off** (friend memory + list footers). **Next:** **M1.7a Phase 5.1** (discuss synthesis) → M1.696 Phase 5 polish → M1.67 *(optional)* → **M1.7** video playtest.
 
 ---
 
@@ -549,10 +549,10 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | **M1.68 — Reading memory ingestion** | **✅ Complete** | **P1.9** Phases 1–9: welcome, messy paste, chat notes, whisper API | Paste messy lists; notes in DB | [M1_68_ONBOARDING.md](./M1_68_ONBOARDING.md) |
 | **M1.68b — Goodreads CSV** | **Deferred** | Convenience import for minority cohort | CSV export → read/want + reviews | [M1_68b_GOODREADS_IMPORT.md](./M1_68b_GOODREADS_IMPORT.md); post-M1.7 or on demand |
 | **M1.67 — Oracle Cloud deploy** | **Optional (pre-playtest)** | Always Free ARM VM: Ollama + polling + systemd; sync `.env` + `tomewhisperer.db` | 24/7 Telegram when dev laptop off — **or** coordinate polling windows on Mac | [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
-| **M1.7a — Reading memory first** | **Phases 1–3 ✅ paused** | **D21** — backlog-first rec, `reading_events`, memory discuss shipped on Telegram | “What next?” from **your backlog**, cites notes; DNF/compare discuss | [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md); Phase 4 resumes via **M1.696** |
+| **M1.7a — Reading memory first** | **Phases 1–4 ✅ · 5.1 active** | **D21** — backlog-first rec, friend memory, memory discuss; **5.1** discuss synthesis | Backlog decisions + friend rec; richer discuss next | [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) · [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) |
 | **M1.7c — Lazy book enrichment** | **Deferred (post–M1.7a)** | Unknown/custom titles → OL metadata queue → catalog profile for future evidence | Custom want titles get blurbs over time | Retention signal or metadata gap blocks backlog quality |
 | **M1.69 — `find_book` + acquisition v0** | **✅ Shipped (frozen)** | **P2.1a** + **D20** — on-demand deep links only | “Help me find *X*” → Libby + Kindle + … | No new investment unless users request |
-| **M1.696 — Whisper (Telegram social share)** | **4.1 ✅ → 4.2 next** | **LangGraph route** — Phases **1–2.2 ✅**, **3a ✅**, **3b ✅**, **3c ✅**, **4.1 ✅** → **4.2**; whisper from read/want/rec + memory event | Friend rec stored; “what did X recommend?” after **4.2** | [M1_696_WHISPER.md](./M1_696_WHISPER.md) § 2026-07-13 checkpoint |
+| **M1.696 — Whisper (Telegram social share)** | **4.2 ✅ → 5.1 next** | Phases **1–4.2 ✅**; whisper + friend memory + list footers | Friend rec queryable; discuss synthesis next | [M1_696_WHISPER.md](./M1_696_WHISPER.md) |
 | **M1.7 — Friend playtest** | Planned (**after M1.68 + M1.7a 1–3 + M1.696**; M1.67 optional) | Telegram (polling on Mac or VM), 20–50 users; **memory hypothesis** interview script | Import → backlog decision → memory discuss → whisper | “Would you be upset if history disappeared?” majority yes |
 | **M1.7b — Backlog decision surface** | **Deferred (post–M1.7)** | Structured backlog UX: Telegram formatted cards + inline buttons; optional Mini App / web board later | “You have N unread — pick one” with tap-to-choose; compare top 3 | Playtest asks for visual backlog; builds on M1.7a engine only |
 | **M1.7d — Reading memory timeline & search** | **Deferred (post–M1.7)** | User-facing browse/search over `reading_events` + notes — rich memory cards (date, source, context) | “Show my reading year” · “Why did I love X?” with full context | Retention validates + users ask for history view unprompted; **GPT synthesis 2026-06** |
@@ -1287,8 +1287,9 @@ User B opens the whisper (in-bot or via deep link), sees a **whisper card**, one
 | **3b** | Dual delivery (warm in-bot + cold share path) | Manual warm + cold ✅ (2026-07-10) |
 | **3c** | Share UI polish + polling callbacks | — ✅ |
 | **4.1** | Recipient deep link → TBR → next-step confirmation (Telegram) | Manual E2E ✅ (2026-07-13) |
-| **4.2** | Friend memory writes + “what did [name] recommend?” discuss + list footers | **G7** |
-| 5 | Polish + M1.7 demo gate | E1 regression optional |
+| **4.2** | Friend memory writes + “what did [name] recommend?” discuss + list footers | **G7** ✅ (interim: `test_whisper_memory.py`) |
+| **5.1** | **M1.7a discuss synthesis** — rich read context + prompt rebalance + cross-book reasoning | [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) |
+| 5 | Whisper polish + M1.7 demo gate | E1 regression optional |
 
 **Research gates 🔬** ([RESEARCH_GATES.md](../research/RESEARCH_GATES.md) · **E7** · `whisper_gold.json`): **G5** before 2.1 ✅ · **G6** after 2.2 ✅ · **G7** after 4.2 · **G4** (E6) before M1.7. **M1.7a:** G1–G2 ✅ · G3 ⬜ E2 TBD.
 
@@ -1803,9 +1804,10 @@ User sends photo(s) of bookshelf (vertical spines)
 
 ## Next step (start here)
 
-**Immediate:** **M1.696** Phase **4.2** → Phase 5 → **M1.67** *(optional)* → **M1.7** video playtest.
+**Immediate:** **M1.7a Phase 5.1** (discuss synthesis A→B→C) → **M1.696** Phase 5 polish → **M1.67** *(optional)* → **M1.7** video playtest.
 
-1. **M1.696:** Whisper friend memory + discuss — [M1_696_WHISPER.md](./M1_696_WHISPER.md) ← **active** (4.1 ✅)
+1. **M1.7a Phase 5.1:** Discuss synthesis — [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) ← **active**
+2. **M1.696:** Phase 5 polish — [M1_696_WHISPER.md](./M1_696_WHISPER.md) (4.2 ✅)
 2. **M1.67:** Oracle deploy *(optional)* — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) · quick ref [DEPLOY_ORACLE.md](./DEPLOY_ORACLE.md)
 3. **M1.7:** friend playtest — [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md)
 4. **Post-playtest (pull by signal):** M1.7b · **M1.7d** · **M1.696 v0.2** · M1.9 / M1.68b · M1.65 · M1.75d · **M2.6** — only if retention validates; see § Post-playtest idea backlog
@@ -1816,9 +1818,9 @@ User sends photo(s) of bookshelf (vertical spines)
 
 > **Where we are (2026-07-02):** M1 + M1.5 + M1.75 + **M1.6** + **M1.75f** + **M1.6f** + **M1.69** + **M1.68** ✅ + **M1.7a Phases 1–3** ✅. **Product refocus:** reading memory / **decision support** (D21).
 >
-> **You are here:** **M1.696 Whisper** ([M1_696_WHISPER.md](./M1_696_WHISPER.md)) — **Phase 4.1 ✅ signed off 2026-07-13** (Simon warm + cold redeem). Phases **1–4.1 ✅** on branch `m696-whisper-phases-1-2` (uncommitted). **Next:** **4.2** (friend memory + list footers) → Phase 5 → **M1.67** *(optional)* → **M1.7** video playtest.
+> **You are here:** **M1.7a Phase 5.1 Discuss synthesis** ([M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md)) — **M1.696 Phase 4.2 ✅** on `m696-whisper-phases-1-2`. **Next:** Phase A (unified discuss evidence) → B → C → M1.696 Phase 5 → **M1.7** video playtest.
 >
-> **Key files:** `app/onboarding.py`, `app/memory_retrieve.py` (new), `app/paste_import.py`, `scripts/verify_m168_phase89.py`, `docs/M1_67_ORACLE_DEPLOY.md`, `docs/M1_7a_MEMORY_FIRST.md`.
+> **Key files:** `app/llm.py` (`_discuss_books_prompt`), `app/memory_retrieve.py`, `app/prompts.py`, `app/discuss_utils.py`, `docs/M1_7a_DISCUSS_SYNTHESIS.md`.
 >
 > **Deferred:** Goodreads CSV → **M1.68b**; lazy enrichment → **M1.7c**; bookshelf photo → **M1.9**; backlog decision UI → **M1.7b**; memory timeline → **M1.7d**; whisper sender outbox → **M1.696 v0.2**; proactive nudges → **M2.6**. Catalog retrieve = fallback tier. GPT synthesis backlog → § Post-playtest idea backlog.
 >

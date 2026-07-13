@@ -4,7 +4,20 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-DiscussIntent = Literal["last_rec", "memory_query", "compare_backlog", "friend_rec_query"]
+DiscussIntent = Literal[
+    "last_rec", "memory_query", "compare_backlog", "friend_rec_query", "justify_prior"
+]
+
+
+def _normalize_apostrophes(text: str) -> str:
+    """Normalize curly quotes so routing patterns match Telegram input."""
+    return (
+        (text or "")
+        .replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+    )
 
 # Referring to a pick the bot just made — not asking for a new list.
 PRIOR_REC_REFERENCE_PHRASES = (
@@ -318,12 +331,18 @@ _READ_HISTORY_FOR_JUSTIFY = (
 
 def _justify_prior_pick_patterns(user_msg: str) -> tuple[bool, bool]:
     """Pattern-only check — safe to call from memory routing (no cross-module recursion)."""
-    lower = (user_msg or "").strip().lower()
+    import re
+
+    lower = _normalize_apostrophes(user_msg).strip().lower()
     if not lower:
         return False, False
     has_justify = any(s in lower for s in _JUSTIFY_PRIOR_SIGNALS) or (
         "explain" in lower and any(s in lower for s in _READ_HISTORY_FOR_JUSTIFY)
     )
+    if not has_justify and re.search(r"\bwhy\s+do\s+you\s+think\b", lower) and re.search(
+        r"\blike\b", lower
+    ):
+        has_justify = True
     uses_read_history = any(s in lower for s in _READ_HISTORY_FOR_JUSTIFY)
     return has_justify, uses_read_history
 
@@ -764,7 +783,7 @@ def classify_discuss_intent(user_msg: str) -> DiscussIntent:
     if looks_like_friend_rec_query(user_msg):
         return "friend_rec_query"
     if looks_like_justify_prior_pick(user_msg):
-        return "last_rec"
+        return "justify_prior"
     if parse_discuss_pick_ordinal(user_msg):
         return "last_rec"
     if looks_like_memory_discuss_query(user_msg):
@@ -790,9 +809,13 @@ async def list_row_to_discuss_book(
     if book_id is not None and int(book_id) > 0:
         full = await store.get_book_by_id(int(book_id))
         if full:
-            desc = (full.get("description") or full.get("llm_pitch_snippet") or "")[:650]
+            desc = (full.get("description") or full.get("llm_pitch_snippet") or "").strip()[:650]
             if memory_block:
-                desc = f"{memory_block}\n\nCatalog: {desc}"
+                desc = (
+                    f"{memory_block}\n\nCatalog: {desc}"
+                    if desc
+                    else memory_block
+                )
             return {
                 "id": full["id"],
                 "title": full["title"],
@@ -801,7 +824,14 @@ async def list_row_to_discuss_book(
                 "genres": full.get("genres") or "",
             }
 
-    desc = memory_block or "Saved on your list — no notes yet."
+    no_catalog_note = (
+        "(No catalog entry on file — answer from the saved note only; "
+        "do not invent catalog blurbs or plot details.)"
+    )
+    if memory_block:
+        desc = f"{memory_block}\n\n{no_catalog_note}"
+    else:
+        desc = f"Saved on your list — no notes yet.\n\n{no_catalog_note}"
     return {
         "id": book_id if book_id is not None else -1,
         "title": row.get("title") or "Unknown",
@@ -842,17 +872,33 @@ async def resolve_discuss_books(
     if looks_like_justify_prior_pick(user_msg) and last_rec_books:
         from app.find_book_context import load_find_book_session
 
+        if ordinal is not None:
+            idx = ordinal - 1
+            if 0 <= idx < len(last_rec_books):
+                return [last_rec_books[idx]]
+
         session = await load_find_book_session(store, phone)
         focus = (session.get("focus_title") or "").strip()
         if focus:
             for book in last_rec_books:
                 if title_matches_query(focus, book.get("title") or ""):
                     return [book]
+
+        want = await store.get_want_list(phone)
+        read = await store.get_read_list(phone)
+        named_row = match_list_book_in_message(user_msg, want)
+        if named_row is None:
+            named_row = match_list_book_in_message(user_msg, read)
+        if named_row:
+            for book in last_rec_books:
+                if title_matches_query(named_row.get("title") or "", book.get("title") or ""):
+                    return [book]
+
         import re
 
         if re.search(r"\b(?:this|that|it)\b", user_msg, re.I):
             return [last_rec_books[0]]
-        return last_rec_books
+        return [last_rec_books[0]]
 
     want = await store.get_want_list(phone)
     read = await store.get_read_list(phone)

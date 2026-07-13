@@ -12,7 +12,8 @@ pytest tests/test_retrieve_pipeline.py tests/test_rec_dedupe.py tests/test_golde
   tests/test_p0.py tests/test_e2e.py tests/test_find_book.py tests/test_find_book_context.py \
   tests/test_rec_query_decompose.py tests/test_recommend_notes.py tests/test_reranker.py \
   tests/test_onboarding_import.py tests/test_onboarding.py tests/test_list_display.py tests/test_chat_cli_input.py tests/test_read_note_store.py tests/test_read_note_capture.py tests/test_welcome_routing.py \
-  tests/test_memory_recommend.py tests/test_paste_import_continuation.py tests/test_list_utils.py tests/test_discuss_guard.py tests/test_telegram_format.py -q
+  tests/test_memory_recommend.py tests/test_paste_import_continuation.py tests/test_list_utils.py tests/test_discuss_guard.py tests/test_telegram_format.py \
+  tests/test_whisper_memory.py tests/test_memory_query_routing.py -q
 ```
 
 **CLI routing smoke (Suite 1 heuristics, no Ollama):**
@@ -49,6 +50,8 @@ Use this table for end-to-end replays. Each row links to `TW-REG-###` cases belo
 | **M1.7a P1** — Backlog-first rec + Telegram fixes | Split-paste continuation, HTML welcome, list/discuss/compound routing | 119–127 | **Suite 8** |
 | **M1.7a P2** — `reading_events` | Dual-write on log/import; event history in discuss | 128–129 | — |
 | **M1.7a P3** — Memory-aware discuss | Saved-list Q&A, compare, DNF reflection, discuss guards | 130–139 | **Suite 9** |
+| **M1.696 P4.2** — Friend memory + list footers | Friend rec on redeem, memory queries, routing, list footers | 140–151 | **Suite 10** |
+| **M1.7a P5.1** — Discuss synthesis | Rich read context in discuss, prompt rebalance, cross-book reasoning | (TBD) | **Suite 11** (after Phase A) |
 | **M1.67** — Oracle deploy | 24/7 Telegram; systemd; VM smoke | — | [M1_67_ORACLE_DEPLOY.md](../docs/M1_67_ORACLE_DEPLOY.md) |
 | **M1.68b** — Goodreads CSV | Deferred convenience import | — | — |
 | **M1.68 gate** — Cross-milestone regression | Must not break after import work | R1–R8 (below) | Suite 4 step 4H–4I; **Suite 7** |
@@ -1988,6 +1991,186 @@ Telegram playtest `tg:5988752925`. **Suite 9** replays Phase 3 after Phase 2 `re
 | **user_input** | `Why did I save The Art of War?` |
 | **routing_decision** | Matches want row `Art of War`; discuss from note |
 | **automated_test** | `test_art_of_war_title_matches_with_leading_the` |
+
+---
+
+## Category K — M1.696 Phase 4.2 friend memory + list footers (2026-07-13)
+
+Telegram playtest `tg:5988752925`. **Suite 10** replays friend memory, list footers, and routing fixes from Phase 4.2 playtest.
+
+### Suite 10 — M1.696 Phase 4.2 smoke
+
+**Setup:** Seeded friend whispers (Simon/Elena) or live whisper redeem; read + want lists populated; restart polling.
+
+| Step | User says | Expected route | Pass criteria |
+|------|-----------|----------------|---------------|
+| 10A | `list my TBR` | `list` | Want list + **Actions** + **Browse Memory** footer on page 1 |
+| 10B | `list read books` | `list` | Read list + same footer block |
+| 10C | `What did Simon recommend?` | `discuss` | Titles from `friend_recommendations` + friend notes |
+| 10D | `why did I save #N?` (friend-whispered want row) | `discuss` | Attributes to **friend** — not “you noted…” |
+| 10E | `Tell me more about Klara and the Sun` (on want list) | `discuss` | Discuss saved book — **not** catalog `recommend` |
+| 10F | `why did I save klara and the sun?` | `discuss` | Memory query — **not** batch `add_want` |
+| 10G | `Compare East of Eden to Material World` | `discuss` | `compare_backlog`; uses both saved titles |
+| 10H | After backlog rec: `Given my previous read books why do you think I'll like this?` | `discuss` | Justify prior pick — **deferred quality** to M1.7a Phase 5.1 |
+
+**Automated guards:** `tests/test_whisper_memory.py`, `tests/test_memory_query_routing.py`, `tests/test_memory_discuss.py`, `tests/test_list_display.py`
+
+**Note:** `Compare #1 to #3` is **not** supported — use title compare only (footer documents title form).
+
+---
+
+### TW-REG-140 — Friend memory rows after whisper redeem
+
+| Field | Value |
+|-------|-------|
+| **category** | Whisper · M1.696 Phase 4.2 |
+| **source** | Phase 4.2 implementation; `tests/test_whisper_memory.py` |
+| **status** | `fixed` |
+| **user_input** | Recipient taps **Add to TBR** on whisper card |
+| **agent_outputs** | Row in `friend_recommendations`; `reading_events` with `recommended_by_friend` |
+| **automated_test** | `test_redeem_writes_friend_recommendation_and_event` |
+
+---
+
+### TW-REG-141 — `What did [name] recommend?` friend-rec discuss
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · friend memory |
+| **source** | Telegram playtest 2026-07-13; M1.7 demo Act 9.2 |
+| **status** | `fixed` |
+| **user_input** | `What did Simon recommend?` |
+| **routing_decision** | `discuss`; `friend_rec_query` intent |
+| **bot_response** | Whispered titles + friend notes from memory — not catalog rec |
+| **automated_test** | `test_resolve_discuss_books_friend_rec_query`, `test_friend_rec_query_detection` |
+
+---
+
+### TW-REG-142 — Friend name resolution from profile / whisper row
+
+| Field | Value |
+|-------|-------|
+| **category** | Memory · friend rec |
+| **source** | Playtest bug — “What did Simon recommend?” returned empty |
+| **status** | `fixed` |
+| **observed_failure** | `resolve_sender_display_name` received profile dict instead of user → always “A friend” |
+| **automated_test** | `test_resolve_sender_display_name_from_user_profile`, `test_resolve_sender_display_name_falls_back_to_whisper` |
+
+---
+
+### TW-REG-143 — Friend whisper note attributed to friend, not user
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · attribution |
+| **source** | Telegram playtest 2026-07-13 |
+| **status** | `fixed` |
+| **user_input** | `why did I save the Kite Runner?` (friend whisper on want list) |
+| **observed_failure** | Reply said “you noted…” instead of friend name |
+| **automated_test** | `test_apply_friend_whisper_attribution_rewrites_you_noted` |
+
+---
+
+### TW-REG-144 — `why did I save [title]` must not trigger batch add_want
+
+| Field | Value |
+|-------|-------|
+| **category** | Routing · memory vs want |
+| **source** | Playtest bug — Klara query created bogus want rows |
+| **status** | `fixed` |
+| **user_input** | `why did I save klara and the sun?` |
+| **routing_decision** | `discuss` — not `add_want` |
+| **automated_test** | `test_why_did_i_save_klara_not_batch_add_want` |
+
+---
+
+### TW-REG-145 — Saved-book discuss before catalog recommend
+
+| Field | Value |
+|-------|-------|
+| **category** | Routing · discuss vs rec |
+| **source** | Telegram playtest 2026-07-13 |
+| **status** | `fixed` |
+| **user_input** | `Tell me more about Klara and the Sun. Why is this a good next book for me?` |
+| **routing_decision** | `discuss` / `memory_query` — not `recommend` |
+| **automated_test** | `test_tell_me_more_about_saved_book_routes_to_discuss_not_rec` |
+
+---
+
+### TW-REG-146 — List footers show Actions / Browse Memory
+
+| Field | Value |
+|-------|-------|
+| **category** | List · UX |
+| **source** | Phase 4.2.6; Telegram playtest 2026-07-13 |
+| **status** | `fixed` |
+| **user_input** | `list my TBR` / `list read books` |
+| **bot_response** | Footer includes **Actions** (whisper, backlog rec, discuss, find) and **Browse Memory** (friend rec, why saved, compare titles) |
+| **observed_failure** | `list_try_next_*_shown` profile flags suppressed footer before fix; later changed to always show on page 1 |
+| **automated_test** | `test_format_paginated_list_try_next_footer` |
+
+---
+
+### TW-REG-147 — List TBR RecursionError (memory ↔ justify guard cycle)
+
+| Field | Value |
+|-------|-------|
+| **category** | Routing · crash |
+| **source** | Telegram playtest 2026-07-13 |
+| **status** | `fixed` |
+| **user_input** | `list my TBR` |
+| **observed_failure** | `RecursionError`: `looks_like_memory_discuss_query` ↔ `looks_like_justify_prior_pick` ↔ `looks_like_alternate_rec_request` |
+| **automated_test** | `test_list_tbr_does_not_recursion_error` |
+
+---
+
+### TW-REG-148 — Compare bare titles in list footer (ordinal compare unsupported)
+
+| Field | Value |
+|-------|-------|
+| **category** | List · UX · compare |
+| **source** | Phase 4.2.6 footer copy |
+| **status** | `fixed` (title form); `open` (ordinal `#N to #M`) |
+| **user_input** | Footer shows `Compare [title A] to [title B]`; `Compare #1 to #3` does not resolve |
+| **automated_test** | `test_classify_discuss_intent_compare_bare_titles`; manual only for ordinal |
+
+---
+
+### TW-REG-149 — Justify prior pick with read-history phrasing
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · last rec |
+| **source** | Telegram edge case 2026-07-13 |
+| **status** | `guard` (routing partial); **quality deferred** to M1.7a Phase 5.1 |
+| **user_input** | `Given my previous read books why do you think I'll like this?` |
+| **routing_decision** | Should be `discuss` / `last_rec` with read notes + catalog synthesis |
+| **automated_test** | `test_justify_prior_pick_with_read_history_routes_to_last_rec` |
+
+---
+
+### TW-REG-150 — Intake discuss before rec for memory-shaped queries
+
+| Field | Value |
+|-------|-------|
+| **category** | Routing · intake order |
+| **source** | Phase 4.2 routing hardening |
+| **status** | `fixed` |
+| **observed_failure** | `looks_like_rec_request` won over memory discuss on saved-book queries |
+| **automated_test** | `tests/test_memory_query_routing.py`, `tests/test_playtest_routing.py` |
+
+---
+
+### TW-REG-151 — Already-on-want redeem still records friend memory
+
+| Field | Value |
+|-------|-------|
+| **category** | Whisper · memory |
+| **source** | Phase 4.2.1 |
+| **status** | `fixed` |
+| **user_input** | Redeem whisper for title already on want list |
+| **agent_outputs** | `friend_recommendations` row still written |
+| **automated_test** | `test_redeem_already_want_still_records_friend_memory` |
 
 ---
 

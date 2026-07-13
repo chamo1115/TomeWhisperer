@@ -1,10 +1,10 @@
 # M1.7a — Reading Memory First — implementation plan
 
-**Last updated:** 2026-07-13 — Phases 1–3 ✅ shipped and playtest-validated on Telegram. **M1.696 Phase 4.1 ✅** (recipient TBR). **Active:** M1.696 **Phase 4.2** (friend memory + discuss).
+**Last updated:** 2026-07-13 — Phases 1–3 ✅ · **M1.696 Phase 4.1 ✅** · **Phase 4.2 ✅** (friend memory + list footers). **Active:** **M1.7a Phase 5.1 Discuss synthesis** ([M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md)).
 
-**Status:** ⏸ **Phase 4 in progress via M1.696** — **4.1 ✅** (recipient TBR on redeem). **Next:** M1.696 **4.2** (friend_recommendations + “what did X recommend?”). Phases 5–6 after Whisper.
+**Status:** Phase **4 ✅** complete via M1.696. **Next:** Phase **5.1** (discuss synthesis A→B→C) → M1.696 Phase 5 polish → M1.7 playtest.
 
-**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.7a (D21); builds on **M1.68** (import + notes); Phase 4 continues in **M1.696**; reframes **M1.7** playtest hypothesis.
+**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.7a; builds on **M1.68** (import + notes); Phase 4 in **M1.696**; Phase 5.1 = conversation quality; reframes **M1.7** playtest hypothesis.
 
 **Prerequisite milestones:** M1.68 ✅ · **M1.696 Whisper** ← active (local Telegram polling) · **M1.67** (24/7 Telegram — optional, pre-playtest).
 
@@ -356,20 +356,34 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ---
 
-### Phase 4 — Whisper as memory (align M1.696) 🟡
+### Phase 4 — Whisper as memory (align M1.696) ✅
 
-> **Status:** **4.1 ✅** (M1.696 Jul 13) — recipient Add to TBR, want list + `added_to_tbr` events, `mark_welcome_sent`. **4.2 ⬜** — `friend_recommendations` + friend-rec discuss.
+> **Status:** **4.2 ✅** (2026-07-13) — `friend_recommendations` + friend-rec discuss + list footers. See [M1_696_WHISPER.md](./M1_696_WHISPER.md) Phase 4.2.
 
 | Step | Task | M1.696 phase | Status |
 |------|------|--------------|--------|
 | 4.1 | Want list add on “Add to TBR” from whisper | **4.1** | ✅ |
-| 4.2 | On redeem: insert `friend_recommendations` + `reading_events` (`recommended_by_friend`) | **4.2** | ⬜ |
+| 4.2 | On redeem: insert `friend_recommendations` + `reading_events` (`recommended_by_friend`) | **4.2** | ✅ |
 | 4.3 | `want_note` or event_text = whisper message | **4.2** | ✅ (via 4.1 want_note) |
-| 4.4 | Discuss query “what did [name] recommend” — `list_friend_recs()` | **4.2** | ⬜ |
-| 4.5 | Tests + TW-REG | **4.2** | ⬜ |
-| 4.6 | Read/want list footers with friend-rec hints | **4.2.6** | ⬜ |
+| 4.4 | Discuss query “what did [name] recommend” — `list_friend_recs()` | **4.2** | ✅ |
+| 4.5 | Tests + TW-REG (140–151, Suite 10) | **4.2** | ✅ |
+| 4.6 | Read/want list footers (Actions / Browse Memory) | **4.2.6** | ✅ |
 
 **Depends on:** M1.696 Phase 4.1 ✅ — redeem callback live.
+
+---
+
+### Phase 5.1 — Discuss synthesis (conversation quality) ← **ACTIVE**
+
+> **Status:** **Next** — personal memory-first discuss across all routes. Full plan: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
+
+| Phase | Deliverable | Effort |
+|-------|-------------|--------|
+| **A** | Rich read context (notes/ratings/catalog) in discuss payload; backlog picks always include catalog when available | ~1–1.5 sessions |
+| **B** | Prompt rebalance — synthesis vs why-saved; justify-prior addendum on `last_rec` | ~0.5 session |
+| **C** | Cross-book reasoning — connect pick ↔ read titles by theme/tone | ~1 session |
+
+**Exit:** Discuss/justify answers synthesize notes + catalog + read history — survey “knows my library” magic. **Suite 10** green.
 
 ---
 
@@ -560,13 +574,13 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 |-------|-----------|-------|
 | 1 | **M1.68** ✅ (Phases 1–9) | Memory **capture** |
 | 2 | **M1.7a** Phases 1–3 ✅ | Backlog rec + events + memory discuss — **paused** |
-| 3 | **M1.696** Whisper ← **active** | **4.2** completes M1.7a whisper memory; **4.1** = recipient onboarding |
+| 3 | **M1.696** Whisper | **4.2 ✅** — friend memory complete; **5.1** discuss synthesis active |
 | 4 | **M1.67** Oracle deploy *(optional)* | 24/7 Telegram — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
 | 5 | **M1.7** playtest | Memory hypothesis |
 | 6 | **M1.7c** lazy enrichment | Post-retention optional |
 | 7 | M1.65, M1.75d, M2 | Only after retention signal |
 
-**Effort estimate:** M1.7a Phases 1–3 ✅ done. Phase 4 ties to **M1.696 Phase 4.2** (~½–1 session). Phase 5 optional.
+**Effort estimate:** M1.7a Phases 1–4 ✅ done. **Phase 5.1** discuss synthesis (~2.5–3 sessions). Legacy Phase 5 (mood filters) remains optional stretch.
 
 ---
 
@@ -591,7 +605,8 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 - [ ] M1.7 demo script (revised) passes on CLI + Telegram *(after M1.696)*
 - [x] `pytest -q` green
 - [x] Roadmap + REGRESSION_CASES updated
-- [ ] Whisper friend-rec memory (`friend_recommendations`) — **M1.696 Phase 4.2**
+- [x] Whisper friend-rec memory (`friend_recommendations`) — **M1.696 Phase 4.2 ✅**
+- [ ] Discuss synthesis (notes + catalog + read history) — **M1.7a Phase 5.1**
 
 ---
 

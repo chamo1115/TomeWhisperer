@@ -9,6 +9,7 @@ from app.discuss_utils import (
     looks_like_saved_book_discuss_query,
 )
 from app.intent_utils import looks_like_add_want_request, looks_like_rec_request
+from app.list_utils import looks_like_list_request
 from app.memory_retrieve import apply_friend_whisper_attribution, looks_like_memory_discuss_query
 from app.want_list_log import extract_want_titles_from_message, looks_like_batch_add_want
 
@@ -41,7 +42,45 @@ def test_justify_prior_pick_with_read_history_routes_to_last_rec():
     msg = "Given my previous read books why do you think I'll like this?"
     assert looks_like_justify_prior_pick(msg)
     assert not looks_like_memory_discuss_query(msg)
-    assert classify_discuss_intent(msg) == "last_rec"
+    assert classify_discuss_intent(msg) == "justify_prior"
+
+
+def test_justify_with_curly_apostrophe_and_ordinal():
+    msg = "Given my previous read books why do you think I\u2019ll like #3?"
+    assert looks_like_justify_prior_pick(msg)
+    assert not looks_like_list_request(msg)
+    assert classify_discuss_intent(msg) == "justify_prior"
+
+
+def test_recommend_not_in_catalog_is_catalog_discovery():
+    from app.memory_retrieve import (
+        infer_recommend_mode,
+        looks_like_explicit_catalog_request,
+    )
+
+    msg = "Recommend reads not in my catalog"
+    assert looks_like_explicit_catalog_request(msg)
+    assert infer_recommend_mode(msg, want_count=19, actions=["recommend"]) == "catalog"
+
+
+def test_recommend_not_in_backlog_is_catalog_not_backlog():
+    from app.memory_retrieve import (
+        infer_recommend_mode,
+        looks_like_backlog_rec_request,
+        looks_like_explicit_catalog_request,
+    )
+
+    msg = "Recommend books not in my backlog"
+    assert looks_like_explicit_catalog_request(msg)
+    assert not looks_like_backlog_rec_request(msg)
+    assert infer_recommend_mode(msg, want_count=19, actions=["recommend"]) == "catalog"
+
+
+def test_list_utils_does_not_steal_justify_query():
+    from app.list_utils import looks_like_list_request
+
+    msg = "Given my previous read books why do you think I'll like Project Hail Mary?"
+    assert not looks_like_list_request(msg)
 
 
 def test_list_tbr_does_not_recursion_error():

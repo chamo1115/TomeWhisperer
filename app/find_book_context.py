@@ -125,6 +125,18 @@ def reconcile_backlog_stream_picks(
     return merged if merged else parsed
 
 
+def _backlog_pick_description(note: str, blurb: str) -> str:
+    note = note.strip()
+    blurb = blurb.strip()
+    if note and blurb:
+        return f"Your note: {note}\n\nCatalog: {blurb[:650]}"
+    if note:
+        return f"Your note: {note}"
+    if blurb:
+        return blurb[:650]
+    return "Saved on your want list."
+
+
 def backlog_picks_to_discuss_books(picks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Normalize backlog picks (catalog or custom) for discuss prompts."""
     books: list[dict[str, Any]] = []
@@ -133,7 +145,7 @@ def backlog_picks_to_discuss_books(picks: list[dict[str, Any]]) -> list[dict[str
         synthetic_id = int(book_id) if book_id is not None else -i
         note = (pick.get("want_note") or "").strip()
         blurb = (pick.get("catalog_blurb") or "").strip()
-        description = blurb or note or "Saved on your want list."
+        description = _backlog_pick_description(note, blurb)
         books.append(
             {
                 "id": synthetic_id,

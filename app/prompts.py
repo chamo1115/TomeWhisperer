@@ -360,6 +360,22 @@ COMPARE MODE: The user wants a side-by-side comparison of want-list titles using
 Highlight differences in tone, length, subject, and what their notes reveal about why each is saved.
 """
 
+JUSTIFY_PRIOR_ADDENDUM = """
+JUSTIFY MODE: The user wants a persuasive case for ONE recommended pick using their read history as evidence.
+- Answer about the single book in "Recommended books" — do NOT list or summarize their read list.
+- Name 1–2 specific titles from "Finished reads with notes" and connect theme, tone, or pacing using read notes.
+- Vary your read references — pick the best thematic match; do not default to Crime and Punishment every time.
+- NEVER cite a title from "Want list / TBR only" as something the user read, finished, enjoyed, or "did for you".
+- Use the exact recommended title (and author) from the Recommended books block — not a series nickname alone.
+- If the description mentions a series name (e.g. "The Sandman"), you may mention it once but lead with the pick title.
+- Write 3–5 sentences: pick substance + personal fit argument. Do not recommend new titles.
+"""
+
+NO_CATALOG_MEMORY_NOTE = """
+When the description says "(No catalog entry on file", use ONLY the saved note — never invent catalog blurbs,
+plot, or "catalog description" language.
+"""
+
 FRIEND_REC_DISCUSS_ADDENDUM = """
 FRIEND REC MODE: The user is asking what a friend recommended to them via whisper.
 - List each title your friend recommended, including their note when present.
@@ -373,8 +389,10 @@ def get_discuss_system(discuss_intent: str | None = None) -> str:
     base = DISCUSS_SYSTEM.replace("{capabilities}", bot_capabilities_block())
     if discuss_intent == "friend_rec_query":
         return base + FRIEND_REC_DISCUSS_ADDENDUM
+    if discuss_intent == "justify_prior":
+        return base + JUSTIFY_PRIOR_ADDENDUM
     if discuss_intent == "memory_query":
-        return base + MEMORY_DISCUSS_ADDENDUM
+        return base + MEMORY_DISCUSS_ADDENDUM + NO_CATALOG_MEMORY_NOTE
     if discuss_intent == "compare_backlog":
         return base + MEMORY_DISCUSS_ADDENDUM + MEMORY_COMPARE_ADDENDUM
     return base
@@ -384,8 +402,10 @@ def get_discuss_stream_system(discuss_intent: str | None = None) -> str:
     base = DISCUSS_STREAM_SYSTEM.replace("{capabilities}", bot_capabilities_block())
     if discuss_intent == "friend_rec_query":
         return base + FRIEND_REC_DISCUSS_ADDENDUM
+    if discuss_intent == "justify_prior":
+        return base + JUSTIFY_PRIOR_ADDENDUM
     if discuss_intent == "memory_query":
-        return base + MEMORY_DISCUSS_ADDENDUM
+        return base + MEMORY_DISCUSS_ADDENDUM + NO_CATALOG_MEMORY_NOTE
     if discuss_intent == "compare_backlog":
         return base + MEMORY_DISCUSS_ADDENDUM + MEMORY_COMPARE_ADDENDUM
     return base

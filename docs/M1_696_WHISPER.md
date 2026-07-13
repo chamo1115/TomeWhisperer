@@ -1,10 +1,45 @@
 # M1.696 — Whisper (Telegram social share)
 
-**Status:** Phase **4.1 ✅ signed off** (2026-07-13 playtest) — Phases **1, 2.1, 2.2, 3a, 3b, 3c, 4.1 ✅** · **Next:** **4.2** (friend memory + discuss) → Phase 5 polish → M1.7 playtest.
+**Status:** Phase **4.2 ✅ signed off** (2026-07-13 playtest) — Phases **1, 2.1, 2.2, 3a, 3b, 3c, 4.1, 4.2 ✅** · **Next:** **M1.7a Phase 5.1** (discuss synthesis) → Phase 5 polish → M1.7 playtest.
 
-**Last updated:** 2026-07-13 — Phase 4.1 manual sign-off (Simon warm + cold deep link); post-redeem copy + HTML formatting polish.
+**Last updated:** 2026-07-13 — Phase 4.2 playtest (friend memory, list footers, routing fixes); push to `m696-whisper-phases-1-2`.
 
 **Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.696, D15 (onboarding), D21 (reading memory). **M1.7a:** whisper must persist `friend_recommendations` + `reading_events` — see [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) Phase 4.
+
+---
+
+## Session checkpoint — 2026-07-13 (Phase 4.2 sign-off)
+
+**Branch:** `m696-whisper-phases-1-2` (**pushed**).
+
+**Runtime:** `python scripts/run_telegram_polling.py` on Mac · bot `@TomeWhispererBot` · DB `data/tomewhisperer.db`.
+
+**Playtest account:** Sender `tg:5988752925` (Aurelio).
+
+| Test | Result |
+|------|--------|
+| **Friend memory write** on whisper redeem | ✅ `friend_recommendations` + `recommended_by_friend` events |
+| **`What did Simon recommend?`** | ✅ Returns whispered titles + friend notes |
+| **`why did I save #N?`** on friend-whispered book | ✅ Attributes to friend — not “you noted…” |
+| **List footers** — `list my TBR` / `list read books` | ✅ Actions + Browse Memory on page 1 |
+| **Routing** — Klara misroute, discuss before rec | ✅ Fixed |
+| **Recursion fix** — list TBR after justify guard | ✅ No `RecursionError` |
+
+**Automated gate:** `pytest tests/test_whisper_memory.py tests/test_memory_query_routing.py tests/test_memory_discuss.py tests/test_list_display.py -q`
+
+**Next:** [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) Phase A → B → C.
+
+**Resume checklist:**
+
+```
+[x] Phase 4.2 — friend memory + discuss + list footers
+[x] git commit + push 4.2
+[ ] M1.7a Phase 5.1 Phase A — unified evidence in discuss
+[ ] Phase B — prompt rebalance
+[ ] Phase C — cross-book reasoning
+[ ] M1.696 Phase 5 — whisper polish
+[ ] M1.7 video playtest
+```
 
 ---
 
@@ -113,14 +148,11 @@
 
 ### Remaining before M1.7 playtest ⬜
 
-**Phase 4.2 — Friend memory (next):**
+**M1.7a Phase 5.1 — Discuss synthesis (next):** [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) — Phases A→B→C for conversation quality.
 
-- On redeem: `friend_recommendations` + `reading_events` (`recommended_by_friend`); “What did [name] recommend?” discuss.
-- Read/want list footers (4.2.6) — compact “try next” hints incl. friend-rec query.
+**M1.696 Phase 5 — Polish + M1.7 demo gate (not started).**
 
-**Phase 5 — Polish + M1.7 demo gate (not started).**
-
-**Playtest prep (parallel):** Personal shelf OL enrichment via `scripts/ingest_shelf_ol.py` for video demo quality (optional; OL fetch may need VPN).
+**Playtest prep (parallel):** Personal shelf OL enrichment via `scripts/ingest_shelf_ol.py` (optional).
 
 ### Open product / API decision
 
@@ -632,22 +664,24 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 
 ---
 
-### Phase 4.2 — Friend memory + discuss (M1.7a Phase 4) (~½–1 session)
+### Phase 4.2 — Friend memory + discuss (M1.7a Phase 4) ✅ SIGNED OFF (2026-07-13)
 
 **Separation rationale:** Memory writes and discuss fetchers are **additive hooks** on the Phase 4.1 redeem callback — same transaction, separate PR so recipient UX can ship first.
 
-| Step | Task |
-|------|------|
-| 4.2.1 | On redeem: insert **`friend_recommendations`** + append **`reading_events`** (`recommended_by_friend`) — `app/store.py` / whisper handler |
-| 4.2.2 | `list_friend_recs(from_friend)` + discuss context wiring — `app/memory_retrieve.py`, `app/discuss_utils.py` / `action_runner` |
-| 4.2.3 | Optional: `whisper_redeem_book_id` in profile for one-turn discuss/find default |
-| 4.2.4 | pytest: memory rows after redeem; `What did [name] recommend?` returns whispered title |
-| 4.2.5 | Two-phone E2E — recipient redeem → sender/recipient memory query (M1.7 demo step 7) |
-| 4.2.6 | **Read + want list footers** — unified compact “try next” hints in `app/list_display.py`; include whisper ordinals **and** Phase 4.2 capabilities (e.g. *What did [name] recommend?*, discuss saved note, mood backlog pick, find, whisper to friend); show once or on first list view — avoid repeat noise |
+| Step | Task | Status |
+|------|------|--------|
+| 4.2.1 | On redeem: insert **`friend_recommendations`** + append **`reading_events`** (`recommended_by_friend`) | ✅ |
+| 4.2.2 | `list_friend_recs(from_friend)` + discuss context wiring | ✅ |
+| 4.2.3 | Optional: `whisper_redeem_book_id` in profile for one-turn discuss/find default | ✅ |
+| 4.2.4 | pytest: memory rows after redeem; `What did [name] recommend?` returns whispered title | ✅ |
+| 4.2.5 | Two-phone E2E — recipient redeem → memory query (M1.7 demo step 9.2) | ✅ |
+| 4.2.6 | **Read + want list footers** — Actions / Browse Memory hints on page 1 | ✅ |
 
 **Exit:** M1.7a Phase 4 complete. “What did Alex recommend?” answered from `friend_recommendations`.
 
-**Research:** **G7** must pass — E7 friend-memory scenarios + `tests/test_whisper_memory.py`.
+**Research:** **G7** — interim gate **`tests/test_whisper_memory.py`** ✅; full E7 eval script deferred.
+
+**Follow-on:** Conversation quality → [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 
 ### Phase 5 — Polish + playtest gate (½ session)
 
@@ -686,7 +720,7 @@ Whisper row created (token in dev log). **No delivery UI yet.**
 - [x] Invalid/expired/already-redeemed token → friendly error (Phase 4.1 ✅).
 - [x] pytest: whisper CRUD, delivery, TBR callback, redeem flow (`test_whisper_redeem.py` ✅).
 - [x] Manual Telegram E2E warm + cold redeem (Simon, 2026-07-13).
-- [ ] Friend memory: “What did [name] recommend?” (Phase **4.2**).
+- [x] Friend memory: “What did [name] recommend?” (Phase **4.2** ✅).
 
 ---
 
