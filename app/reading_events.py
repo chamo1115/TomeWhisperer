@@ -117,3 +117,34 @@ async def append_want_event(
         event_text=want_note,
         metadata=build_event_metadata(import_batch_id=import_batch_id),
     )
+
+
+async def append_friend_rec_event(
+    store: Store,
+    phone: str,
+    *,
+    sender_phone: str,
+    sender_name: str,
+    book_id: int | None = None,
+    custom_title: str | None = None,
+    custom_author: str | None = None,
+    message: str | None = None,
+) -> int:
+    title, author = await _labels_for_event(
+        store,
+        book_id=book_id,
+        custom_title=custom_title,
+        custom_author=custom_author,
+    )
+    return await store.append_reading_event(
+        phone,
+        event_type=EVENT_RECOMMENDED_BY_FRIEND,
+        book_id=book_id,
+        custom_title=title,
+        custom_author=author,
+        event_text=message,
+        metadata=build_event_metadata(
+            sender_phone=sender_phone,
+            sender_name=sender_name.strip() or None,
+        ),
+    )

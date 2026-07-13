@@ -12,6 +12,19 @@ LIST_PAGE_WANT_KEY = "list_page_want"
 LIST_PAGE_BOTH_KEY = "list_page_both"
 LAST_LIST_KIND_KEY = "last_list_kind"
 
+LIST_TRY_NEXT_FOOTER = (
+    "\n**Actions**"
+    "\n• *whisper [title] to a friend* / *whisper #N to a friend*"
+    "\n• *recommend from my backlog*"
+    "\n• *tell me more about [title]* / *tell me more about #N*"
+    "\n• *help me find [title]* / *help me find #N*"
+    "\n"
+    "\n**Browse Memory**"
+    "\n• *What did [name] recommend?*"
+    "\n• *why did I save #N?* / *why did I save [title]?*"
+    "\n• *Compare [title A] to [title B]*"
+)
+
 _PAGE_NUM_RE = re.compile(r"\bpage\s+(\d+)\b", re.I)
 _NEXT_PAGE_RE = re.compile(
     r"\b(?:next|more|continue|show\s+more)\b",
@@ -71,6 +84,7 @@ def format_paginated_list(
     list_kind: str,
     page_size: int = LIST_PAGE_SIZE,
     empty_line: str = "- (empty)",
+    show_try_next_footer: bool = False,
 ) -> tuple[str, int]:
     """
     Render one paginated list section.
@@ -79,7 +93,10 @@ def format_paginated_list(
     """
     total = len(books)
     if total == 0:
-        return f"{heading}\n{empty_line}", 1
+        text = f"{heading}\n{empty_line}"
+        if show_try_next_footer and list_kind in ("want", "read"):
+            text += LIST_TRY_NEXT_FOOTER
+        return text, 1
 
     max_page = max(1, (total + page_size - 1) // page_size)
     effective_page = min(max(1, page), max_page)
@@ -92,17 +109,6 @@ def format_paginated_list(
         lines.append(_format_book_line(book, number=start + i + 1))
 
     noun = "book" if total == 1 else "books"
-    if total >= 2 and list_kind in ("want", "read"):
-        if list_kind == "want":
-            lines.append(
-                "\n_Use numbers above for *whisper #N* / *whisper number N to a friend* "
-                "or *whisper Title to a friend*._"
-            )
-        else:
-            lines.append(
-                "\n_Use numbers above for *whisper #N* / *whisper number N to a friend* "
-                "or *whisper Title to a friend*._"
-            )
     if total <= page_size:
         lines.append(f"\n_{total} {noun} total._")
     else:
@@ -118,5 +124,8 @@ def format_paginated_list(
                 lines.append(f"Say *next page* to see more.")
         if effective_page > 1:
             lines.append(f"Say *{list_kind} list page 1* to go back to the start.")
+
+    if show_try_next_footer and effective_page == 1 and list_kind in ("want", "read"):
+        lines.append(LIST_TRY_NEXT_FOOTER)
 
     return "\n".join(lines), effective_page

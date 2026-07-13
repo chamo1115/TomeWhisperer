@@ -352,26 +352,16 @@ async def intake_node(state: AgentState) -> AgentState:
 
     conversation_context = state.get("conversation_context", "")
 
-    if looks_like_list_request(user_msg):
-        await clear_pending_log_read(store, phone)
-        await clear_pending_whisper(store, phone)
-        from app.pending_whisper_send import clear_pending_whisper_send
+    from app.discuss_utils import should_route_to_discuss
 
-        await clear_pending_whisper_send(store, phone)
+    if await should_route_to_discuss(store, phone, user_msg, conversation_context):
         read_list = await store.get_read_list(phone)
         want_list = await store.get_want_list_ids(phone)
-        user = await store.get_or_create_user(phone)
-        profile = user.get("profile_json") or {}
-        list_target = resolve_list_target(user_msg, {})
-        list_page = resolve_list_page(user_msg, profile, list_target)
         return {
             **state,
-            "action_plan": ["list"],
-            "intent": "list",
-            "entities": {
-                "list_target": list_target,
-                "list_page": list_page,
-            },
+            "action_plan": ["discuss"],
+            "intent": "discuss",
+            "entities": {},
             "read_list": read_list,
             "want_list": want_list,
             "candidate_books": [],
@@ -403,16 +393,26 @@ async def intake_node(state: AgentState) -> AgentState:
             "book_ids_recommended": [],
         }
 
-    from app.discuss_utils import should_route_to_discuss
+    if looks_like_list_request(user_msg):
+        await clear_pending_log_read(store, phone)
+        await clear_pending_whisper(store, phone)
+        from app.pending_whisper_send import clear_pending_whisper_send
 
-    if await should_route_to_discuss(store, phone, user_msg, conversation_context):
+        await clear_pending_whisper_send(store, phone)
         read_list = await store.get_read_list(phone)
         want_list = await store.get_want_list_ids(phone)
+        user = await store.get_or_create_user(phone)
+        profile = user.get("profile_json") or {}
+        list_target = resolve_list_target(user_msg, {})
+        list_page = resolve_list_page(user_msg, profile, list_target)
         return {
             **state,
-            "action_plan": ["discuss"],
-            "intent": "discuss",
-            "entities": {},
+            "action_plan": ["list"],
+            "intent": "list",
+            "entities": {
+                "list_target": list_target,
+                "list_page": list_page,
+            },
             "read_list": read_list,
             "want_list": want_list,
             "candidate_books": [],
@@ -509,7 +509,12 @@ async def intake_node(state: AgentState) -> AgentState:
     )
     log_read_intent_override = log_read_routed
 
-    if looks_like_batch_add_want(user_msg, entities):
+    from app.memory_retrieve import looks_like_memory_discuss_query
+
+    if (
+        not looks_like_memory_discuss_query(user_msg)
+        and looks_like_batch_add_want(user_msg, entities)
+    ):
         ordinals = parse_add_want_ordinals(user_msg)
         if len(ordinals) >= 2:
             entities = {**entities, "ordinals": ordinals, "multiple_books": True}

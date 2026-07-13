@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-DiscussIntent = Literal["last_rec", "memory_query", "compare_backlog"]
+DiscussIntent = Literal["last_rec", "memory_query", "compare_backlog", "friend_rec_query"]
 
 # Referring to a pick the bot just made — not asking for a new list.
 PRIOR_REC_REFERENCE_PHRASES = (
@@ -285,6 +285,10 @@ _JUSTIFY_PRIOR_SIGNALS = (
     "why will i like",
     "why i will like",
     "why would i like",
+    "why do you think i'll like",
+    "why do you think i will like",
+    "think i'll like",
+    "think i will like",
     "explain why",
     "explain to me why",
     "sell me on",
@@ -294,6 +298,9 @@ _JUSTIFY_PRIOR_SIGNALS = (
 _READ_HISTORY_FOR_JUSTIFY = (
     "read before",
     "read list",
+    "read books",
+    "previous read",
+    "given my",
     "i've read",
     "i have read",
     "my reading",
@@ -309,6 +316,18 @@ _READ_HISTORY_FOR_JUSTIFY = (
 )
 
 
+def _justify_prior_pick_patterns(user_msg: str) -> tuple[bool, bool]:
+    """Pattern-only check — safe to call from memory routing (no cross-module recursion)."""
+    lower = (user_msg or "").strip().lower()
+    if not lower:
+        return False, False
+    has_justify = any(s in lower for s in _JUSTIFY_PRIOR_SIGNALS) or (
+        "explain" in lower and any(s in lower for s in _READ_HISTORY_FOR_JUSTIFY)
+    )
+    uses_read_history = any(s in lower for s in _READ_HISTORY_FOR_JUSTIFY)
+    return has_justify, uses_read_history
+
+
 def looks_like_justify_prior_pick(user_msg: str, conversation_context: str = "") -> bool:
     """
     User wants a persuasive case for an already-recommended pick using read history —
@@ -321,11 +340,8 @@ def looks_like_justify_prior_pick(user_msg: str, conversation_context: str = "")
     if not lower:
         return False
 
+    has_justify, uses_read_history = _justify_prior_pick_patterns(user_msg)
     has_context = has_recent_recommendations_in_context(conversation_context)
-    has_justify = any(s in lower for s in _JUSTIFY_PRIOR_SIGNALS) or (
-        "explain" in lower and any(s in lower for s in _READ_HISTORY_FOR_JUSTIFY)
-    )
-    uses_read_history = any(s in lower for s in _READ_HISTORY_FOR_JUSTIFY)
 
     if has_context and has_justify:
         return True
@@ -518,6 +534,9 @@ def looks_like_discuss_content(user_msg: str) -> bool:
     if looks_like_find_book_request(user_msg):
         return False
 
+    if looks_like_saved_book_discuss_query(user_msg):
+        return True
+
     if looks_like_rec_request(user_msg):
         return False
 
@@ -604,6 +623,12 @@ async def should_route_to_discuss(
 
     if looks_like_list_request(user_msg):
         return False
+
+    from app.memory_retrieve import looks_like_memory_discuss_query
+
+    if looks_like_memory_discuss_query(user_msg):
+        return True
+
     if looks_like_batch_add_want(user_msg, {}):
         return False
     if looks_like_remove_read_request(user_msg):
@@ -612,6 +637,20 @@ async def should_route_to_discuss(
         return False
     if looks_like_chat_single_log_read(user_msg):
         return False
+
+    want = await store.get_want_list(phone)
+    read = await store.get_read_list(phone)
+    if match_list_book_in_message(user_msg, want + read) and looks_like_list_book_discuss(
+        user_msg
+    ):
+        return True
+
+    if looks_like_named_title_discuss(user_msg):
+        return True
+
+    if looks_like_saved_book_discuss_query(user_msg):
+        return True
+
     if looks_like_rec_request(user_msg):
         return False
 
@@ -647,21 +686,6 @@ async def should_route_to_discuss(
     if parse_discuss_pick_ordinal(user_msg) and has_recent_recommendations_in_context(
         conversation_context
     ):
-        return True
-
-    from app.memory_retrieve import looks_like_memory_discuss_query
-
-    if looks_like_memory_discuss_query(user_msg):
-        return True
-
-    want = await store.get_want_list(phone)
-    read = await store.get_read_list(phone)
-    if match_list_book_in_message(user_msg, want + read) and looks_like_list_book_discuss(
-        user_msg
-    ):
-        return True
-
-    if looks_like_named_title_discuss(user_msg):
         return True
 
     return False
@@ -716,7 +740,7 @@ def match_list_book_in_message(
     if best:
         return best
 
-    named = extract_named_book_for_search(user_msg) or extract_saved_book_from_memory_query(
+    named = extract_named_book_for_discuss(user_msg) or extract_saved_book_from_memory_query(
         user_msg
     )
     if named:
@@ -731,14 +755,21 @@ def classify_discuss_intent(user_msg: str) -> DiscussIntent:
     from app.find_book_context import parse_discuss_pick_ordinal
     from app.memory_retrieve import (
         looks_like_compare_backlog_query,
+        looks_like_friend_rec_query,
         looks_like_memory_discuss_query,
     )
 
     if looks_like_compare_backlog_query(user_msg):
         return "compare_backlog"
+    if looks_like_friend_rec_query(user_msg):
+        return "friend_rec_query"
+    if looks_like_justify_prior_pick(user_msg):
+        return "last_rec"
     if parse_discuss_pick_ordinal(user_msg):
         return "last_rec"
     if looks_like_memory_discuss_query(user_msg):
+        return "memory_query"
+    if looks_like_saved_book_discuss_query(user_msg):
         return "memory_query"
     if refers_to_prior_recommendation(user_msg):
         return "last_rec"
@@ -802,6 +833,26 @@ async def resolve_discuss_books(
             for row in compare_rows:
                 books.append(await list_row_to_discuss_book(store, phone, row))
             return books
+
+    if intent == "friend_rec_query":
+        from app.memory_retrieve import resolve_friend_rec_discuss_books
+
+        return await resolve_friend_rec_discuss_books(store, phone, user_msg)
+
+    if looks_like_justify_prior_pick(user_msg) and last_rec_books:
+        from app.find_book_context import load_find_book_session
+
+        session = await load_find_book_session(store, phone)
+        focus = (session.get("focus_title") or "").strip()
+        if focus:
+            for book in last_rec_books:
+                if title_matches_query(focus, book.get("title") or ""):
+                    return [book]
+        import re
+
+        if re.search(r"\b(?:this|that|it)\b", user_msg, re.I):
+            return [last_rec_books[0]]
+        return last_rec_books
 
     want = await store.get_want_list(phone)
     read = await store.get_read_list(phone)
@@ -875,6 +926,8 @@ def looks_like_list_book_discuss(user_msg: str) -> bool:
 
     if looks_like_memory_discuss_query(user_msg):
         return True
+    if looks_like_saved_book_discuss_query(user_msg):
+        return True
     if extract_named_book_for_search(user_msg):
         return True
     if looks_like_discuss_request(user_msg):
@@ -898,6 +951,61 @@ def _title_in_allowed(title: str, allowed_books: list[dict]) -> bool:
             continue
         if norm in allowed or allowed in norm:
             return True
+    return False
+
+
+def extract_named_book_for_discuss(user_msg: str) -> str | None:
+    """Title from discuss-style questions — stops at sentence boundaries."""
+    import re
+
+    if looks_like_why_about_recommendations(user_msg):
+        return None
+
+    patterns = (
+        r"\btell me more about\s+(.+?)(?:\.\s+|\?\s*|$)",
+        r"\btell me about\s+(.+?)(?:\.\s+|\?\s*|$)",
+        r"\bdiscuss\s+(.+?)(?:\.\s+|\?\s*|$)",
+        r"\bwhy should i read\s+(.+?)(?:\.\s+|\?\s*|$)",
+    )
+    for pat in patterns:
+        m = re.search(pat, user_msg.strip(), re.IGNORECASE)
+        if m:
+            topic = m.group(1).strip(" .,;\"'")
+            if 3 <= len(topic) <= 80:
+                return topic
+    return extract_named_book_for_search(user_msg)
+
+
+def looks_like_saved_book_discuss_query(user_msg: str) -> bool:
+    """Discuss a named title on the shelf — not a fresh catalog rec."""
+    import re
+
+    from app.memory_retrieve import looks_like_memory_discuss_query
+
+    lower = user_msg.lower().strip()
+    if not lower:
+        return False
+    if looks_like_memory_discuss_query(user_msg):
+        return True
+    named = extract_named_book_for_discuss(user_msg)
+    if not named:
+        return False
+    if re.search(r"\btell me more about\b", lower):
+        return True
+    if re.search(r"\btell me about\b", lower) and "?" in user_msg:
+        return True
+    if re.search(r"\bwhy is this a good next book\b", lower):
+        return True
+    if re.search(r"\bgood next book for me\b", lower):
+        return True
+    if re.search(r"\bwhy should i read\b", lower):
+        return True
+    if re.search(r"\bworth (?:reading|my time)\b", lower):
+        return True
+    from app.intent_utils import looks_like_discuss_request
+
+    if looks_like_discuss_request(user_msg):
+        return True
     return False
 
 
@@ -929,9 +1037,9 @@ def looks_like_named_title_discuss(user_msg: str) -> bool:
     """User names a specific title to discuss — not a open-ended topic rec."""
     import re
 
-    if not re.search(r"\b(?:tell me about|discuss)\s+", user_msg, re.I):
+    if not re.search(r"\b(?:tell me more about|tell me about|discuss)\s+", user_msg, re.I):
         return False
-    topic = extract_named_book_for_search(user_msg)
+    topic = extract_named_book_for_discuss(user_msg)
     if not topic or len(topic) < 3 or len(topic) > 80:
         return False
     if re.match(r"^books?\s+(?:about|on)\b", topic, re.I):

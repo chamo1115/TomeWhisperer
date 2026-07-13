@@ -296,7 +296,7 @@ def apply_discuss_guard(
     from app.list_match_utils import title_matches_query
     from app.memory_retrieve import looks_like_memory_discuss_query
 
-    if discuss_intent in ("memory_query", "compare_backlog"):
+    if discuss_intent in ("memory_query", "compare_backlog", "friend_rec_query"):
         return reply, False
 
     skip_read_guard = looks_like_memory_discuss_query(user_msg)

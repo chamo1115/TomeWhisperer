@@ -154,6 +154,10 @@ def _split_on_and_between_books(segment: str) -> list[str]:
 
     if len(parts) == 2:
         left, right = parts
+        right_title = _title_part_before_author(right).strip().lower().rstrip("?.")
+        # "Klara and the Sun", "Life and the Universe" — one title, not two books.
+        if right_title.startswith("the ") and len(right_title.split()) <= 5:
+            return [segment]
         if _looks_like_phrase_title_pair(
             _title_part_before_author(left),
             _title_part_before_author(right),
@@ -212,6 +216,8 @@ def looks_like_preference_fragment(fragment: str) -> bool:
     """True when text is rec constraints, not a book title."""
     lower = fragment.strip().lower()
     if not lower:
+        return True
+    if re.search(r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\b", lower):
         return True
     if _PREFERENCE_FRAGMENT_RE.search(lower):
         return True

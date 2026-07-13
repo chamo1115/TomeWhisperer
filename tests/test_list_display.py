@@ -19,7 +19,75 @@ def test_format_paginated_list_shows_all_under_page_size():
     assert "1. *Book 0*" in text
     assert "Book 12" in text
     assert "13 books total" in text
-    assert "whisper #N from my read list" in text
+
+
+def test_format_paginated_list_try_next_footer():
+    books = [{"title": "Klara and the Sun", "author": "Kazuo Ishiguro"}]
+    for list_kind, heading in (
+        ("want", "*Your Want List*"),
+        ("read", "*Books You've Read*"),
+    ):
+        text, _ = format_paginated_list(
+            books,
+            heading=heading,
+            page=1,
+            list_kind=list_kind,
+            show_try_next_footer=True,
+        )
+        assert "**Actions**" in text
+        assert "**Browse Memory**" in text
+        assert "*whisper [title] to a friend*" in text
+        assert "*help me find #N*" in text
+        assert "*recommend from my backlog*" in text
+        assert "*tell me more about #N*" in text
+        assert "*What did [name] recommend?*" in text
+        assert "*why did I save #N?*" in text
+        assert "*Compare [title A] to [title B]*" in text
+
+
+def test_format_paginated_list_try_next_footer_same_for_want_and_read():
+    books = [{"title": "The Martian", "author": "Andy Weir"}]
+    want_text, _ = format_paginated_list(
+        books,
+        heading="*Your Want List*",
+        page=1,
+        list_kind="want",
+        show_try_next_footer=True,
+    )
+    read_text, _ = format_paginated_list(
+        books,
+        heading="*Books You've Read*",
+        page=1,
+        list_kind="read",
+        show_try_next_footer=True,
+    )
+    assert want_text.split("**Actions**", 1)[1] == read_text.split("**Actions**", 1)[1]
+
+
+def test_format_paginated_list_empty_shows_footer():
+    text, page = format_paginated_list(
+        [],
+        heading="*Your Want List*",
+        page=1,
+        list_kind="want",
+        show_try_next_footer=True,
+    )
+    assert page == 1
+    assert "(empty" in text
+    assert "**Actions**" in text
+
+
+def test_format_paginated_list_page_two_no_footer():
+    books = [{"title": f"Book {i}", "author": "Author"} for i in range(150)]
+    text, page = format_paginated_list(
+        books,
+        heading="*Books You've Read*",
+        page=2,
+        list_kind="read",
+        show_try_next_footer=True,
+    )
+    assert page == 2
+    assert "**Actions**" not in text
 
 
 def test_format_paginated_list_paginates_over_100():

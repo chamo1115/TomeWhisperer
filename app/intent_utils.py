@@ -102,6 +102,11 @@ def looks_like_new_rec_request(user_msg: str) -> bool:
     if looks_like_memory_discuss_query(user_msg):
         return False
 
+    from app.discuss_utils import looks_like_saved_book_discuss_query
+
+    if looks_like_saved_book_discuss_query(user_msg):
+        return False
+
     if (
         wants_rec_from_reading_history(user_msg)
         or looks_like_alternate_rec_request(user_msg)
@@ -159,6 +164,11 @@ def looks_like_add_read_request(user_msg: str) -> bool:
 
 def looks_like_add_want_request(user_msg: str) -> bool:
     import re
+
+    from app.memory_retrieve import looks_like_memory_discuss_query
+
+    if looks_like_memory_discuss_query(user_msg):
+        return False
 
     msg = user_msg.lower().strip()
     if any(p in msg for p in ADD_WANT_PHRASES):
