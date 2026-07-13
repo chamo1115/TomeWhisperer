@@ -366,12 +366,28 @@ def _discuss_books_prompt(
             + "\n".join(read_lines)
         )
     memory_section = ""
-    if discuss_intent in ("memory_query", "compare_backlog"):
+    if discuss_intent in ("memory_query", "compare_backlog", "friend_rec_query"):
         memory_section = (
             "\n\nMEMORY MODE: The user is asking about their saved reading memory — NOT fresh picks. "
-            "Use want-list notes, read notes, ratings, and event history embedded in each description. "
-            "Quote or paraphrase their saved notes when explaining why they saved a title. "
+            "Use the labeled notes in each description block. "
+            "'Your note' = user's words; 'Friend recommendation from [name]' = friend's whisper — "
+            "attribute friend lines to that friend, never as 'you noted'. "
+            "If a friend whisper is present, give 2–4 sentences: friend reason + taste fit + catalog vibe. "
             "If a note is missing, say so honestly. Do NOT recommend new catalog books."
+        )
+    has_friend_whisper = any(
+        "Friend recommendation from" in (b.get("description") or "")
+        for b in recommended_books
+    )
+    if has_friend_whisper and discuss_intent == "memory_query":
+        memory_section += (
+            "\nRequired: Expand beyond the friend's note — connect to their read history "
+            "and the Catalog blurb in the description. Minimum two sentences after attribution."
+        )
+    if discuss_intent == "friend_rec_query":
+        memory_section = (
+            "\n\nFRIEND REC MODE: The user is asking what a friend recommended via whisper. "
+            "List titles and friend notes from the description blocks only. Do NOT recommend new catalog books."
         )
     if discuss_intent == "compare_backlog":
         memory_section += (

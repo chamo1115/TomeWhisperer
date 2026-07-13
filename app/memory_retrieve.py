@@ -141,7 +141,7 @@ def looks_like_backlog_rec_request(user_msg: str) -> bool:
 def looks_like_memory_discuss_query(user_msg: str) -> bool:
     """Memory Q&A from stored notes — not list display or new catalog rec."""
     from app.find_book_context import parse_discuss_pick_ordinal
-    from app.discuss_utils import PRIOR_REC_REFERENCE_PHRASES
+    from app.discuss_utils import PRIOR_REC_REFERENCE_PHRASES, _justify_prior_pick_patterns
 
     lower = user_msg.lower().strip()
     if not lower:
@@ -152,6 +152,11 @@ def looks_like_memory_discuss_query(user_msg: str) -> bool:
         return False
     if looks_like_compare_backlog_query(user_msg):
         return True
+    has_justify, uses_read_history = _justify_prior_pick_patterns(user_msg)
+    if has_justify and uses_read_history:
+        return False
+    if has_justify and re.search(r"\b(?:this|that|it)\b", lower):
+        return False
     if re.search(r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\b", lower):
         return True
     if re.search(
@@ -171,7 +176,154 @@ def looks_like_memory_discuss_query(user_msg: str) -> bool:
         return True
     if re.search(r"\bwhat\s+did\s+\w+\s+recommend\b", lower):
         return True
+    if looks_like_friend_rec_query(user_msg):
+        return True
     return False
+
+
+_FRIEND_REC_QUERY_PATTERNS = (
+    re.compile(r"\bwhat\s+(?:books?\s+)?(?:has|did)\s+(.+?)\s+recommend\b", re.I),
+    re.compile(r"\bwhat\s+(.+?)\s+(?:has|have)\s+recommended\b", re.I),
+)
+
+_FRIEND_REC_QUERY_STOPWORDS = frozenset(
+    {"you", "they", "she", "he", "we", "i", "someone", "anyone", "anybody"}
+)
+
+
+def looks_like_friend_rec_query(user_msg: str) -> bool:
+    """Friend recommendation memory — e.g. 'What did Alex recommend?'"""
+    return extract_friend_name_from_query(user_msg) is not None
+
+
+def extract_friend_name_from_query(user_msg: str) -> str | None:
+    text = (user_msg or "").strip()
+    if not text:
+        return None
+    for pat in _FRIEND_REC_QUERY_PATTERNS:
+        match = pat.search(text)
+        if not match:
+            continue
+        name = match.group(1).strip(" .,;\"'?")
+        if len(name) < 2:
+            continue
+        first_token = name.lower().split()[0]
+        if first_token in _FRIEND_REC_QUERY_STOPWORDS:
+            continue
+        return name
+    return None
+
+
+def friend_name_matches(candidate: str, query_name: str) -> bool:
+    """Loose match for first names (Alex ↔ alex, Fabo ↔ Fabio)."""
+    cand = (candidate or "").strip().lower()
+    query = (query_name or "").strip().lower()
+    if not cand or not query:
+        return False
+    if cand == query or cand.startswith(query) or query.startswith(cand):
+        return True
+    cand_first = cand.split()[0]
+    query_first = query.split()[0]
+    if len(query_first) >= 2 and (
+        cand_first == query_first
+        or cand_first.startswith(query_first)
+        or query_first.startswith(cand_first)
+    ):
+        return True
+    return False
+
+
+async def resolve_sender_display_name(store: Store, sender_phone: str) -> str:
+    """Best-effort sender label for friend-rec memory."""
+    from app.whisper_share import whisper_sender_display_name
+
+    user = await store.get_or_create_user(sender_phone)
+    resolved = whisper_sender_display_name(user, sender_phone)
+    if resolved and resolved != sender_phone and resolved != "A friend":
+        return resolved
+    whisper_name = await store.get_latest_whisper_sender_display_name(sender_phone)
+    if whisper_name:
+        return whisper_name
+    if resolved and resolved != sender_phone:
+        return resolved
+    return "A friend"
+
+
+async def list_friend_recs(
+    store: Store,
+    phone: str,
+    *,
+    from_friend: str | None = None,
+) -> list[dict[str, Any]]:
+    """Friend recommendations received by this user, optionally filtered by sender name."""
+    rows = await store.list_friend_recommendations(phone)
+    enriched: list[dict[str, Any]] = []
+    for row in rows:
+        item = dict(row)
+        sender_name = await resolve_sender_display_name(store, str(row.get("sender_phone") or ""))
+        item["sender_display_name"] = sender_name
+        if from_friend and not friend_name_matches(sender_name, from_friend):
+            continue
+        enriched.append(item)
+    return enriched
+
+
+async def friend_rec_to_discuss_book(
+    store: Store,
+    rec: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a discuss payload from one friend_recommendations row."""
+    sender = str(rec.get("sender_display_name") or "A friend").strip()
+    message = str(rec.get("message") or "").strip()
+    book_id = rec.get("book_id")
+    title = str(rec.get("custom_title") or "").strip()
+    author = str(rec.get("custom_author") or "").strip() or "Unknown"
+
+    if book_id is not None:
+        full = await store.get_book_by_id(int(book_id))
+        if full:
+            title = full.get("title") or title or "Unknown"
+            author = full.get("author") or author
+            desc_parts = [f"Recommended by {sender} via whisper."]
+            if message:
+                desc_parts.append(f"Friend's note: {message}")
+            catalog = (full.get("description") or full.get("llm_pitch_snippet") or "").strip()
+            if catalog:
+                desc_parts.append(f"Catalog: {catalog[:650]}")
+            return {
+                "id": int(book_id),
+                "title": title,
+                "author": author,
+                "description": "\n\n".join(desc_parts),
+                "genres": full.get("genres") or "",
+            }
+
+    if not title:
+        title = "Unknown"
+    desc_parts = [f"Recommended by {sender} via whisper."]
+    if message:
+        desc_parts.append(f"Friend's note: {message}")
+    return {
+        "id": -1,
+        "title": title,
+        "author": author,
+        "description": "\n\n".join(desc_parts),
+        "genres": "",
+    }
+
+
+async def resolve_friend_rec_discuss_books(
+    store: Store,
+    phone: str,
+    user_msg: str,
+) -> list[dict[str, Any]]:
+    """Discuss books for 'What did [name] recommend?' queries."""
+    friend_name = extract_friend_name_from_query(user_msg)
+    recs = await list_friend_recs(store, phone, from_friend=friend_name)
+    books: list[dict[str, Any]] = []
+    for rec in recs:
+        books.append(await friend_rec_to_discuss_book(store, rec))
+    return books
 
 
 def looks_like_compare_backlog_query(user_msg: str) -> bool:
@@ -259,12 +411,164 @@ def format_events_for_prompt(events: list[dict[str, Any]]) -> str:
         meta = ev.get("metadata") or {}
         rating = meta.get("rating")
         chunk = f"- {etype}"
+        if etype == "recommended_by_friend" and meta.get("sender_name"):
+            chunk += f" from {meta['sender_name']}"
         if rating is not None:
             chunk += f" (rating {rating})"
         if text:
             chunk += f": {text[:200]}"
         lines.append(chunk)
     return "\n".join(lines)
+
+
+_FRIEND_WHISPER_DESC_RE = re.compile(
+    r'Friend recommendation from ([^(]+?) \(whisper\):\s*"([^"]+)"',
+    re.I,
+)
+
+_USER_NOTE_ATTRIBUTION_RE = re.compile(
+    r"\byou\s+(?:noted|saved|wrote|said|added|put|mentioned)\b",
+    re.I,
+)
+
+
+def extract_friend_whisper_from_description(description: str) -> tuple[str, str] | None:
+    """Parse friend name + whisper note from a discuss/memory description block."""
+    match = _FRIEND_WHISPER_DESC_RE.search(description or "")
+    if not match:
+        return None
+    name = match.group(1).strip()
+    note = match.group(2).strip()
+    if name and note:
+        return name, note
+    return None
+
+
+def apply_friend_whisper_attribution(reply: str, books: list[dict[str, Any]]) -> str:
+    """
+    Correct LLM replies that attribute a friend's whisper note to the user.
+    Lightweight guard — no extra model call.
+    """
+    if not reply or not books:
+        return reply
+    desc = str(books[0].get("description") or "")
+    parsed = extract_friend_whisper_from_description(desc)
+    if not parsed:
+        return reply
+    friend_name, friend_note = parsed
+    if not _USER_NOTE_ATTRIBUTION_RE.search(reply):
+        return reply
+    title = str(books[0].get("title") or "this book").strip()
+    lead = (
+        f"*{friend_name}* thinks you'll like *{title}* because {friend_note.rstrip('.')}."
+    )
+    body = re.sub(
+        r"(?i)^\*?you\*?\s+(?:noted|saved|wrote|said|added|put|mentioned)[^.!?]*[.!?]\s*",
+        "",
+        reply.strip(),
+    ).strip()
+    if body and body.lower() != reply.strip().lower():
+        return f"{lead}\n\n{body}"
+    return lead
+
+
+def enrich_friend_whisper_memory_reply(reply: str, books: list[dict[str, Any]]) -> str:
+    """Nudge thin friend-whisper replies toward fuller synthesis."""
+    if not reply or not books or len(reply) >= 220:
+        return reply
+    desc = str(books[0].get("description") or "")
+    if not extract_friend_whisper_from_description(desc):
+        return reply
+    if reply.count(".") >= 2 and len(reply) >= 120:
+        return reply
+    title = str(books[0].get("title") or "this book").strip()
+    parsed = extract_friend_whisper_from_description(desc)
+    if not parsed:
+        return reply
+    friend_name, friend_note = parsed
+    catalog = ""
+    if "Catalog:" in desc:
+        catalog = desc.split("Catalog:", 1)[1].strip().split("\n")[0][:280]
+    extra = (
+        f"\n\nGiven your read list, *{title}* fits the literary, character-driven fiction you gravitate toward."
+    )
+    if catalog:
+        extra += f" {catalog.rstrip('.')}."
+    if friend_name.lower() not in reply.lower():
+        lead = f"*{friend_name}* thinks you'll like *{title}* because {friend_note.rstrip('.')}."
+        return f"{lead}{extra}"
+    return f"{reply.rstrip()}{extra}"
+
+
+async def get_friend_whisper_for_book(
+    store: Store,
+    phone: str,
+    *,
+    book_id: int | None = None,
+    title: str | None = None,
+) -> dict[str, str] | None:
+    """Friend whisper attribution for a want-list title, if on file."""
+    from app.reading_events import EVENT_RECOMMENDED_BY_FRIEND
+
+    events = await get_events_for_book(
+        store,
+        phone,
+        book_id=book_id,
+        title=title if book_id is None else None,
+    )
+    for ev in events:
+        if ev.get("event_type") != EVENT_RECOMMENDED_BY_FRIEND:
+            continue
+        meta = ev.get("metadata") or {}
+        sender = str(meta.get("sender_name") or "").strip()
+        if not sender:
+            sender_phone = str(meta.get("sender_phone") or "").strip()
+            if sender_phone:
+                sender = await resolve_sender_display_name(store, sender_phone)
+        message = str(ev.get("event_text") or "").strip()
+        if sender or message:
+            return {
+                "sender_name": sender or "A friend",
+                "message": message,
+            }
+
+    recs = await store.list_friend_recommendations(phone)
+    for rec in recs:
+        if book_id is not None and rec.get("book_id") == book_id:
+            sender = await resolve_sender_display_name(
+                store, str(rec.get("sender_phone") or "")
+            )
+            message = str(rec.get("message") or "").strip()
+            return {"sender_name": sender, "message": message}
+        rec_title = str(rec.get("custom_title") or "").strip()
+        if title and rec_title and rec_title.lower() == title.lower():
+            sender = await resolve_sender_display_name(
+                store, str(rec.get("sender_phone") or "")
+            )
+            message = str(rec.get("message") or "").strip()
+            return {"sender_name": sender, "message": message}
+    return None
+
+
+def format_want_note_for_prompt(
+    want_note: str,
+    *,
+    friend_whisper: dict[str, str] | None = None,
+) -> str | None:
+    """Label want-list note as the user's or a friend's whisper."""
+    note = (want_note or "").strip()
+    if friend_whisper:
+        sender = friend_whisper.get("sender_name") or "A friend"
+        friend_msg = (friend_whisper.get("message") or note).strip()
+        if friend_msg:
+            return (
+                f"Friend recommendation from {sender} (whisper): \"{friend_msg}\" "
+                f"— attribute this to {sender}, NOT the user. "
+                f"Say *{sender}* thinks you'll like it because…"
+            )
+    if note:
+        return f"Your note: {note}"
+    return None
 
 
 async def build_memory_context_for_book(
@@ -277,15 +581,22 @@ async def build_memory_context_for_book(
     want_note = (row.get("want_note") or "").strip()
     read_note = (row.get("read_note") or "").strip()
     rating = row.get("rating")
-    if want_note:
-        parts.append(f"Want-list note: {want_note}")
+    book_id = row.get("id")
+    title = row.get("title")
+    friend_whisper = await get_friend_whisper_for_book(
+        store,
+        phone,
+        book_id=int(book_id) if book_id is not None else None,
+        title=title if book_id is None else None,
+    )
+    want_line = format_want_note_for_prompt(want_note, friend_whisper=friend_whisper)
+    if want_line:
+        parts.append(want_line)
     if read_note:
         parts.append(f"Read note: {read_note}")
     if rating is not None:
         parts.append(f"Rating: {rating}/5")
 
-    book_id = row.get("id")
-    title = row.get("title")
     events = await get_events_for_book(
         store,
         phone,
@@ -360,6 +671,8 @@ async def resolve_memory_discuss_row(
         or re.search(r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\b", lower)
         or re.search(r"\bwhy\s+should\s+i\s+read\b", lower)
     )
+    if looks_like_friend_rec_query(user_msg):
+        return None
     has_pronoun = bool(re.search(r"\b(?:it|this|that|the book|the one)\b", lower))
     if not reflect and not has_pronoun:
         return None
@@ -503,12 +816,22 @@ async def fetch_backlog_candidates(
     return candidates
 
 
-def build_evidence_bundle(candidate: BacklogCandidate, user: str | None = None) -> list[str]:
-    """Flatten stored evidence for one backlog row (want_note; friend rec in Phase 4)."""
+def build_evidence_bundle(
+    candidate: BacklogCandidate,
+    user: str | None = None,
+    *,
+    friend_note: str | None = None,
+    friend_name: str | None = None,
+) -> list[str]:
+    """Flatten stored evidence for one backlog row (want_note; friend rec from whisper)."""
     _ = user
     lines: list[str] = []
     if candidate.want_note:
         lines.append(f"Your note: {candidate.want_note}")
+    if friend_name and friend_note:
+        lines.append(f"{friend_name} recommended: {friend_note}")
+    elif friend_note:
+        lines.append(f"Friend recommended: {friend_note}")
     return lines
 
 

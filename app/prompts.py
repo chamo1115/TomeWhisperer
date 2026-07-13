@@ -345,7 +345,12 @@ Rules:
 MEMORY_DISCUSS_ADDENDUM = """
 MEMORY MODE (when the user asks about saved notes / want list / their backlog):
 - Use ONLY the saved notes, ratings, and event history in each book's description block.
-- Quote or paraphrase their notes when answering "why did I save…" — never invent reasons.
+- Lines labeled "Your note:" are the user's own words — you may say "you noted…" or "you saved it because…".
+- Lines labeled "Friend recommendation from [name] (whisper):" are from a friend — attribute to that friend
+  (e.g. "*Simon* thinks you'll like it because…"). NEVER say "you noted" for friend whisper text.
+- When a friend whisper note is present, write **2–4 sentences**: (1) friend's reason, (2) tie to the user's
+  read list / taste from the prompt, (3) one line from the catalog description about tone or subject.
+  Do not stop after quoting the friend's note alone.
 - If no note exists, say you don't have one on file.
 - Do NOT recommend new catalog books — this is memory Q&A, not discovery.
 """
@@ -355,9 +360,19 @@ COMPARE MODE: The user wants a side-by-side comparison of want-list titles using
 Highlight differences in tone, length, subject, and what their notes reveal about why each is saved.
 """
 
+FRIEND_REC_DISCUSS_ADDENDUM = """
+FRIEND REC MODE: The user is asking what a friend recommended to them via whisper.
+- List each title your friend recommended, including their note when present.
+- Use ONLY the friend recommendation data in each book's description block — do not invent picks.
+- Do NOT recommend new catalog books — this is memory Q&A, not discovery.
+- If nothing is on file for that friend, say so honestly.
+"""
+
 
 def get_discuss_system(discuss_intent: str | None = None) -> str:
     base = DISCUSS_SYSTEM.replace("{capabilities}", bot_capabilities_block())
+    if discuss_intent == "friend_rec_query":
+        return base + FRIEND_REC_DISCUSS_ADDENDUM
     if discuss_intent == "memory_query":
         return base + MEMORY_DISCUSS_ADDENDUM
     if discuss_intent == "compare_backlog":
@@ -367,6 +382,8 @@ def get_discuss_system(discuss_intent: str | None = None) -> str:
 
 def get_discuss_stream_system(discuss_intent: str | None = None) -> str:
     base = DISCUSS_STREAM_SYSTEM.replace("{capabilities}", bot_capabilities_block())
+    if discuss_intent == "friend_rec_query":
+        return base + FRIEND_REC_DISCUSS_ADDENDUM
     if discuss_intent == "memory_query":
         return base + MEMORY_DISCUSS_ADDENDUM
     if discuss_intent == "compare_backlog":

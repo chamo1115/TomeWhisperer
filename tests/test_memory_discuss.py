@@ -174,6 +174,44 @@ def test_discuss_guard_skips_for_compare_backlog_intent():
 
 
 @pytest.mark.asyncio
+async def test_build_memory_context_attributes_friend_whisper_note(test_store):
+    from app.book_whispers import create_book_whisper
+    from app.memory_retrieve import build_memory_context_for_book
+    from app.whisper_redeem import redeem_whisper
+
+    recipient = PHONE
+    row = await create_book_whisper(
+        test_store,
+        sender_user_id="tg:111",
+        sender_display_name="Simon",
+        sender_note="heavy but beautiful perspective on family",
+        source="catalog",
+        custom_title="The Kite Runner",
+        custom_author="Khaled Hosseini",
+    )
+    await redeem_whisper(test_store, row["whisper_token"], recipient_phone=recipient)
+
+    want = await test_store.get_want_list(recipient)
+    kite = next(r for r in want if "Kite" in (r.get("title") or ""))
+    context = await build_memory_context_for_book(test_store, recipient, kite)
+    assert "Friend recommendation from Simon" in context
+    assert "Your note:" not in context
+    assert "attribute this to Simon" in context
+
+
+@pytest.mark.asyncio
+async def test_build_memory_context_user_note_when_no_whisper(test_store):
+    from app.memory_retrieve import build_memory_context_for_book
+
+    phone = PHONE
+    await test_store.add_custom_want(phone, "Dune", "Frank Herbert", want_note="for the spice lore")
+    want = await test_store.get_want_list(phone)
+    context = await build_memory_context_for_book(test_store, phone, want[0])
+    assert "Your note: for the spice lore" in context
+    assert "Friend recommendation" not in context
+
+
+@pytest.mark.asyncio
 async def test_discuss_book_includes_reading_events(test_store):
     phone = PHONE
     await test_store.get_or_create_user(phone)

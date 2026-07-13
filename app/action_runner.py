@@ -13,7 +13,11 @@ from app.formatting import (
     stream_backlog_recommendations,
     stream_recommendations,
 )
-from app.list_display import format_paginated_list, list_page_profile_update, resolve_list_page
+from app.list_display import (
+    format_paginated_list,
+    list_page_profile_update,
+    resolve_list_page,
+)
 from app.list_utils import resolve_list_target
 from app.llm import discuss_recommendations, discuss_recommendations_stream
 from app.purchase_links import (
@@ -585,6 +589,21 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
                 "I couldn't match that to a book on your lists — try the exact title "
                 "or ask *list my want list* first.",
             ), False
+        if discuss_intent == "friend_rec_query":
+            from app.memory_retrieve import extract_friend_name_from_query
+
+            friend = extract_friend_name_from_query(state["user_msg"])
+            if friend:
+                return _emit(
+                    stream,
+                    f"I don't have any books on file from *{friend}* yet — "
+                    "redeem a whisper from them first.",
+                ), False
+            return _emit(
+                stream,
+                "I don't have any friend recommendations on file yet — "
+                "redeem a whisper from a friend first.",
+            ), False
         return _emit(stream, "Ask me for recommendations first, then we can talk about them."), False
 
     if stream.enabled:
@@ -610,9 +629,17 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
             reply, books, read_list=read_books, user_msg=state["user_msg"],
             discuss_intent=discuss_intent,
         )
+        if discuss_intent == "memory_query":
+            from app.memory_retrieve import (
+                apply_friend_whisper_attribution,
+                enrich_friend_whisper_memory_reply,
+            )
+
+            guarded = apply_friend_whisper_attribution(guarded, books)
+            guarded = enrich_friend_whisper_memory_reply(guarded, books)
         if triggered:
             return guarded, True
-        return reply, False
+        return guarded, False
 
     read_books = state.get("read_list") or await store.get_read_list(phone)
     discuss_out, _ = await discuss_recommendations(
@@ -631,6 +658,14 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
             reply, books, read_list=read_books, user_msg=state["user_msg"],
             discuss_intent=discuss_intent,
         )
+        if discuss_intent == "memory_query":
+            from app.memory_retrieve import (
+                apply_friend_whisper_attribution,
+                enrich_friend_whisper_memory_reply,
+            )
+
+            guarded = apply_friend_whisper_attribution(guarded, books)
+            guarded = enrich_friend_whisper_memory_reply(guarded, books)
         return guarded, triggered
     return (
         "I'm having trouble answering that. Try asking about a specific title from the list.",
@@ -795,6 +830,7 @@ async def _run_list(state: AgentState, store: Store) -> str | None:
     profile.update(list_page_profile_update(list_target, page))
     await store.update_profile(phone, profile)
 
+    show_footer = page == 1
     sections: list[str] = []
 
     if list_target in ("want", "both"):
@@ -805,6 +841,7 @@ async def _run_list(state: AgentState, store: Store) -> str | None:
             page=page,
             list_kind="want",
             empty_line="- (empty — say 'add first' after a recommendation)",
+            show_try_next_footer=show_footer,
         )
         sections.append(want_text)
 
@@ -816,6 +853,7 @@ async def _run_list(state: AgentState, store: Store) -> str | None:
             page=page,
             list_kind="read",
             empty_line='- (empty — log books with e.g. "I finished The Martian, loved it")',
+            show_try_next_footer=show_footer,
         )
         sections.append(read_text)
 

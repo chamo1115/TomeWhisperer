@@ -1348,6 +1348,86 @@ class Store:
             out.append(item)
         return out
 
+    async def insert_friend_recommendation(
+        self,
+        *,
+        sender_phone: str,
+        receiver_phone: str,
+        message: str,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+        custom_author: str | None = None,
+        created_at: str | None = None,
+    ) -> int:
+        ts = created_at or datetime.utcnow().isoformat()
+        note = message.strip()
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO friend_recommendations (
+                    sender_phone, receiver_phone, book_id,
+                    custom_title, custom_author, message, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sender_phone,
+                    receiver_phone,
+                    book_id,
+                    custom_title,
+                    custom_author,
+                    note,
+                    ts,
+                ),
+            )
+            await conn.commit()
+            return int(cur.lastrowid)
+
+    async def list_friend_recommendations(
+        self,
+        receiver_phone: str,
+        *,
+        sender_phone: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        clauses = ["receiver_phone = ?"]
+        params: list[Any] = [receiver_phone]
+        if sender_phone is not None:
+            clauses.append("sender_phone = ?")
+            params.append(sender_phone)
+        params.append(limit)
+        sql = f"""
+            SELECT *
+            FROM friend_recommendations
+            WHERE {' AND '.join(clauses)}
+            ORDER BY id DESC
+            LIMIT ?
+        """
+        async with self.connection() as conn:
+            cur = await conn.execute(sql, params)
+            return [dict(row) for row in await cur.fetchall()]
+
+    async def get_latest_whisper_sender_display_name(
+        self,
+        sender_user_id: str,
+    ) -> str | None:
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT sender_display_name
+                FROM book_whispers
+                WHERE sender_user_id = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (sender_user_id,),
+            )
+            row = await cur.fetchone()
+        if not row:
+            return None
+        name = str(row["sender_display_name"] or "").strip()
+        return name or None
+
     async def remove_from_want_list(self, phone: str, book_id: int) -> bool:
         async with self.connection() as conn:
             cur = await conn.execute(

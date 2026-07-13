@@ -41,10 +41,13 @@ Hi — I'm **TomeWhisperer**, your book confidant. I remember what you've read, 
 • **Discuss** — go deeper on any book: themes, tone, why you saved it — including picks I just suggested.
 • **Whisper** — send a pick to a friend with a personal note (*whisper second to a friend* on Telegram).
 • **Find** — when you're ready to read, get Libby, Kindle, audiobook, and buy links for any title.
+• **Your lists** — ask *list read books* or *list want books* / *list my TBR* anytime to see what's on your shelf.
 
 To get started, **paste a list from Notes**, or log a finished book — e.g. *I loved Project Hail Mary because the humor*.
 
 **Try these (copy & paste):**
+• *list read books*
+• *list want books* *(or list my TBR)*
 • *recommend from my backlog*
 • *why did I save [title]?*
 • *recommend something new*
@@ -52,7 +55,7 @@ To get started, **paste a list from Notes**, or log a finished book — e.g. *I 
 
 _WELCOME_RETURNING = (
     "Welcome back — paste a list to refresh your memory, log a finished book, "
-    "or try *recommend from my backlog*. Say *help* for more."
+    "or try *list read books* / *list want books*. Say *help* for more."
 )
 
 _GREETING_RE = re.compile(

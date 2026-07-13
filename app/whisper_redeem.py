@@ -195,6 +195,75 @@ def _confirmation_for_status(
     return ""
 
 
+async def record_friend_rec_memory(
+    store: Store,
+    whisper: dict[str, Any],
+    *,
+    recipient_phone: str,
+    title: str,
+    author: str | None,
+    sender_name: str,
+    sender_note: str,
+    write_friend_rec: bool = True,
+    write_event: bool = True,
+) -> None:
+    """Persist friend recommendation for memory discuss (M1.696 Phase 4.2)."""
+    from app.reading_events import append_friend_rec_event
+
+    sender_phone = str(whisper.get("sender_user_id") or "").strip()
+    if not sender_phone:
+        return
+
+    book_id = whisper.get("book_id")
+    custom_title = whisper.get("custom_title") if book_id is None else None
+    custom_author = whisper.get("custom_author") if book_id is None else None
+    if book_id is None and not custom_title:
+        custom_title = title
+        custom_author = author
+
+    message = sender_note.strip() or f"Whispered *{title}* to you."
+    if write_friend_rec:
+        await store.insert_friend_recommendation(
+            sender_phone=sender_phone,
+            receiver_phone=recipient_phone,
+            book_id=int(book_id) if book_id is not None else None,
+            custom_title=str(custom_title).strip() if custom_title else None,
+            custom_author=str(custom_author).strip() if custom_author else None,
+            message=message,
+        )
+    if write_event:
+        await append_friend_rec_event(
+            store,
+            recipient_phone,
+            sender_phone=sender_phone,
+            sender_name=sender_name,
+            book_id=int(book_id) if book_id is not None else None,
+            custom_title=str(custom_title).strip() if custom_title and book_id is None else None,
+            custom_author=str(custom_author).strip() if custom_author and book_id is None else None,
+            message=message,
+        )
+
+
+async def _update_redeem_profile_focus(
+    store: Store,
+    recipient_phone: str,
+    whisper: dict[str, Any],
+    *,
+    title: str,
+) -> None:
+    """One-turn discuss/find default after whisper redeem (4.2.3)."""
+    user = await store.get_or_create_user(recipient_phone)
+    profile: dict[str, Any] = dict(user.get("profile_json") or {})
+    book_id = whisper.get("book_id")
+    if book_id is not None:
+        profile["whisper_redeem_book_id"] = int(book_id)
+        profile.pop("whisper_redeem_title", None)
+    else:
+        profile["whisper_redeem_title"] = title
+        profile.pop("whisper_redeem_book_id", None)
+    await store.update_profile(recipient_phone, profile)
+
+
 async def redeem_whisper(
     store: Store,
     token: str,
@@ -250,6 +319,16 @@ async def redeem_whisper(
 
     await mark_whisper_redeemed(store, token, redeemed_by_user_id=recipient_phone)
     await mark_welcome_sent(store, recipient_phone)
+    await record_friend_rec_memory(
+        store,
+        whisper,
+        recipient_phone=recipient_phone,
+        title=title,
+        author=author,
+        sender_name=sender_name,
+        sender_note=sender_note,
+    )
+    await _update_redeem_profile_focus(store, recipient_phone, whisper, title=title)
 
     return WhisperRedeemResult(
         status=redeem_status,
