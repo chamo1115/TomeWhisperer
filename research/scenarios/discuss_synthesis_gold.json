@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "description": "M1.7a Phase 5.1C — cross-book discuss synthesis goldens. Routing + contrast ranking checks (no live LLM).",
+  "scenarios": [
+    {
+      "id": "DS001",
+      "message": "Given my previous read books why do you think I'll like #1?",
+      "expected_intent": "justify_prior",
+      "expected_submode": null,
+      "query_type": "justify_with_reads"
+    },
+    {
+      "id": "DS002",
+      "message": "Why do you think I'll like #1?",
+      "expected_intent": "last_rec",
+      "expected_submode": "pick_synthesis",
+      "query_type": "ordinal_fit"
+    },
+    {
+      "id": "DS003",
+      "message": "Tell me more about #2",
+      "expected_intent": "last_rec",
+      "expected_submode": "pick_synthesis",
+      "query_type": "ordinal_depth"
+    },
+    {
+      "id": "DS004",
+      "message": "Compare East of Eden to Material World",
+      "expected_intent": "compare_backlog",
+      "expected_submode": "memory_synthesis",
+      "query_type": "compare"
+    },
+    {
+      "id": "DS005",
+      "message": "Why should I read Project Hail Mary?",
+      "expected_intent": "memory_query",
+      "expected_submode": "why_should_read",
+      "query_type": "decide_now"
+    },
+    {
+      "id": "DS006",
+      "message": "Tell me more about Project Hail Mary",
+      "expected_intent": "memory_query",
+      "expected_submode": "memory_synthesis",
+      "query_type": "tell_me_more"
+    },
+    {
+      "id": "DS007",
+      "message": "Why did I save The Name of the Wind?",
+      "expected_intent": "memory_query",
+      "expected_submode": "why_saved",
+      "query_type": "why_saved"
+    },
+    {
+      "id": "DS008",
+      "message": "What did Simon recommend?",
+      "expected_intent": "friend_rec_query",
+      "expected_submode": null,
+      "query_type": "friend_rec_list"
+    }
+  ],
+  "contrast_case": {
+    "id": "DS-CONTRAST-PHM",
+    "pick": {
+      "title": "Project Hail Mary",
+      "author": "Andy Weir",
+      "description": "Sole survivor on a desperate space mission. Hard science problem-solving and engineering puzzles.",
+      "genres": "science-fiction hard-sf"
+    },
+    "reads": [
+      {
+        "title": "Demon Copperhead",
+        "author": "Barbara Kingsolver",
+        "read_note": "really good perspective on Appalachian region struggles",
+        "rating": 5
+      },
+      {
+        "title": "Chip War",
+        "author": "Chris Miller",
+        "read_note": "loved geopolitics tech semiconductor engineering history",
+        "rating": 5
+      },
+      {
+        "title": "The Lean Startup",
+        "author": "Eric Ries",
+        "read_note": "amazing intro to entrepreneurship iterative scientific problem-solving",
+        "rating": 5
+      },
+      {
+        "title": "Crime and Punishment",
+        "author": "Dostoyevsky",
+        "read_note": "favorite philosophical psychological journey",
+        "rating": 5
+      }
+    ],
+    "must_include_any": ["Chip War", "The Lean Startup"],
+    "must_exclude": ["Demon Copperhead"]
+  }
+}

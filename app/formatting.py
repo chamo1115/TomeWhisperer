@@ -10,15 +10,20 @@ from app.purchase_links import append_purchase_links_block, recommendation_foote
 from app.recommend_notes import (
     align_intro_with_pick_count,
     blurb_from_catalog,
+    collapse_sectioned_blurb,
     default_recommendation_intro,
+    normalize_title_markup,
     sanitize_blurb,
+    sanitize_recommendation_intro,
 )
 from app.streaming import ReplyStream
 
 
 def _indented_blurb(blurb: str, book: dict[str, Any], *, indent: str = "   ") -> str:
-    """Indent every line of a multi-section blurb (Why + About)."""
+    """Indent a synthesized (or legacy multi-line) blurb under the title line."""
     text = sanitize_blurb(blurb.strip(), book)
+    text = collapse_sectioned_blurb(text)
+    text = normalize_title_markup(text, book)
     return "\n".join(f"{indent}{line}" if line else "" for line in text.split("\n"))
 
 
@@ -31,12 +36,16 @@ def format_recommendations(
     read_titles: list[str] | None = None,
     footer_lines: list[str] | None = None,
 ) -> str:
+    fallback_intro = default_recommendation_intro(len(books), read_titles=read_titles)
     intro = align_intro_with_pick_count(
-        (llm_out.intro or llm_out.reasoning or "").strip(),
+        sanitize_recommendation_intro(
+            (llm_out.intro or llm_out.reasoning or "").strip(),
+            fallback=fallback_intro,
+        ),
         len(books),
     )
     if not intro and books:
-        intro = default_recommendation_intro(len(books), read_titles=read_titles)
+        intro = fallback_intro
     notes_by_id = {n.book_id: n.blurb.strip() for n in llm_out.book_notes}
 
     lines = [intro, ""] if intro else []
@@ -77,28 +86,6 @@ def stream_recommendations(
         stream.reset_reply()
     stream.start_reply()
 
-    intro = align_intro_with_pick_count(
-        (llm_out.intro or llm_out.reasoning or "").strip(),
-        len(books),
-    )
-    if not intro and books:
-        intro = default_recommendation_intro(len(books), read_titles=read_titles)
-    notes_by_id = {n.book_id: n.blurb.strip() for n in llm_out.book_notes}
-
-    if intro:
-        stream.write(intro + "\n\n")
-
-    for i, book in enumerate(books, 1):
-        stream.write(f"{i}. *{book['title']}* by {book['author']}\n")
-        blurb = notes_by_id.get(book["id"]) or blurb_from_catalog(
-            book, read_titles=read_titles
-        )
-        stream.write(_indented_blurb(blurb, book) + "\n\n")
-
-    stream.write("\n" + llm_out.follow_up.strip() + "\n\n")
-    for line in footer_lines if footer_lines is not None else recommendation_footer_lines():
-        stream.write(line + "\n")
-
     body = format_recommendations(
         llm_out,
         books,
@@ -107,12 +94,7 @@ def stream_recommendations(
         read_titles=read_titles,
         footer_lines=footer_lines,
     )
-    if include_links and link_by_id:
-        extra = append_purchase_links_block(books, link_by_id)
-        if extra:
-            stream.write(extra)
-            body += extra
-
+    stream.write(body)
     stream.end_reply()
     return body
 
@@ -174,9 +156,12 @@ def format_backlog_recommendations(
 ) -> str:
     by_key = {c["key"]: c for c in candidates}
     size = backlog_size if backlog_size is not None else len(candidates)
-    intro = (llm_out.intro or "").strip()
-    if not intro:
-        intro = default_backlog_recommendation_intro(len(llm_out.pick_keys), backlog_size=size)
+    fallback_intro = default_backlog_recommendation_intro(
+        len(llm_out.pick_keys), backlog_size=size
+    )
+    intro = sanitize_recommendation_intro(
+        (llm_out.intro or "").strip(), fallback=fallback_intro
+    ) or fallback_intro
     notes_by_key = {n.candidate_key: n.blurb.strip() for n in llm_out.pick_notes}
 
     lines = [intro, ""] if intro else []

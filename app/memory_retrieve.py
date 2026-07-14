@@ -29,11 +29,18 @@ _CATALOG_DISCOVERY_PHRASES = (
     "outside my tbr",
     "outside my backlog",
     "outside my list",
+    "outside of my want",
+    "outside of my tbr",
+    "outside of my backlog",
+    "outside of my list",
+    "outside of my want list",
     "not on my want",
     "not on my tbr",
     "not on my list",
     "beyond my want",
     "beyond my tbr",
+    "beyond of my want",
+    "beyond of my backlog",
     "new to me",
     "from the catalog",
     "from your catalog",
@@ -98,6 +105,12 @@ def looks_like_explicit_catalog_request(user_msg: str) -> bool:
     ):
         return True
     if re.search(r"\bnot\s+from\s+my\s+(?:backlog|tbr|want)\b", lower):
+        return True
+    # "outside of my backlog" (with optional "of") — substring "outside my backlog" misses this.
+    if re.search(
+        r"\b(?:outside|beyond)\s+(?:of\s+)?my\s+(?:backlog|tbr|want(?:\s+list)?|list)\b",
+        lower,
+    ):
         return True
     if any(p in lower for p in _CATALOG_DISCOVERY_PHRASES):
         return True
@@ -889,7 +902,9 @@ async def fetch_backlog_candidates(
         if book_id is not None:
             books = await store.get_books_by_ids([int(book_id)])
             if books:
-                blurb = (books[0].get("description") or "").strip() or None
+                from app.catalog_pitches import prefer_english_catalog_text
+
+                blurb = prefer_english_catalog_text(books[0]) or None
 
         candidate = BacklogCandidate(
             key=key,
@@ -949,19 +964,134 @@ def _read_note_suggests_incomplete(row: dict[str, Any]) -> bool:
     return any(m in note for m in _INCOMPLETE_READ_NOTE_MARKERS)
 
 
+# High-frequency note words that create false "links" (e.g. "perspective" → any pick).
+_EVIDENCE_STOPWORDS = frozenset(
+    {
+        "about",
+        "after",
+        "again",
+        "amazing",
+        "because",
+        "before",
+        "being",
+        "book",
+        "books",
+        "could",
+        "didn't",
+        "does",
+        "doesn't",
+        "enough",
+        "every",
+        "favorites",
+        "favorite",
+        "first",
+        "from",
+        "good",
+        "great",
+        "have",
+        "into",
+        "just",
+        "liked",
+        "like",
+        "loved",
+        "make",
+        "more",
+        "most",
+        "much",
+        "never",
+        "other",
+        "people",
+        "perspective",
+        "pretty",
+        "quite",
+        "rather",
+        "really",
+        "same",
+        "should",
+        "similar",
+        "something",
+        "story",
+        "super",
+        "than",
+        "that",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "very",
+        "was",
+        "were",
+        "what",
+        "when",
+        "which",
+        "while",
+        "with",
+        "would",
+    }
+)
+
+CONTRAST_MIN_SCORE = 1.5
+CONTRAST_TITLE_LIMIT = 2
+
+
 def _evidence_tokens(text: str) -> set[str]:
     words = re.findall(r"[a-z0-9']+", (text or "").lower())
-    return {w for w in words if len(w) >= 4}
+    return {w for w in words if len(w) >= 4 and w not in _EVIDENCE_STOPWORDS}
 
 
-def pick_read_evidence_rows(
+def _pick_evidence_tokens(pick: dict[str, Any]) -> set[str]:
+    pick_text = " ".join(
+        str(pick.get(k) or "")
+        for k in ("title", "author", "description", "genres")
+    )
+    # Strip friend-note / memory labels so "Martian energy" in a whisper doesn't
+    # count as the user's finished-read evidence pool for scoring.
+    pick_text = re.sub(
+        r"(?i)(?:friend(?:'s)?\s+note|your [nN]ote|recommended by)[^\n]*",
+        " ",
+        pick_text,
+    )
+    return _evidence_tokens(pick_text)
+
+
+def score_read_against_pick(
+    row: dict[str, Any],
+    pick: dict[str, Any],
+    *,
+    pick_toks: set[str] | None = None,
+) -> float:
+    """Thematic overlap score: note > catalog > title; rating is a light tiebreaker."""
+    toks = pick_toks if pick_toks is not None else _pick_evidence_tokens(pick)
+    if not toks:
+        return 0.0
+    note_toks = _evidence_tokens(row.get("read_note") or "")
+    catalog_toks = _evidence_tokens(
+        row.get("catalog_blurb") or row.get("description") or ""
+    )
+    title_toks = _evidence_tokens(
+        f"{row.get('title') or ''} {row.get('author') or ''}"
+    )
+    genres_toks = _evidence_tokens(row.get("genres") or "")
+    rating = float(row.get("rating") or 0)
+    return (
+        1.0 * len(toks & note_toks)
+        + 0.6 * len(toks & catalog_toks)
+        + 0.35 * len(toks & genres_toks)
+        + 0.2 * len(toks & title_toks)
+        + 0.1 * rating
+    )
+
+
+def _eligible_read_evidence_rows(
     read_rows: list[dict[str, Any]],
     *,
-    pick: dict[str, Any] | None = None,
     want_title_keys: set[str] | None = None,
-    limit: int = 4,
 ) -> list[dict[str, Any]]:
-    """Choose diverse, thematic read rows for justify — not the same default every time."""
     from app.list_match_utils import normalize_title_key
 
     want_keys = want_title_keys or set()
@@ -977,6 +1107,85 @@ def pick_read_evidence_rows(
         if _read_note_suggests_incomplete(row):
             continue
         eligible.append(row)
+    return eligible
+
+
+def pick_read_contrast_titles(
+    pick: dict[str, Any],
+    read_rows: list[dict[str, Any]],
+    *,
+    want_title_keys: set[str] | None = None,
+    limit: int = CONTRAST_TITLE_LIMIT,
+    min_score: float = CONTRAST_MIN_SCORE,
+) -> list[dict[str, Any]]:
+    """
+    Top finished reads that thematically support the current pick (Phase C).
+
+    Returns row dicts with `_contrast_score` attached. Empty when no read clears
+    ``min_score`` — callers should then avoid forcing a weak read citation.
+    """
+    eligible = _eligible_read_evidence_rows(read_rows, want_title_keys=want_title_keys)
+    if not eligible or not pick:
+        return []
+
+    pick_toks = _pick_evidence_tokens(pick)
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for row in eligible:
+        score = score_read_against_pick(row, pick, pick_toks=pick_toks)
+        if score < min_score:
+            continue
+        scored.append((score, row))
+    scored.sort(key=lambda item: (-item[0], item[1].get("title") or ""))
+
+    chosen: list[dict[str, Any]] = []
+    seen_authors: set[str] = set()
+    for score, row in scored:
+        author = ((row.get("author") or "").split(",")[0]).strip().lower()
+        if author and author in seen_authors:
+            continue
+        item = dict(row)
+        item["_contrast_score"] = score
+        chosen.append(item)
+        if author:
+            seen_authors.add(author)
+        if len(chosen) >= limit:
+            break
+    return chosen
+
+
+def format_contrast_titles_section(contrast_rows: list[dict[str, Any]]) -> str:
+    """Prompt block listing preferred fit anchors for cross-book reasoning."""
+    if not contrast_rows:
+        return (
+            "\n\nPreferred fit anchors: (none with a strong thematic overlap — "
+            "lead with the pick's substance; do NOT force a weak read-list analogy.)"
+        )
+    lines: list[str] = []
+    for row in contrast_rows:
+        title = (row.get("title") or "Unknown").strip()
+        author = (row.get("author") or "unknown").strip()
+        note = (row.get("read_note") or "").strip()
+        snippet = f"- *{title}* by {author}"
+        if note:
+            snippet += f" — note: {note[:220]}"
+        lines.append(snippet)
+    return (
+        "\n\nPreferred fit anchors (cite 1–2 of THESE only when you can name a "
+        "concrete shared trait from the note/catalog — theme, subject, pacing, or tone. "
+        "Skip the cite if the link would be vague):\n"
+        + "\n".join(lines)
+    )
+
+
+def pick_read_evidence_rows(
+    read_rows: list[dict[str, Any]],
+    *,
+    pick: dict[str, Any] | None = None,
+    want_title_keys: set[str] | None = None,
+    limit: int = 4,
+) -> list[dict[str, Any]]:
+    """Choose diverse, thematic read rows for justify — not the same default every time."""
+    eligible = _eligible_read_evidence_rows(read_rows, want_title_keys=want_title_keys)
 
     if not eligible:
         return read_rows[:limit]
@@ -984,19 +1193,10 @@ def pick_read_evidence_rows(
     if pick is None:
         return _spread_read_sample(eligible, limit)
 
-    pick_text = " ".join(
-        str(pick.get(k) or "")
-        for k in ("title", "author", "description", "genres")
-    )
-    pick_toks = _evidence_tokens(pick_text)
-
+    pick_toks = _pick_evidence_tokens(pick)
     scored: list[tuple[float, dict[str, Any]]] = []
     for row in eligible:
-        note = (row.get("read_note") or "")
-        row_text = f"{row.get('title', '')} {note} {row.get('author', '')}"
-        overlap = len(pick_toks & _evidence_tokens(row_text))
-        rating = float(row.get("rating") or 0)
-        scored.append((overlap + rating * 0.15, row))
+        scored.append((score_read_against_pick(row, pick, pick_toks=pick_toks), row))
     scored.sort(key=lambda item: (-item[0], item[1].get("title") or ""))
 
     chosen: list[dict[str, Any]] = []
@@ -1070,6 +1270,20 @@ def format_read_row_for_discuss(
     return "\n".join(parts)
 
 
+def _use_thematic_read_selection(
+    discuss_intent: str | None,
+    pick: dict[str, Any] | None,
+) -> bool:
+    """Phase C: when discussing a specific pick, rank reads by thematic overlap."""
+    if pick is None:
+        return False
+    return discuss_intent in (
+        "justify_prior",
+        "last_rec",
+        "memory_query",
+    )
+
+
 async def build_read_context_lines_for_discuss(
     store: Store,
     phone: str,
@@ -1078,19 +1292,24 @@ async def build_read_context_lines_for_discuss(
     pick: dict[str, Any] | None = None,
     discuss_intent: str | None = None,
 ) -> list[str]:
-    """Read rows with notes/ratings; justify mode uses thematic, diverse evidence."""
+    """Read rows with notes/ratings; fit modes use thematic, diverse evidence."""
     from app.list_match_utils import normalize_title_key
 
     rows = await store.get_read_list(phone)
     want_rows = await store.get_want_list(phone)
     want_keys = {normalize_title_key(r.get("title") or "") for r in want_rows if r.get("title")}
 
-    if discuss_intent == "justify_prior":
+    if _use_thematic_read_selection(discuss_intent, pick):
+        evidence_limit = (
+            min(limit, READ_CONTEXT_JUSTIFY_LIMIT)
+            if discuss_intent == "justify_prior"
+            else min(limit, 8)
+        )
         selected = pick_read_evidence_rows(
             rows,
             pick=pick,
             want_title_keys=want_keys,
-            limit=min(limit, READ_CONTEXT_JUSTIFY_LIMIT),
+            limit=evidence_limit,
         )
     else:
         with_signal = [
@@ -1123,9 +1342,9 @@ def format_read_context_section(
     if not lines:
         return ""
     header = "Books they've read (use notes + catalog to explain fit — do not recommend new titles)"
-    if discuss_intent == "justify_prior":
+    if discuss_intent in ("justify_prior", "last_rec"):
         header = (
-            "Finished reads with notes (cite 1–2 of THESE as evidence — vary your picks; "
+            "Finished reads with notes (prefer Preferred fit anchors below; "
             "do not default to Crime and Punishment unless it is the best thematic match)"
         )
     return f"\n\n{header}:\n" + "\n".join(lines)
@@ -1139,7 +1358,12 @@ async def build_read_context_section_for_discuss(
     pick: dict[str, Any] | None = None,
     discuss_intent: str | None = None,
 ) -> str:
+    from app.list_match_utils import normalize_title_key
+
     want_rows = await store.get_want_list(phone)
+    rows = await store.get_read_list(phone)
+    want_keys = {normalize_title_key(r.get("title") or "") for r in want_rows if r.get("title")}
+
     lines = await build_read_context_lines_for_discuss(
         store,
         phone,
@@ -1148,8 +1372,18 @@ async def build_read_context_section_for_discuss(
         discuss_intent=discuss_intent,
     )
     section = format_read_context_section(lines, discuss_intent=discuss_intent)
+
+    contrast_section = ""
+    if _use_thematic_read_selection(discuss_intent, pick) and pick is not None:
+        contrasts = pick_read_contrast_titles(
+            pick,
+            rows,
+            want_title_keys=want_keys,
+        )
+        contrast_section = format_contrast_titles_section(contrasts)
+
     guard = format_want_list_guard_section(want_rows)
-    return section + guard
+    return section + contrast_section + guard
 
 
 async def fetch_read_memory_context(
@@ -1161,3 +1395,33 @@ async def fetch_read_memory_context(
     """Recent reads with notes/ratings for contrast in backlog rec."""
     rows = await store.get_read_list(phone)
     return rows[:limit]
+
+
+async def fetch_read_fit_rows(
+    store: Store,
+    phone: str,
+    *,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Finished reads enriched with English catalog blurbs for Phase C fit scoring."""
+    from app.catalog_pitches import prefer_english_catalog_text
+
+    rows = await store.get_read_list(phone)
+    out: list[dict[str, Any]] = []
+    book_ids = [int(r["id"]) for r in rows[:limit] if r.get("id") is not None]
+    by_id: dict[int, dict[str, Any]] = {}
+    if book_ids:
+        for book in await store.get_books_by_ids(book_ids):
+            by_id[int(book["id"])] = book
+    for row in rows[:limit]:
+        item = dict(row)
+        bid = row.get("id")
+        if bid is not None and int(bid) in by_id:
+            book = by_id[int(bid)]
+            item["catalog_blurb"] = prefer_english_catalog_text(book) or None
+            item["description"] = book.get("description") or item.get("description")
+            item["genres"] = book.get("genres") or item.get("genres")
+            item["tropes"] = book.get("tropes") or item.get("tropes")
+            item["themes"] = book.get("themes") or item.get("themes")
+        out.append(item)
+    return out

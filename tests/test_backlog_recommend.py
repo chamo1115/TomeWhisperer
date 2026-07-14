@@ -17,7 +17,7 @@ def test_format_backlog_uses_want_list_footer():
     out = BacklogRecommendOut(
         intro="From your saved list:",
         pick_keys=["custom:0"],
-        pick_notes=[BacklogPickNote(candidate_key="custom:0", blurb="**Why this fits today:** note")],
+        pick_notes=[BacklogPickNote(candidate_key="custom:0", blurb="You noted this for a deep commodity dive.")],
         follow_up="Should I add this to your want list?",
     )
     candidates = [

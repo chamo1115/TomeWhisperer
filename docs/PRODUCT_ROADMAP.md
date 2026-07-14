@@ -2,7 +2,7 @@
 
 Living plan for post–300k-catalog work. **English.** No Redis in beta; SQLite only; Ollama `qwen2.5:14b` for planner and recommend/discuss.
 
-**Last updated:** 2026-07-14 — **M1.696 Phase 4.2 ✅**. **M1.7a Phase 5.1:** A+B ✅ signed off → **C next** → M1.696 Phase 5 polish → M1.67 *(optional)* → **M1.7** video playtest. Checkpoint: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
+**Last updated:** 2026-07-14 — **M1.696 Phase 4.2 ✅**. **M1.7a Phase 5.1:** A+B+C ✅ (C smoke signed off; C+ recommend blurb polish) → commit/push → shelf enrich → M1.696 Phase 5 polish *(optional)* → M1.67 *(optional)* → **M1.7** video playtest. Checkpoint: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 
 ---
 
@@ -549,7 +549,7 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | **M1.68 — Reading memory ingestion** | **✅ Complete** | **P1.9** Phases 1–9: welcome, messy paste, chat notes, whisper API | Paste messy lists; notes in DB | [M1_68_ONBOARDING.md](./M1_68_ONBOARDING.md) |
 | **M1.68b — Goodreads CSV** | **Deferred** | Convenience import for minority cohort | CSV export → read/want + reviews | [M1_68b_GOODREADS_IMPORT.md](./M1_68b_GOODREADS_IMPORT.md); post-M1.7 or on demand |
 | **M1.67 — Oracle Cloud deploy** | **Optional (pre-playtest)** | Always Free ARM VM: Ollama + polling + systemd; sync `.env` + `tomewhisperer.db` | 24/7 Telegram when dev laptop off — **or** coordinate polling windows on Mac | [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
-| **M1.7a — Reading memory first** | **Phases 1–4 ✅ · 5.1 A+B ✅ → C** | **D21** — backlog-first + friend memory; **5.1** B signed off | Backlog decisions + friend rec; cross-book discuss next | [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) · [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) |
+| **M1.7a — Reading memory first** | **Phases 1–4 ✅ · 5.1 A+B+C ✅** | **D21** — backlog-first + friend memory; discuss synthesis complete | Backlog decisions + friend rec + cross-book discuss | [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) · [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) |
 | **M1.7c — Lazy book enrichment** | **Deferred (post–M1.7a)** | Unknown/custom titles → OL metadata queue → catalog profile for future evidence | Custom want titles get blurbs over time | Retention signal or metadata gap blocks backlog quality |
 | **M1.69 — `find_book` + acquisition v0** | **✅ Shipped (frozen)** | **P2.1a** + **D20** — on-demand deep links only | “Help me find *X*” → Libby + Kindle + … | No new investment unless users request |
 | **M1.696 — Whisper (Telegram social share)** | **4.2 ✅ · 5.1 via M1.7a** | Phases **1–4.2 ✅**; discuss quality tracked under 5.1 | Friend rec queryable; Phase C / playtest remaining | [M1_696_WHISPER.md](./M1_696_WHISPER.md) |
@@ -580,7 +580,7 @@ ANN index, Redis/SQS, Postgres, multi-worker. Target ~100 concurrent users.
 | 2 | ~~M1.75f + M1.6f core~~ ✅ Shipped | M1.75f / M1.6f |
 | 3 | ~~M1.68~~ ✅ Phases 1–9 complete | M1.68 |
 | 4 | ~~M1.69~~ — `find_book` ✅ **frozen** | M1.69 |
-| 5 | **M1.7a Phase 5.1** — Discuss synthesis (**A+B ✅ → C**) then **M1.696** Phase 5 polish | **Active** — [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) |
+| 5 | **M1.7a Phase 5.1** — Discuss synthesis **A+B+C ✅** → playtest; then **M1.696** Phase 5 polish | **Active** — commit/push C, then [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) |
 | 6 | **M1.67** — Oracle Cloud deploy *(optional)* | M1.67 — only if 24/7 needed before/during playtest |
 | 7 | **M1.7** — friend playtest (20–50) — **memory hypothesis** | M1.7 |
 | 9 | **M1.7b** — backlog decision surface (Telegram UX) — **if playtest retention** | M1.7b |
@@ -753,7 +753,7 @@ python scripts/init_db_ol.py --append
 - [x] **M1.696** Whisper — Phases **1–4.2 ✅** ([M1_696_WHISPER.md](./M1_696_WHISPER.md))
 - [ ] **M1.67** Oracle Cloud deploy — 24/7 Telegram (**optional** — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md))
 - [x] **M1.7a** reading memory first Phases 1–4 — backlog + events + friend memory ([M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md))
-- [~] **M1.7a Phase 5.1** discuss synthesis — **A+B ✅ → C next** ([M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) § 2026-07-14)
+- [x] **M1.7a Phase 5.1** discuss synthesis — **A+B+C ✅** ([M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) § 2026-07-14)
 - [ ] M1.7 friend playtest — **after M1.68 + M1.7a + M1.696** (M1.67 optional; prefer after 5.1C)
 - [ ] **M1.7b** backlog decision surface — **post–M1.7**, if retention validates
 - [ ] **M1.9** bookshelf photo import — **P2**, post-retention (before or instead of M1.68b per cohort)
@@ -1289,7 +1289,7 @@ User B opens the whisper (in-bot or via deep link), sees a **whisper card**, one
 | **3c** | Share UI polish + polling callbacks | — ✅ |
 | **4.1** | Recipient deep link → TBR → next-step confirmation (Telegram) | Manual E2E ✅ (2026-07-13) |
 | **4.2** | Friend memory writes + “what did [name] recommend?” discuss + list footers | **G7** ✅ (interim: `test_whisper_memory.py`) |
-| **5.1** | **M1.7a discuss synthesis** — A+B ✅ → **C next** (A.5 post-playtest) | [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) |
+| **5.1** | **M1.7a discuss synthesis** — A+B+C ✅ (A.5 post-playtest) | [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) |
 | 5 | Whisper polish + M1.7 demo gate | E1 regression optional |
 
 **Research gates 🔬** ([RESEARCH_GATES.md](../research/RESEARCH_GATES.md) · **E7** · `whisper_gold.json`): **G5** before 2.1 ✅ · **G6** after 2.2 ✅ · **G7** after 4.2 · **G4** (E6) before M1.7. **M1.7a:** G1–G2 ✅ · G3 ⬜ E2 TBD.
@@ -1805,9 +1805,9 @@ User sends photo(s) of bookshelf (vertical spines)
 
 ## Next step (start here)
 
-**Immediate:** Push Phase **B** → **M1.7a Phase 5.1C** (cross-book reasoning) → **M1.696** Phase 5 polish → **M1.67** *(optional)* → **M1.7** video playtest → **A.5** post-playtest.
+**Immediate:** Telegram smoke Phase **C** → push → **M1.696** Phase 5 polish → **M1.67** *(optional)* → **M1.7** video playtest → **A.5** post-playtest.
 
-1. **M1.7a Phase 5.1C:** Cross-book reasoning — [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) ← **next**
+1. **M1.7a Phase 5.1:** Discuss synthesis A+B+C ✅ — [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) ← **commit/push C, shelf enrich, then playtest**
 2. **M1.696:** Phase 5 polish — [M1_696_WHISPER.md](./M1_696_WHISPER.md) (4.2 ✅)
 3. **M1.67:** Oracle deploy *(optional)* — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) · quick ref [DEPLOY_ORACLE.md](./DEPLOY_ORACLE.md)
 4. **M1.7:** friend playtest — [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md)
@@ -1819,11 +1819,11 @@ User sends photo(s) of bookshelf (vertical spines)
 
 > **Where we are (2026-07-14):** M1 + M1.5 + M1.75 + **M1.6** + **M1.75f** + **M1.6f** + **M1.69** + **M1.68** ✅ + **M1.7a Phases 1–4** ✅ + **M1.696 Phases 1–4.2** ✅. **Product refocus:** reading memory / **decision support** (D21).
 >
-> **You are here:** **M1.7a Phase 5.1 Discuss synthesis** — **A ✅ B ✅ signed off** → **Phase C next**. Branch: `m696-whisper-phases-1-2`. Source of truth: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) § Session checkpoint 2026-07-14 (B sign-off).
+> **You are here:** **M1.7a Phase 5.1 Discuss synthesis** — **A ✅ B ✅ C ✅**. Branch: `m696-whisper-phases-1-2`. Source of truth: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 >
-> **Do not implement A.5** until after M1.7 playtest. Order: **C → playtest → A.5**.
+> **Do not implement A.5** until after M1.7 playtest. Order: **Telegram C smoke → playtest → A.5**.
 >
-> **Key files:** `app/prompts.py`, `app/discuss_utils.py` (`classify_discuss_submode`), `app/llm.py`, `app/memory_retrieve.py` (`pick_read_evidence_rows`), `app/action_runner.py` (`_run_discuss`).
+> **Key files:** `app/prompts.py` (`CROSS_BOOK_FIT_RULES`), `app/memory_retrieve.py` (`pick_read_contrast_titles`), `app/discuss_utils.py`, `app/llm.py`, `app/action_runner.py` (`_run_discuss`).
 >
 > **Playtest account:** `tg:5988752925`. Runtime: `python scripts/run_telegram_polling.py` · `@TomeWhispererBot` · `data/tomewhisperer.db`.
 >

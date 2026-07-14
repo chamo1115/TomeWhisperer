@@ -287,7 +287,13 @@ def discuss_reply_cites_unlogged_as_finished(
     read_list: list[dict[str, Any]],
     allowed_books: list[dict[str, Any]] | None = None,
 ) -> str | None:
-    """Catch discuss claiming the user finished a title that is not on their read list."""
+    """
+    Catch discuss treating a title as the user's finished read / personal taste proof
+    when it is not on their read list.
+
+    Covers hard past-tense ("you loved The Martian") and soft comparisons from friend-note
+    metaphors that leak into chat history ("like The Martian", "Martian energy", "vibe you enjoy").
+    """
     if not reply.strip():
         return None
     from app.list_match_utils import normalize_title_key, title_matches_query
@@ -304,6 +310,7 @@ def discuss_reply_cites_unlogged_as_finished(
         "you finished",
         "you loved",
         "you enjoyed",
+        "you enjoy",
         "did for you",
         "as you did with",
         "like you did with",
@@ -313,7 +320,44 @@ def discuss_reply_cites_unlogged_as_finished(
         "your previous read",
         "you've finished",
     )
-    if not any(cue in lower for cue in past_cues):
+    comparison_cues = (
+        "like *",
+        "similar to",
+        "reminiscent of",
+        "in the vein of",
+        "same energy",
+        "that energy",
+        "vibe you",
+        "energy you",
+        "problem-solving vibe",
+        "as in *",
+        "compares to",
+        "compared to",
+        "reminds you of",
+    )
+    has_evidence_language = any(cue in lower for cue in past_cues) or any(
+        cue in lower for cue in comparison_cues
+    )
+
+    def _is_logged_or_allowed(title: str) -> bool:
+        key = normalize_title_key(title)
+        if key in read_keys:
+            return True
+        if any(title_matches_query(title, r.get("title") or "") for r in read_list):
+            return True
+        if any(title_matches_query(title, b.get("title") or "") for b in allowed):
+            return True
+        return False
+
+    # Soft metaphor without markdown: "Martian energy" from Simon's whisper note.
+    if re.search(r"\bmartian\s+energy\b", lower) and not _is_logged_or_allowed("The Martian"):
+        return (
+            "I don't have *The Martian* on your finished-read list — phrases like "
+            "\"Martian energy\" in a friend's note are just vibe metaphors. "
+            "I can connect the pick to books you've actually logged."
+        )
+
+    if not has_evidence_language:
         return None
 
     for raw in extract_mentioned_titles(reply):
@@ -321,18 +365,15 @@ def discuss_reply_cites_unlogged_as_finished(
         if len(title) < 4:
             continue
         key = normalize_title_key(title)
-        if key in read_keys:
-            continue
-        if any(title_matches_query(title, r.get("title") or "") for r in read_list):
-            continue
-        if any(title_matches_query(title, b.get("title") or "") for b in allowed):
+        if _is_logged_or_allowed(title):
             continue
         # Ignore short fragments that are not real titles
         if len(key.split()) < 2 and len(key) < 12:
             continue
         return (
             f"I don't have *{title}* on your finished-read list, so I shouldn't treat it as "
-            "something you've already read. Ask about a pick using books you've logged, "
+            "something you've already read (including soft comparisons like "
+            "\"like {title}\"). Ask about a pick using books you've logged, "
             "or say *list my read books* if something is missing."
         )
     return None

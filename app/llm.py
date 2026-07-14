@@ -350,6 +350,33 @@ async def discuss_recommendations(
     )
 
 
+def _sanitize_discuss_book_description(description: str, *, pick_title: str) -> str:
+    """Neutralize cross-title vibe metaphors; suppress non-English OL copy."""
+    from app.catalog_pitches import looks_non_english_catalog_text
+
+    text = (description or "").strip()
+    if not text:
+        return "No description in catalog."
+    if looks_non_english_catalog_text(text):
+        return (
+            "No English catalog description on file — use title/author/genres only; "
+            "do not invent plot; never paste non-English copy."
+        )
+    pick_l = (pick_title or "").lower()
+    if "martian" not in pick_l and re.search(r"(?i)\bmartian\s+energy\b", text):
+        text = re.sub(
+            r"(?i)\b(?:very\s+)?martian\s+energy\b",
+            "hard-SF problem-solving energy",
+            text,
+        )
+        if "Vibe metaphor only" not in text:
+            text += (
+                " [Vibe metaphor only — NOT a finished read of *The Martian* "
+                "unless listed under finished reads.]"
+            )
+    return text[:900]
+
+
 def _discuss_books_prompt(
     user_msg: str,
     conversation_context: str,
@@ -363,8 +390,14 @@ def _discuss_books_prompt(
     books_text = "\n".join(
         f"- id={b['id']}: {b['title']} by {b['author']}\n"
         f"  Genres: {b.get('genres', '') or 'unknown'}\n"
-        f"  Description: {(b.get('description') or 'No description in catalog.')[:900]}"
+        f"  Description: {_sanitize_discuss_book_description(b.get('description') or '', pick_title=str(b.get('title') or ''))}"
         for b in recommended_books
+    )
+    # Last-rec / Simon list history often re-injects "Martian energy" into Recent conversation.
+    conversation_context = re.sub(
+        r"(?i)\b(?:very\s+)?martian\s+energy\b",
+        "hard-SF problem-solving energy",
+        conversation_context or "",
     )
     read_section = read_context_section or ""
     if not read_section and read_books:
@@ -418,15 +451,31 @@ def _discuss_books_prompt(
     if discuss_intent == "justify_prior":
         memory_section = (
             "\n\nJUSTIFY MODE: Answer about the ONE recommended pick only. "
-            "Cite 1–2 titles ONLY from the finished-read section (never from Catalog comparison phrases). "
-            "Use the exact pick title from Recommended books above."
+            "Prefer Preferred fit anchors; each cite needs a concrete theme/tone/pacing trait. "
+            "If anchors are empty/weak, skip read cites. Exact pick title."
         )
     if discuss_intent == "last_rec" and discuss_submode == "pick_synthesis":
         memory_section = (
             "\n\nPICK SYNTHESIS: Lead with the pick's Description substance. "
-            "Only cite finished-read titles listed in the read-context section — "
-            "never treat Catalog/'like The Martian' phrases as books they read. "
-            "Exact pick title. 3–5 sentences."
+            "Optionally cite one Preferred fit anchor with a concrete trait; skip if weak. "
+            "Never treat Catalog/note metaphors ('Martian energy', 'like The Martian') as "
+            "books they finished — even if those phrases appear in Recent conversation. "
+            "Only finished-read / Preferred fit anchors count. Exact pick title. 3–5 sentences."
+        )
+    # Sticky when any pick desc still smells like a cross-title metaphor (chat history too).
+    if any(
+        re.search(r"(?i)martian|vibe metaphor only", b.get("description") or "")
+        and "martian" not in (b.get("title") or "").lower()
+        for b in recommended_books
+    ) or re.search(r"(?i)martian\s+energy", conversation_context or ""):
+        memory_section += (
+            "\nCRITICAL: Ignore 'Martian energy' / soft 'like The Martian' phrases in notes "
+            "or conversation history. The user has NOT logged The Martian as finished "
+            "unless that exact title appears under finished reads / Preferred fit anchors."
+        )
+    if discuss_submode == "why_should_read":
+        memory_section += (
+            "\nPrefer Preferred fit anchors for any read-list cite; skip weak analogies."
         )
     has_no_catalog_only = any(
         "(No catalog entry on file" in (b.get("description") or "")
@@ -485,19 +534,53 @@ def _truncate(text: str, max_len: int = 1500) -> str:
     return "…" + text[-max_len:]
 
 
-def _format_candidate_for_prompt(book: dict[str, Any]) -> str:
+def _format_candidate_for_prompt(
+    book: dict[str, Any],
+    *,
+    read_rows: list[dict[str, Any]] | None = None,
+    used_anchor_titles: set[str] | None = None,
+) -> str:
+    from app.catalog_pitches import prefer_english_catalog_text
+    from app.recommend_notes import fit_anchor_titles_for_book
+
+    english = prefer_english_catalog_text(book)
     pitch = enrichment_pitch_for_book(book)
-    if pitch:
-        body = pitch[:900]
+    if english and pitch and english == pitch.strip():
+        body = english[:900]
         body_label = "Pitch"
-    else:
-        body = (book.get("description") or "No description.")[:900]
+    elif english:
+        body = english[:900]
         body_label = "Description"
-    return (
-        f"- id={book['id']}: {book['title']} by {book['author']}\n"
-        f"  Genres: {book.get('genres', '') or 'unknown'}\n"
-        f"  {body_label}: {body}"
-    )
+    else:
+        genres = (book.get("genres") or book.get("subjects") or "").strip() or "unknown"
+        body = (
+            f"(No English catalog blurb on file — genres: {genres}. "
+            "Paraphrase lightly from title/author/genres only; do not invent plot.)"
+        )
+        body_label = "Description"
+    lines = [
+        f"- id={book['id']}: {book['title']} by {book['author']}",
+        f"  Genres: {book.get('genres', '') or 'unknown'}",
+        f"  {body_label}: {body}",
+    ]
+    if read_rows is not None:
+        anchors = fit_anchor_titles_for_book(
+            book, read_rows, used_titles=used_anchor_titles, limit=1
+        )
+        if anchors:
+            if used_anchor_titles is not None:
+                used_anchor_titles.update(anchors)
+            lines.append(
+                "  Preferred fit anchors: "
+                + "; ".join(f"*{t}*" for t in anchors)
+                + " — cite only with a concrete shared trait for THIS pick"
+            )
+        else:
+            lines.append(
+                "  Preferred fit anchors: (none — do NOT force a read-list analogy; "
+                "lead with catalog + the user's ask)"
+            )
+    return "\n".join(lines)
 
 
 def _query_led_prompt_block(
@@ -518,8 +601,8 @@ def _query_led_prompt_block(
         lines.append(f"Search emphasis: {_truncate(retrieve_query_blob, 500)}")
     lines.extend(
         [
-            "Lead every **Why I think you'll like this:** with how THIS PICK matches that ask — setting, genre, tropes, tone.",
-            "Do NOT open every why with 'If you enjoyed [read-list title]…' unless that read genuinely shares the same criteria.",
+            "Lead each synthesized blurb paragraph with how THIS PICK matches that ask — setting, genre, tropes, tone.",
+            "Do NOT open every blurb with 'If you enjoyed [read-list title]…' unless that read genuinely shares the same criteria.",
             "Reading taste / read-list titles are secondary — use only for pacing or depth overlap when relevant.",
             "",
         ]
@@ -540,8 +623,13 @@ def _build_recommend_user_prompt(
     pick_max: int = 3,
     query_led: bool = False,
     retrieve_query_blob: str = "",
+    read_rows: list[dict[str, Any]] | None = None,
 ) -> str:
-    candidates_text = "\n".join(_format_candidate_for_prompt(b) for b in prompt_candidates)
+    used: set[str] = set()
+    candidates_text = "\n".join(
+        _format_candidate_for_prompt(b, read_rows=read_rows, used_anchor_titles=used)
+        for b in prompt_candidates
+    )
     ctx = _truncate(recommend_context) if recommend_context else ""
     if pick_min == pick_max:
         pick_line = f"Pick exactly {pick_max} books"
@@ -573,13 +661,15 @@ def _build_recommend_user_prompt(
                 else f"Reading taste (use for fit): {read_taste_summary or 'not summarized'}"
             ),
             (
-                "Each blurb MUST include **Why I think you'll like this:** (lead with the user's criteria in QUERY-LED MODE) "
-                "and **About this book:** (catalog only)."
+                "Each blurb MUST be ONE unique English paragraph synthesizing ask-fit + catalog substance "
+                "(no Why/About headers). Use Preferred fit anchors per pick when listed; never the same "
+                "read for every pick. Use *Title* markup, never quoted titles."
                 if query_led
-                else "Each blurb MUST include **Why I think you'll like this:** (tie to read list/taste) "
-                "and **About this book:** (catalog only)."
+                else "Each blurb MUST be ONE unique English paragraph synthesizing fit + catalog substance "
+                "(no Why/About headers). Use Preferred fit anchors per pick when listed; never the same "
+                "read for every pick. Use *Title* markup, never quoted titles."
             ),
-            "You may reference read titles when explaining fit in blurbs, but forbidden titles must NOT appear as numbered picks.",
+            "Forbidden titles must NOT appear as numbered picks.",
             f"{pick_line} ONLY from these {len(prompt_candidates)} candidates — each a different book:",
             candidates_text,
         ]
@@ -598,9 +688,14 @@ def _build_explain_user_prompt(
     read_taste_summary: str = "",
     query_led: bool = False,
     retrieve_query_blob: str = "",
+    read_rows: list[dict[str, Any]] | None = None,
 ) -> str:
     locked_ids = [int(b["id"]) for b in locked_books]
-    books_text = "\n".join(_format_candidate_for_prompt(b) for b in locked_books)
+    used: set[str] = set()
+    books_text = "\n".join(
+        _format_candidate_for_prompt(b, read_rows=read_rows, used_anchor_titles=used)
+        for b in locked_books
+    )
     ctx = _truncate(recommend_context) if recommend_context else ""
     forbidden = ", ".join(read_titles) or "none"
     parts: list[str] = []
@@ -628,11 +723,10 @@ def _build_explain_user_prompt(
                 else f"Reading taste: {read_taste_summary or 'not summarized'}"
             ),
             (
-                "Each blurb MUST include **Why I think you'll like this:** (lead with the user's criteria in QUERY-LED MODE) "
-                "and **About this book:** (catalog only)."
-                if query_led
-                else "Each blurb MUST include **Why I think you'll like this:** (tie to read list/taste) "
-                "and **About this book:** (catalog only)."
+                "Each blurb MUST be ONE unique English paragraph (ask-fit + catalog substance). "
+                "Use Preferred fit anchors listed under THAT pick with a concrete trait; "
+                "if none, skip read-list analogies. Never reuse the same finished read for every pick. "
+                "Use *Title* markup, never quoted titles."
             ),
             f"LOCKED book_ids (return exactly this list in this order): {locked_ids}",
             "Explain these picks only:",
@@ -654,6 +748,7 @@ async def explain_recommendations(
     read_taste_summary: str = "",
     query_led: bool = False,
     retrieve_query_blob: str = "",
+    read_rows: list[dict[str, Any]] | None = None,
 ) -> tuple[RecommendOut | None, bool]:
     """Explain rerank-locked picks — LLM must not change book_ids."""
     if not locked_books:
@@ -669,6 +764,7 @@ async def explain_recommendations(
         read_taste_summary=read_taste_summary,
         query_led=query_led,
         retrieve_query_blob=retrieve_query_blob,
+        read_rows=read_rows,
     )
 
     def validate_locked(out: RecommendOut) -> RecommendOut:
@@ -713,6 +809,7 @@ async def explain_recommendations_stream(
     read_taste_summary: str = "",
     query_led: bool = False,
     retrieve_query_blob: str = "",
+    read_rows: list[dict[str, Any]] | None = None,
 ) -> AsyncIterator[str]:
     """Stream prose explanation for rerank-locked picks."""
     user_prompt = _build_explain_user_prompt(
@@ -725,6 +822,7 @@ async def explain_recommendations_stream(
         read_taste_summary=read_taste_summary,
         query_led=query_led,
         retrieve_query_blob=retrieve_query_blob,
+        read_rows=read_rows,
     )
     async for token in stream_ollama_tokens(
         get_recommend_explain_stream_system(),
@@ -749,6 +847,7 @@ async def recommend_books(
     pick_max: int = 3,
     query_led: bool = False,
     retrieve_query_blob: str = "",
+    read_rows: list[dict[str, Any]] | None = None,
 ) -> tuple[RecommendOut | None, bool]:
     prompt_candidates = candidate_books[:10]
     valid_ids = {b["id"] for b in prompt_candidates}
@@ -764,6 +863,7 @@ async def recommend_books(
         pick_max=pick_max,
         query_led=query_led,
         retrieve_query_blob=retrieve_query_blob,
+        read_rows=read_rows,
     )
 
     def validate_ids(out: RecommendOut) -> RecommendOut:
@@ -814,6 +914,7 @@ async def recommend_books_stream(
     pick_max: int = 3,
     query_led: bool = False,
     retrieve_query_blob: str = "",
+    read_rows: list[dict[str, Any]] | None = None,
 ) -> AsyncIterator[str]:
     """Stream a plain-text recommendation reply (CLI/Telegram perceived latency)."""
     prompt_candidates = candidate_books[:10]
@@ -829,6 +930,7 @@ async def recommend_books_stream(
         pick_max=pick_max,
         query_led=query_led,
         retrieve_query_blob=retrieve_query_blob,
+        read_rows=read_rows,
     )
     async for token in stream_ollama_tokens(
         get_recommend_stream_system(),
@@ -878,7 +980,14 @@ def _format_backlog_candidate_block(candidate: dict[str, Any]) -> str:
         lines.append("  - evidence: (none — user has not left a note)")
     blurb = (candidate.get("catalog_blurb") or "").strip()
     if blurb:
-        lines.append(f"  - catalog: {blurb[:500]}")
+        from app.catalog_pitches import looks_non_english_catalog_text
+
+        if looks_non_english_catalog_text(blurb):
+            lines.append(
+                "  - catalog: (non-English OL text suppressed — paraphrase from title/author only)"
+            )
+        else:
+            lines.append(f"  - catalog: {blurb[:500]}")
     return "\n".join(lines)
 
 
@@ -952,6 +1061,14 @@ async def recommend_backlog_books(
             raise ValueError("intro is required")
         if not out.follow_up:
             raise ValueError("follow_up is required")
+        from app.recommend_notes import normalize_title_markup, sanitize_recommendation_intro
+
+        fallback_intro = (
+            f"Here are {len(out.pick_keys)} picks from your want list that fit today:"
+        )
+        out.intro = sanitize_recommendation_intro(out.intro, fallback=fallback_intro)
+        for note in out.pick_notes:
+            note.blurb = normalize_title_markup(note.blurb)
         return out
 
     system = get_backlog_recommend_system()
@@ -1010,13 +1127,14 @@ def build_backlog_fallback_out(
             evidence = candidate["evidence_lines"][0]
         else:
             evidence = "You haven't left a note on this one yet."
-        about = (candidate.get("catalog_blurb") or candidate.get("title") or "").strip()
-        if len(about) > 240:
+        about = (candidate.get("catalog_blurb") or "").strip()
+        from app.catalog_pitches import looks_non_english_catalog_text
+
+        if not about or looks_non_english_catalog_text(about):
+            about = "Saved on your want list."
+        elif len(about) > 240:
             about = about[:240] + "…"
-        blurb = (
-            f"**Why this fits today:** {evidence}\n"
-            f"**About this book:** {about or 'Saved on your want list.'}"
-        )
+        blurb = f"{evidence} {about}"
         notes.append(BacklogPickNote(candidate_key=candidate["key"], blurb=blurb))
     intro = default_backlog_recommendation_intro(
         len(picks),

@@ -125,8 +125,31 @@ def reconcile_backlog_stream_picks(
     return merged if merged else parsed
 
 
+def _neutralize_cross_title_metaphors(note: str) -> str:
+    """
+    Friend whispers often say 'Martian energy' as a vibe — when that lands on the want
+    note / last-rec description, discuss models treat it as a finished read. Neutralize.
+    """
+    import re
+
+    text = note.strip()
+    if not text:
+        return text
+    if re.search(r"(?i)\bmartian\s+energy\b", text):
+        text = re.sub(
+            r"(?i)\b(?:very\s+)?martian\s+energy\b",
+            "hard-SF problem-solving energy",
+            text,
+        )
+        text += (
+            " [Vibe metaphor only — does NOT mean the user finished *The Martian* "
+            "unless that title is in their finished-read list.]"
+        )
+    return text
+
+
 def _backlog_pick_description(note: str, blurb: str) -> str:
-    note = note.strip()
+    note = _neutralize_cross_title_metaphors(note.strip())
     blurb = blurb.strip()
     if note and blurb:
         return f"Your note: {note}\n\nCatalog: {blurb[:650]}"
