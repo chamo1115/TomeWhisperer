@@ -1,9 +1,10 @@
-"""Phase A — unified evidence in discuss prompts (M1.7a 5.1)."""
+"""Phase A/B — unified evidence and prompt sub-modes in discuss (M1.7a 5.1)."""
 
 from __future__ import annotations
 
 import pytest
 
+from app.discuss_utils import classify_discuss_submode
 from app.find_book_context import backlog_picks_to_discuss_books
 from app.llm import _discuss_books_prompt
 from app.memory_retrieve import (
@@ -11,6 +12,68 @@ from app.memory_retrieve import (
     build_read_context_section_for_discuss,
     format_read_context_section,
 )
+from app.prompts import get_discuss_system
+
+
+def test_classify_discuss_submode_why_saved():
+    assert classify_discuss_submode("Why did I save River of Doubt?", "memory_query") == "why_saved"
+    assert classify_discuss_submode("why did I add this to my list?", "memory_query") == "why_saved"
+
+
+def test_classify_discuss_submode_memory_synthesis():
+    assert classify_discuss_submode("Tell me more about Dune", "memory_query") == "memory_synthesis"
+
+
+def test_classify_discuss_submode_why_should_read():
+    assert (
+        classify_discuss_submode("Why should I read Project Hail Mary?", "memory_query")
+        == "why_should_read"
+    )
+
+
+def test_classify_discuss_submode_dnf_reflect():
+    assert classify_discuss_submode("why did I even start it?", "memory_query") == "dnf_reflect"
+    assert classify_discuss_submode("Why did I stop reading Angela's Ashes?", "memory_query") == "dnf_reflect"
+
+
+def test_classify_discuss_submode_last_rec_pick():
+    assert classify_discuss_submode("Tell me more about #1", "last_rec") == "pick_synthesis"
+    assert classify_discuss_submode("Why the third one?", "last_rec") == "pick_synthesis"
+
+
+def test_get_discuss_system_routes_submode_addenda():
+    why_saved = get_discuss_system("memory_query", discuss_submode="why_saved")
+    assert "WHY-SAVED MODE" in why_saved
+    synthesis = get_discuss_system("memory_query", discuss_submode="memory_synthesis")
+    assert "MEMORY SYNTHESIS MODE" in synthesis
+    dnf = get_discuss_system("memory_query", discuss_submode="dnf_reflect")
+    assert "DNF / REFLECTION MODE" in dnf
+    pick = get_discuss_system("last_rec", discuss_submode="pick_synthesis")
+    assert "PICK SYNTHESIS MODE" in pick
+    justify = get_discuss_system("justify_prior")
+    assert "JUSTIFY MODE" in justify
+
+
+def test_discuss_prompt_why_saved_inline_hint():
+    prompt = _discuss_books_prompt(
+        "Why did I save Dune?",
+        "",
+        [{"id": 2, "title": "Dune", "author": "Herbert", "description": "Your note: spice lore\nCatalog: desert epic.", "genres": ""}],
+        discuss_intent="memory_query",
+        discuss_submode="why_saved",
+    )
+    assert "WHY-SAVED" in prompt
+
+
+def test_discuss_prompt_pick_synthesis_inline_hint():
+    prompt = _discuss_books_prompt(
+        "Tell me more about #2",
+        "",
+        [{"id": 2, "title": "Beta", "author": "B", "description": "Second pick.", "genres": ""}],
+        discuss_intent="last_rec",
+        discuss_submode="pick_synthesis",
+    )
+    assert "PICK SYNTHESIS" in prompt
 
 
 @pytest.mark.asyncio

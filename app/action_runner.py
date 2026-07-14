@@ -564,10 +564,11 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         return msg, False
 
     phone = state["phone"]
-    from app.discuss_utils import classify_discuss_intent, resolve_discuss_books
+    from app.discuss_utils import classify_discuss_intent, classify_discuss_submode, resolve_discuss_books
     from app.find_book_context import get_last_recommendation_books
 
     discuss_intent = classify_discuss_intent(state["user_msg"])
+    discuss_submode = classify_discuss_submode(state["user_msg"], discuss_intent)
     last_rec_books = await get_last_recommendation_books(store, phone)
     books = await resolve_discuss_books(
         store,
@@ -606,6 +607,20 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
             ), False
         return _emit(stream, "Ask me for recommendations first, then we can talk about them."), False
 
+    # Friend-rec list Q&A is deterministic SQL — don't rely on the LLM to enumerate titles.
+    if discuss_intent == "friend_rec_query":
+        from app.memory_retrieve import (
+            extract_friend_name_from_query,
+            format_friend_rec_list_reply,
+        )
+
+        friend = extract_friend_name_from_query(state["user_msg"])
+        reply = format_friend_rec_list_reply(books, friend_name=friend)
+        from app.find_book_context import record_discuss_focus
+
+        await record_discuss_focus(store, phone, books, state["user_msg"])
+        return _emit(stream, reply), False
+
     if stream.enabled:
         stream.status("Thinking about your question…")
         stream.start_reply()
@@ -627,6 +642,7 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
             read_books=read_books,
             read_context_section=read_context_section,
             discuss_intent=discuss_intent,
+            discuss_submode=discuss_submode,
         ):
             stream.write(token)
             parts.append(token)
@@ -640,7 +656,7 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
             user_msg=state["user_msg"],
             discuss_intent=discuss_intent,
         )
-        if discuss_intent == "memory_query":
+        if discuss_intent == "memory_query" and discuss_submode in ("why_saved", "memory_synthesis", None):
             from app.memory_retrieve import (
                 apply_friend_whisper_attribution,
                 enrich_friend_whisper_memory_reply,
@@ -669,6 +685,7 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         read_books=read_books,
         read_context_section=read_context_section,
         discuss_intent=discuss_intent,
+        discuss_submode=discuss_submode,
     )
     if discuss_out:
         reply = discuss_out.reply
@@ -680,7 +697,7 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
             user_msg=state["user_msg"],
             discuss_intent=discuss_intent,
         )
-        if discuss_intent == "memory_query":
+        if discuss_intent == "memory_query" and discuss_submode in ("why_saved", "memory_synthesis", None):
             from app.memory_retrieve import (
                 apply_friend_whisper_attribution,
                 enrich_friend_whisper_memory_reply,

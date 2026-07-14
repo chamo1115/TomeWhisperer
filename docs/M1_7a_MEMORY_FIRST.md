@@ -1,8 +1,8 @@
 # M1.7a — Reading Memory First — implementation plan
 
-**Last updated:** 2026-07-13 — Phases 1–3 ✅ · **M1.696 Phase 4.1 ✅** · **Phase 4.2 ✅** (friend memory + list footers). **Active:** **M1.7a Phase 5.1 Discuss synthesis** ([M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md)).
+**Last updated:** 2026-07-14 — Phases 1–4 ✅ · Phase **5.1 A+B ✅ signed off** · **Next: 5.1C** → playtest → A.5. Details: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 
-**Status:** Phase **4 ✅** complete via M1.696. **Next:** Phase **5.1** (discuss synthesis A→B→C) → M1.696 Phase 5 polish → M1.7 playtest.
+**Status:** Phase **4 ✅** via M1.696. Phase **5.1** discuss synthesis: **A ✅ B ✅ playtest signed off** → **C next** → **M1.7 playtest** → A.5 post-playtest → M1.696 Phase 5 polish optional.
 
 **Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.7a; builds on **M1.68** (import + notes); Phase 4 in **M1.696**; Phase 5.1 = conversation quality; reframes **M1.7** playtest hypothesis.
 
@@ -373,17 +373,21 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ---
 
-### Phase 5.1 — Discuss synthesis (conversation quality) ← **ACTIVE**
+### Phase 5.1 — Discuss synthesis (conversation quality) ← **ACTIVE (C next)**
 
-> **Status:** **Next** — personal memory-first discuss across all routes. Full plan: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
+> **Status (2026-07-14):** Phase **A ✅** + **A+ ✅** + **B ✅ signed off** (Telegram). **Next: C → playtest → A.5**. Checkpoint: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 
-| Phase | Deliverable | Effort |
-|-------|-------------|--------|
-| **A** | Rich read context (notes/ratings/catalog) in discuss payload; backlog picks always include catalog when available | ~1–1.5 sessions |
-| **B** | Prompt rebalance — synthesis vs why-saved; justify-prior addendum on `last_rec` | ~0.5 session |
-| **C** | Cross-book reasoning — connect pick ↔ read titles by theme/tone | ~1 session |
+| Phase | Deliverable | Effort / status |
+|-------|-------------|-----------------|
+| **A** ✅ | Rich read context in discuss payload; backlog note+catalog merge; justify routing + TBR guards | done (`1c6b2df`) |
+| **B** ✅ | Prompt rebalance — sub-modes, friend-rec list, unlogged-read guard; playtest signed off | done 2026-07-14 |
+| **C** ← next | Cross-book reasoning — contrast picker + golden script; accurate read↔pick links | ~1 session |
+| **Playtest** | M1.7 — validate memory-first UX **before** ranking investment | — |
+| **A.5** | **Tiered read evidence ranking** (post-playtest) — A/B/C tiers, catalog in scoring | ~0.5–1 session |
 
-**Exit:** Discuss/justify answers synthesize notes + catalog + read history — survey “knows my library” magic. **Suite 10** green.
+**Playtest gate:** Ship **A + B + C**. A.5 waits for playtest feedback — do not block getting eyes on the product.
+
+**Exit (playtest):** Discuss synthesizes notes + catalog + read history well enough to validate direction. **Exit (A.5):** Whole finished library represented in read-fit ranking.
 
 ---
 
@@ -574,13 +578,13 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 |-------|-----------|-------|
 | 1 | **M1.68** ✅ (Phases 1–9) | Memory **capture** |
 | 2 | **M1.7a** Phases 1–3 ✅ | Backlog rec + events + memory discuss — **paused** |
-| 3 | **M1.696** Whisper | **4.2 ✅** — friend memory complete; **5.1** discuss synthesis active |
+| 3 | **M1.696** Whisper | **4.2 ✅** — friend memory complete; **5.1** A+B done → **C next** |
 | 4 | **M1.67** Oracle deploy *(optional)* | 24/7 Telegram — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
 | 5 | **M1.7** playtest | Memory hypothesis |
 | 6 | **M1.7c** lazy enrichment | Post-retention optional |
 | 7 | M1.65, M1.75d, M2 | Only after retention signal |
 
-**Effort estimate:** M1.7a Phases 1–4 ✅ done. **Phase 5.1** discuss synthesis (~2.5–3 sessions). Legacy Phase 5 (mood filters) remains optional stretch.
+**Effort estimate:** M1.7a Phases 1–4 ✅ done. **Phase 5.1** A+B ✅; **~1 session left for C**, then playtest. Legacy Phase 5 (mood filters) remains optional stretch.
 
 ---
 
@@ -606,7 +610,7 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 - [x] `pytest -q` green
 - [x] Roadmap + REGRESSION_CASES updated
 - [x] Whisper friend-rec memory (`friend_recommendations`) — **M1.696 Phase 4.2 ✅**
-- [ ] Discuss synthesis (notes + catalog + read history) — **M1.7a Phase 5.1**
+- [~] Discuss synthesis (notes + catalog + read history) — **M1.7a Phase 5.1** A+B ✅ · **C remaining** ([M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md))
 
 ---
 

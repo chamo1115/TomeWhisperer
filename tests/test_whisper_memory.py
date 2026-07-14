@@ -129,7 +129,7 @@ async def test_redeem_sets_profile_focus_for_catalog_book(test_store):
         test_store,
         sender_user_id=SENDER,
         sender_display_name="Aurelio",
-        sender_note="great pick",
+        sender_note="great pick for you",
         source="last_rec",
         book_id=1,
     )
@@ -141,7 +141,30 @@ async def test_redeem_sets_profile_focus_for_catalog_book(test_store):
     assert profile.get("whisper_redeem_book_id") == 1
 
 
-@pytest.mark.asyncio
+def test_format_friend_rec_list_reply_lists_titles():
+    from app.memory_retrieve import format_friend_rec_list_reply
+
+    text = format_friend_rec_list_reply(
+        [
+            {
+                "title": "Project Hail Mary",
+                "author": "Andy Weir",
+                "description": "Recommended by Simon via whisper.\n\nFriend's note: Martian energy.",
+            },
+            {
+                "title": "The Name of the Wind",
+                "author": "Patrick Rothfuss",
+                "description": "Recommended by Simon via whisper.\n\nFriend's note: give it fifty pages.",
+            },
+        ],
+        friend_name="Simon",
+    )
+    assert "Simon" in text
+    assert "1. *Project Hail Mary*" in text
+    assert "2. *The Name of the Wind*" in text
+    assert "Martian energy" in text
+
+
 async def test_resolve_discuss_books_friend_rec_query(test_store):
     row = await create_book_whisper(
         test_store,

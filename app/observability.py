@@ -282,6 +282,62 @@ def discuss_reply_recommends_read_books(
     return False
 
 
+def discuss_reply_cites_unlogged_as_finished(
+    reply: str,
+    read_list: list[dict[str, Any]],
+    allowed_books: list[dict[str, Any]] | None = None,
+) -> str | None:
+    """Catch discuss claiming the user finished a title that is not on their read list."""
+    if not reply.strip():
+        return None
+    from app.list_match_utils import normalize_title_key, title_matches_query
+
+    read_keys = {
+        normalize_title_key(r.get("title") or "") for r in read_list if r.get("title")
+    }
+    allowed = allowed_books or []
+    lower = reply.lower()
+    past_cues = (
+        "you read",
+        "you've read",
+        "you have read",
+        "you finished",
+        "you loved",
+        "you enjoyed",
+        "did for you",
+        "as you did with",
+        "like you did with",
+        "tore through",
+        "on your read list",
+        "from your reads",
+        "your previous read",
+        "you've finished",
+    )
+    if not any(cue in lower for cue in past_cues):
+        return None
+
+    for raw in extract_mentioned_titles(reply):
+        title = raw.strip()
+        if len(title) < 4:
+            continue
+        key = normalize_title_key(title)
+        if key in read_keys:
+            continue
+        if any(title_matches_query(title, r.get("title") or "") for r in read_list):
+            continue
+        if any(title_matches_query(title, b.get("title") or "") for b in allowed):
+            continue
+        # Ignore short fragments that are not real titles
+        if len(key.split()) < 2 and len(key) < 12:
+            continue
+        return (
+            f"I don't have *{title}* on your finished-read list, so I shouldn't treat it as "
+            "something you've already read. Ask about a pick using books you've logged, "
+            "or say *list my read books* if something is missing."
+        )
+    return None
+
+
 def discuss_reply_cites_want_as_finished(
     reply: str,
     want_list: list[dict[str, Any]],
@@ -401,6 +457,11 @@ def apply_discuss_guard(
     want_as_read = discuss_reply_cites_want_as_finished(reply, want_list, read_list)
     if want_as_read:
         return want_as_read, True
+
+    # Always enforce: do not invent finished reads (even on ordinal/justify paths).
+    unlogged = discuss_reply_cites_unlogged_as_finished(reply, read_list, allowed_books)
+    if unlogged:
+        return unlogged, True
 
     if not skip_read_guard and discuss_reply_recommends_read_books(reply, read_list):
         return (

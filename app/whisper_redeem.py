@@ -215,11 +215,10 @@ async def record_friend_rec_memory(
         return
 
     book_id = whisper.get("book_id")
-    custom_title = whisper.get("custom_title") if book_id is None else None
-    custom_author = whisper.get("custom_author") if book_id is None else None
-    if book_id is None and not custom_title:
-        custom_title = title
-        custom_author = author
+    # Always denormalize title/author so "What did X recommend?" works even if
+    # catalog ids drift across books vs books_ol cutovers.
+    custom_title = str(whisper.get("custom_title") or title or "").strip() or None
+    custom_author = str(whisper.get("custom_author") or author or "").strip() or None
 
     message = sender_note.strip() or f"Whispered *{title}* to you."
     if write_friend_rec:
@@ -227,8 +226,8 @@ async def record_friend_rec_memory(
             sender_phone=sender_phone,
             receiver_phone=recipient_phone,
             book_id=int(book_id) if book_id is not None else None,
-            custom_title=str(custom_title).strip() if custom_title else None,
-            custom_author=str(custom_author).strip() if custom_author else None,
+            custom_title=custom_title,
+            custom_author=custom_author,
             message=message,
         )
     if write_event:

@@ -329,6 +329,7 @@ async def discuss_recommendations(
     read_books: list[dict[str, Any]] | None = None,
     read_context_section: str | None = None,
     discuss_intent: str | None = None,
+    discuss_submode: str | None = None,
 ) -> tuple[DiscussOut | None, bool]:
     if not recommended_books:
         return None, True
@@ -340,8 +341,13 @@ async def discuss_recommendations(
         read_books=read_books,
         read_context_section=read_context_section,
         discuss_intent=discuss_intent,
+        discuss_submode=discuss_submode,
     )
-    return await parse_with_retry(get_discuss_system(discuss_intent), prompt, DiscussOut)
+    return await parse_with_retry(
+        get_discuss_system(discuss_intent, discuss_submode=discuss_submode),
+        prompt,
+        DiscussOut,
+    )
 
 
 def _discuss_books_prompt(
@@ -352,6 +358,7 @@ def _discuss_books_prompt(
     read_books: list[dict[str, Any]] | None = None,
     read_context_section: str | None = None,
     discuss_intent: str | None = None,
+    discuss_submode: str | None = None,
 ) -> str:
     books_text = "\n".join(
         f"- id={b['id']}: {b['title']} by {b['author']}\n"
@@ -370,38 +377,56 @@ def _discuss_books_prompt(
         )
     memory_section = ""
     if discuss_intent in ("memory_query", "compare_backlog", "friend_rec_query"):
-        memory_section = (
-            "\n\nMEMORY MODE: The user is asking about their saved reading memory — NOT fresh picks. "
-            "Use the labeled notes in each description block. "
-            "'Your note' = user's words; 'Friend recommendation from [name]' = friend's whisper — "
-            "attribute friend lines to that friend, never as 'you noted'. "
-            "If a friend whisper is present, give 2–4 sentences: friend reason + taste fit + catalog vibe. "
-            "If a note is missing, say so honestly. Do NOT recommend new catalog books."
-        )
+        if discuss_submode == "why_saved":
+            memory_section = (
+                "\n\nWHY-SAVED: Anchor with the note/friend whisper, then confirm what the book is from Catalog "
+                "in confident statements (no if/might hedges). Minimum 3 sentences when catalog exists."
+            )
+        elif discuss_submode == "why_should_read":
+            memory_section = (
+                "\n\nWHY-SHOULD-READ: Decision support for starting this title now — note/mood + one fit "
+                "argument + short catalog line. Different from a tell-me-more essay."
+            )
+        elif discuss_submode == "dnf_reflect":
+            memory_section = (
+                "\n\nDNF REFLECT: Use Read note and event history honestly — reflective, not a sales pitch."
+            )
+        elif discuss_intent == "compare_backlog":
+            memory_section = (
+                "\n\nCOMPARE: Side-by-side using notes + catalog blurbs — synthesize differences in tone, "
+                "length, and subject."
+            )
+        elif discuss_intent == "friend_rec_query":
+            memory_section = (
+                "\n\nFRIEND REC: Numbered list of every recommended title + friend note. "
+                "Do NOT recommend new catalog books."
+            )
+        else:
+            memory_section = (
+                "\n\nMEMORY SYNTHESIS (tell me more): Lead with catalog substance, then note. "
+                "Minimum 4 sentences when note + catalog exist. Not a why-should-I-read pitch."
+            )
     has_friend_whisper = any(
         "Friend recommendation from" in (b.get("description") or "")
         for b in recommended_books
     )
-    if has_friend_whisper and discuss_intent == "memory_query":
+    if has_friend_whisper and discuss_intent == "memory_query" and discuss_submode != "dnf_reflect":
         memory_section += (
-            "\nRequired: Expand beyond the friend's note — connect to their read history "
-            "and the Catalog blurb in the description. Minimum two sentences after attribution."
-        )
-    if discuss_intent == "friend_rec_query":
-        memory_section = (
-            "\n\nFRIEND REC MODE: The user is asking what a friend recommended via whisper. "
-            "List titles and friend notes from the description blocks only. Do NOT recommend new catalog books."
-        )
-    if discuss_intent == "compare_backlog":
-        memory_section += (
-            "\nCompare the listed want-list titles side by side using their notes and catalog blurbs."
+            "\nRequired: Expand beyond the friend's note — catalog vibe + optional read-history link. "
+            "Minimum three sentences total when catalog exists."
         )
     if discuss_intent == "justify_prior":
         memory_section = (
             "\n\nJUSTIFY MODE: Answer about the ONE recommended pick only. "
-            "Use read history as evidence — do NOT dump or list their read list. "
-            "Name 1–2 read titles with a specific connection. "
+            "Cite 1–2 titles ONLY from the finished-read section (never from Catalog comparison phrases). "
             "Use the exact pick title from Recommended books above."
+        )
+    if discuss_intent == "last_rec" and discuss_submode == "pick_synthesis":
+        memory_section = (
+            "\n\nPICK SYNTHESIS: Lead with the pick's Description substance. "
+            "Only cite finished-read titles listed in the read-context section — "
+            "never treat Catalog/'like The Martian' phrases as books they read. "
+            "Exact pick title. 3–5 sentences."
         )
     has_no_catalog_only = any(
         "(No catalog entry on file" in (b.get("description") or "")
@@ -410,7 +435,7 @@ def _discuss_books_prompt(
     if has_no_catalog_only and discuss_intent == "memory_query":
         memory_section += (
             "\nThis title is not in the catalog — use the saved note only; "
-            "do not invent catalog blurbs or plot."
+            "do not invent catalog blurbs, plot, or if/might speculation about what the book is."
         )
     return (
         f"{conversation_context}\n\n"
@@ -429,6 +454,7 @@ async def discuss_recommendations_stream(
     read_books: list[dict[str, Any]] | None = None,
     read_context_section: str | None = None,
     discuss_intent: str | None = None,
+    discuss_submode: str | None = None,
 ) -> AsyncIterator[str]:
     """Stream a plain-text discuss reply (for CLI)."""
     if not recommended_books:
@@ -442,9 +468,10 @@ async def discuss_recommendations_stream(
         read_books=read_books,
         read_context_section=read_context_section,
         discuss_intent=discuss_intent,
+        discuss_submode=discuss_submode,
     )
     async for token in stream_ollama_tokens(
-        get_discuss_stream_system(discuss_intent),
+        get_discuss_stream_system(discuss_intent, discuss_submode=discuss_submode),
         prompt,
         model=OLLAMA_MODEL,
         json_format=False,
