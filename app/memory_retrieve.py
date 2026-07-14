@@ -207,7 +207,9 @@ def looks_like_memory_discuss_query(user_msg: str) -> bool:
 
 
 _FRIEND_REC_QUERY_PATTERNS = (
-    re.compile(r"\bwhat\s+(?:books?\s+)?(?:has|did)\s+(.+?)\s+recommend\b", re.I),
+    re.compile(
+        r"\bwhat\s+(?:books?\s+)?(?:has|did)\s+(.+?)\s+recommend(?:ed)?\b", re.I
+    ),
     re.compile(r"\bwhat\s+(.+?)\s+(?:has|have)\s+recommended\b", re.I),
 )
 
@@ -239,23 +241,32 @@ def extract_friend_name_from_query(user_msg: str) -> str | None:
     return None
 
 
+def _friend_name_tokens_match(a: str, b: str) -> bool:
+    """True when names match, truncate, or share a 3+ letter prefix (Fabo ↔ Fabio)."""
+    if not a or not b:
+        return False
+    if a == b or a.startswith(b) or b.startswith(a):
+        return True
+    n = 0
+    for ca, cb in zip(a, b):
+        if ca != cb:
+            break
+        n += 1
+    # Shared prefix + short remainder (Telegram label truncation / nicknames).
+    return n >= 3 and abs(len(a) - len(b)) <= 2
+
+
 def friend_name_matches(candidate: str, query_name: str) -> bool:
     """Loose match for first names (Alex ↔ alex, Fabo ↔ Fabio)."""
     cand = (candidate or "").strip().lower()
     query = (query_name or "").strip().lower()
     if not cand or not query:
         return False
-    if cand == query or cand.startswith(query) or query.startswith(cand):
+    if _friend_name_tokens_match(cand, query):
         return True
     cand_first = cand.split()[0]
     query_first = query.split()[0]
-    if len(query_first) >= 2 and (
-        cand_first == query_first
-        or cand_first.startswith(query_first)
-        or query_first.startswith(cand_first)
-    ):
-        return True
-    return False
+    return _friend_name_tokens_match(cand_first, query_first)
 
 
 async def resolve_sender_display_name(store: Store, sender_phone: str) -> str:
@@ -293,6 +304,32 @@ async def list_friend_recs(
     return enriched
 
 
+async def _lookup_catalog_book_any_table(
+    store: Store, book_id: int
+) -> dict[str, Any] | None:
+    """Resolve catalog row; fall back across books/books_ol if ids were stored under the other table."""
+    full = await store.get_book_by_id(book_id)
+    if full:
+        return full
+    from app.catalog_config import (
+        BOOKS_TABLE_GOODREADS,
+        BOOKS_TABLE_OPENLIBRARY,
+        books_table,
+    )
+
+    alt = (
+        BOOKS_TABLE_GOODREADS
+        if books_table() == BOOKS_TABLE_OPENLIBRARY
+        else BOOKS_TABLE_OPENLIBRARY
+    )
+    async with store.connection() as conn:
+        cur = await conn.execute(f"SELECT * FROM {alt} WHERE id = ?", (book_id,))
+        row = await cur.fetchone()
+        if not row:
+            return None
+        return store._normalize_catalog_row(dict(row))
+
+
 async def friend_rec_to_discuss_book(
     store: Store,
     rec: dict[str, Any],
@@ -303,38 +340,62 @@ async def friend_rec_to_discuss_book(
     book_id = rec.get("book_id")
     title = str(rec.get("custom_title") or "").strip()
     author = str(rec.get("custom_author") or "").strip() or "Unknown"
+    genres = ""
+    catalog = ""
 
     if book_id is not None:
-        full = await store.get_book_by_id(int(book_id))
+        full = await _lookup_catalog_book_any_table(store, int(book_id))
         if full:
-            title = full.get("title") or title or "Unknown"
-            author = full.get("author") or author
-            desc_parts = [f"Recommended by {sender} via whisper."]
-            if message:
-                desc_parts.append(f"Friend's note: {message}")
+            title = str(full.get("title") or title or "").strip() or title
+            author = str(full.get("author") or author).strip() or author
+            genres = full.get("genres") or ""
             catalog = (full.get("description") or full.get("llm_pitch_snippet") or "").strip()
-            if catalog:
-                desc_parts.append(f"Catalog: {catalog[:650]}")
-            return {
-                "id": int(book_id),
-                "title": title,
-                "author": author,
-                "description": "\n\n".join(desc_parts),
-                "genres": full.get("genres") or "",
-            }
 
     if not title:
         title = "Unknown"
+
     desc_parts = [f"Recommended by {sender} via whisper."]
     if message:
         desc_parts.append(f"Friend's note: {message}")
+    if catalog:
+        desc_parts.append(f"Catalog: {catalog[:650]}")
     return {
-        "id": -1,
+        "id": int(book_id) if book_id is not None else -1,
         "title": title,
         "author": author,
         "description": "\n\n".join(desc_parts),
-        "genres": "",
+        "genres": genres,
     }
+
+
+def format_friend_rec_list_reply(
+    books: list[dict[str, Any]],
+    *,
+    friend_name: str | None = None,
+) -> str:
+    """Deterministic list for 'What did [name] recommend?' — does not rely on the LLM."""
+    name = (friend_name or "").strip() or "Your friend"
+    if not books:
+        return (
+            f"I don't have any books on file from *{name}* yet — "
+            "redeem a whisper from them first."
+        )
+    lines = [f"*{name}* recommended these to you:", ""]
+    for i, book in enumerate(books, 1):
+        title = str(book.get("title") or "Unknown").strip()
+        author = str(book.get("author") or "").strip()
+        if author and author.lower() not in ("unknown",):
+            lines.append(f"{i}. *{title}* by {author}")
+        else:
+            lines.append(f"{i}. *{title}*")
+        desc = str(book.get("description") or "")
+        note = ""
+        if "Friend's note:" in desc:
+            note = desc.split("Friend's note:", 1)[1].strip().split("\n")[0].strip()
+        if note:
+            lines.append(f"   _{note}_")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 async def resolve_friend_rec_discuss_books(
@@ -499,12 +560,16 @@ def apply_friend_whisper_attribution(reply: str, books: list[dict[str, Any]]) ->
 
 def enrich_friend_whisper_memory_reply(reply: str, books: list[dict[str, Any]]) -> str:
     """Nudge thin friend-whisper replies toward fuller synthesis."""
-    if not reply or not books or len(reply) >= 220:
+    if not reply or not books or len(reply) >= 280:
         return reply
     desc = str(books[0].get("description") or "")
     if not extract_friend_whisper_from_description(desc):
         return reply
-    if reply.count(".") >= 2 and len(reply) >= 120:
+    # Require ~3 sentences when catalog exists; allow short replies only if already rich.
+    sentence_n = len(re.findall(r"[.!?]+", reply))
+    if sentence_n >= 3 and len(reply) >= 180:
+        return reply
+    if "Catalog:" not in desc and sentence_n >= 2 and len(reply) >= 120:
         return reply
     title = str(books[0].get("title") or "this book").strip()
     parsed = extract_friend_whisper_from_description(desc)

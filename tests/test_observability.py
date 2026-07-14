@@ -74,6 +74,25 @@ def test_weak_match_strong_hit():
     assert weak is False
 
 
+def test_discuss_guard_blocks_unlogged_read_cite():
+    from app.observability import apply_discuss_guard
+
+    reply = (
+        "You'll love *Project Hail Mary* the way you loved *The Martian* — "
+        "same problem-solving energy."
+    )
+    out, triggered = apply_discuss_guard(
+        reply,
+        [{"title": "Project Hail Mary", "author": "Andy Weir"}],
+        read_list=[{"title": "Crime and Punishment"}],
+        user_msg="Tell me more about #1",
+        discuss_intent="last_rec",
+    )
+    assert triggered is True
+    assert "Martian" in out
+    assert "finished-read" in out.lower() or "read list" in out.lower()
+
+
 def test_discuss_guard_foreign_titles():
     reply = (
         'Sure! Try **"The Story of the Human Body"** by Lieberman '

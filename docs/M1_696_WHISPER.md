@@ -1,10 +1,41 @@
 # M1.696 — Whisper (Telegram social share)
 
-**Status:** Phase **4.2 ✅ signed off** (2026-07-13 playtest) — Phases **1, 2.1, 2.2, 3a, 3b, 3c, 4.1, 4.2 ✅** · **Next:** **M1.7a Phase 5.1** (discuss synthesis) → Phase 5 polish → M1.7 playtest.
+**Status:** Phase **4.2 ✅ signed off** (2026-07-13) — Phases **1–4.2 ✅**. Whisper product path complete for playtest. **Active:** M1.7a Phase 5.1 — **A ✅ B ✅ signed off → C next**.
 
-**Last updated:** 2026-07-13 — Phase 4.2 playtest (friend memory, list footers, routing fixes); push to `m696-whisper-phases-1-2`.
+**Last updated:** 2026-07-14 — Phase 5.1B Telegram sign-off; next is Phase C.
 
-**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.696, D15 (onboarding), D21 (reading memory). **M1.7a:** whisper must persist `friend_recommendations` + `reading_events` — see [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) Phase 4.
+**Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.696, D15 (onboarding), D21 (reading memory). **M1.7a:** whisper must persist `friend_recommendations` + `reading_events` — see [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) Phase 4. **Discuss quality:** [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
+
+---
+
+## Session checkpoint — 2026-07-14 (pause — Phase 5.1 A+B done)
+
+**Branch:** `m696-whisper-phases-1-2`
+
+**Where work moved:** Whisper 4.2 is done. Continue on **[M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md)** — that doc is the source of truth for discuss synthesis.
+
+| Milestone piece | Status |
+|-----------------|--------|
+| M1.696 Phase 4.2 | ✅ pushed `a85fc3d` |
+| Phase 5.1 **A + A+** | ✅ committed `1c6b2df` |
+| Phase 5.1 **B** | ✅ signed off 2026-07-14 — **commit/push** |
+| Phase 5.1 **C** | ⬜ **NEXT** |
+| M1.696 Phase 5 polish | ⬜ optional after/alongside C |
+| M1.7 playtest | ⬜ after A+B+C |
+
+**Resume checklist:**
+
+```
+[x] Phase 4.2 — friend memory + list footers (pushed)
+[x] Phase 5.1A + A+ — unified discuss evidence (1c6b2df)
+[x] Phase 5.1B — prompt rebalance / discuss sub-modes (signed off)
+[ ] Commit + push Phase 5.1B
+[ ] Phase 5.1C — cross-book reasoning + golden script  ← NEXT
+[ ] M1.696 Phase 5 — whisper polish (optional)
+[ ] M1.7 video playtest
+```
+
+**Start here when you return:** Open [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) § Session checkpoint 2026-07-14 → commit B → implement Phase C.
 
 ---
 
@@ -27,15 +58,15 @@
 
 **Automated gate:** `pytest tests/test_whisper_memory.py tests/test_memory_query_routing.py tests/test_memory_discuss.py tests/test_list_display.py -q`
 
-**Next:** [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) Phase A → B → C.
+**Next (historical at 4.2 sign-off):** Phase 5.1 A→B→C. **Current:** see § 2026-07-14 checkpoint (A+B done → C).
 
-**Resume checklist:**
+**Resume checklist (4.2 era — superseded by 2026-07-14):**
 
 ```
 [x] Phase 4.2 — friend memory + discuss + list footers
 [x] git commit + push 4.2
-[ ] M1.7a Phase 5.1 Phase A — unified evidence in discuss
-[ ] Phase B — prompt rebalance
+[x] M1.7a Phase 5.1 Phase A — unified evidence in discuss
+[x] Phase B — prompt rebalance
 [ ] Phase C — cross-book reasoning
 [ ] M1.696 Phase 5 — whisper polish
 [ ] M1.7 video playtest
@@ -148,7 +179,7 @@
 
 ### Remaining before M1.7 playtest ⬜
 
-**M1.7a Phase 5.1 — Discuss synthesis (next):** [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) — Phases A→B→C for conversation quality.
+**M1.7a Phase 5.1 — Discuss synthesis:** [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) — **A+B ✅ → C next** (2026-07-14 checkpoint).
 
 **M1.696 Phase 5 — Polish + M1.7 demo gate (not started).**
 
@@ -263,7 +294,7 @@ These constraints drive the hybrid delivery design — **not** a preference for 
 
 **Does not depend on:** M1.65 catalog miss (post-playtest), M2 taste pillars, M1.67 (for development).
 
-**Start here when you return:** Phase **4.2** (friend memory + discuss + list footers). Phases **1–4.1 ✅** on branch `m696-whisper-phases-1-2` (see § 2026-07-13 checkpoint).
+**Start here when you return:** Whisper **1–4.2 ✅**. Active work is **M1.7a Phase 5.1C** — see § 2026-07-14 checkpoint and [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 
 ---
 

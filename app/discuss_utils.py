@@ -7,6 +7,9 @@ from typing import Any, Literal
 DiscussIntent = Literal[
     "last_rec", "memory_query", "compare_backlog", "friend_rec_query", "justify_prior"
 ]
+DiscussSubmode = Literal[
+    "why_saved", "memory_synthesis", "why_should_read", "dnf_reflect", "pick_synthesis"
+]
 
 
 def _normalize_apostrophes(text: str) -> str:
@@ -793,6 +796,37 @@ def classify_discuss_intent(user_msg: str) -> DiscussIntent:
     if refers_to_prior_recommendation(user_msg):
         return "last_rec"
     return "last_rec"
+
+
+def classify_discuss_submode(user_msg: str, discuss_intent: DiscussIntent) -> DiscussSubmode | None:
+    """Prompt sub-mode within discuss_intent (Phase B — synthesis vs why-saved)."""
+    import re
+
+    lower = _normalize_apostrophes(user_msg).strip().lower()
+    if not lower:
+        return None
+
+    if discuss_intent == "memory_query":
+        if re.search(r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\b", lower):
+            return "why_saved"
+        if re.search(r"\bwhy\s+should\s+i\s+read\b", lower):
+            return "why_should_read"
+        if re.search(
+            r"\bwhy\s+did\s+i\s+(?:even\s+)?(?:start|read|pick|choose|bother|try|stop|quit)\b",
+            lower,
+        ) or re.search(r"\bwhy\s+did\s+i\s+stop\s+reading\b", lower):
+            return "dnf_reflect"
+        if re.search(r"\bwhy\s+(?:didn't|did not|couldn't|could not)\s+(?:i\s+)?finish\b", lower):
+            return "dnf_reflect"
+        return "memory_synthesis"
+
+    if discuss_intent == "compare_backlog":
+        return "memory_synthesis"
+
+    if discuss_intent == "last_rec":
+        return "pick_synthesis"
+
+    return None
 
 
 async def list_row_to_discuss_book(

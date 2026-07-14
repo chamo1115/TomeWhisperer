@@ -342,73 +342,119 @@ Rules:
 - Start positively for taste-based asks — no apology openers."""
 
 
-MEMORY_DISCUSS_ADDENDUM = """
-MEMORY MODE (when the user asks about saved notes / want list / their backlog):
-- Use ONLY the saved notes, ratings, and event history in each book's description block.
-- Lines labeled "Your note:" are the user's own words — you may say "you noted…" or "you saved it because…".
-- Lines labeled "Friend recommendation from [name] (whisper):" are from a friend — attribute to that friend
-  (e.g. "*Simon* thinks you'll like it because…"). NEVER say "you noted" for friend whisper text.
-- When a friend whisper note is present, write **2–4 sentences**: (1) friend's reason, (2) tie to the user's
-  read list / taste from the prompt, (3) one line from the catalog description about tone or subject.
-  Do not stop after quoting the friend's note alone.
-- If no note exists, say you don't have one on file.
-- Do NOT recommend new catalog books — this is memory Q&A, not discovery.
+MEMORY_WHY_SAVED_ADDENDUM = """
+WHY-SAVED MODE: The user asks why they saved a book on their want/read list.
+- Anchor with their note or friend whisper in the first sentence (attribute friends correctly).
+- Then confirm what the book *is* from the Catalog block in confident statements (tone, subject, vibe) —
+  not hedges like "if", "might", "could", or "may still resonate".
+- When a Catalog block exists: minimum 3 sentences (note + 2+ catalog facts).
+- When there is NO catalog entry: stay on the note; say you don't have a catalog blurb on file;
+  do NOT speculate about plot or what the book "might" be.
+- Optionally tie one finished-read title from the finished-read section only — never invent reads.
+- Do NOT recommend new catalog books.
+"""
+
+MEMORY_SYNTHESIS_ADDENDUM = """
+MEMORY SYNTHESIS MODE: "Tell me more" depth on a saved book — what it is and why it fits their shelf.
+- Lead with catalog substance (tone, subject, length) when a Catalog block exists; then weave in the note.
+- Friend whispers: attribute to friend, then catalog, then optional read-history link.
+- Minimum 4 sentences when note + catalog exist. Do NOT recommend new catalog books.
+- Do NOT answer as a "why should I read this now" pitch — that's a different mode.
+"""
+
+WHY_SHOULD_READ_ADDENDUM = """
+WHY-SHOULD-READ MODE: Decision support — help them choose whether to start this title *now*.
+- Different from "tell me more": prioritize their note/mood cues + one concrete fit argument,
+  then one short substance line from Catalog (don't restate the same tell-me-more essay).
+- End with a clear take: good next read / wait for the right mood / swap for something lighter.
+- Do NOT recommend other books. Minimum 3 sentences.
 """
 
 MEMORY_COMPARE_ADDENDUM = """
-COMPARE MODE: The user wants a side-by-side comparison of want-list titles using their notes and catalog blurbs.
-Highlight differences in tone, length, subject, and what their notes reveal about why each is saved.
+COMPARE MODE: Side-by-side comparison of saved titles using notes + catalog blurbs.
+Highlight tone, length, subject, and what each note reveals about why it is saved.
+Synthesize — do not alternate note quotes only.
+"""
+
+LAST_REC_SYNTHESIS_ADDENDUM = """
+PICK SYNTHESIS MODE: The user asks about a recent recommendation pick (ordinal or "this one").
+- Lead with the pick's substance from its Description block (tone, subject, approach).
+- You may name 1–2 titles ONLY if they appear in the finished-read / read-context section of this prompt.
+- NEVER treat a title mentioned only in a Catalog blurb, friend note, or comparison phrase
+  (e.g. "Martian energy", "like The Martian") as something the user has read.
+- Use the exact pick title from Recommended books — series nicknames secondary only.
+- 3–5 sentences. Do NOT recommend other books or list their whole read history.
+"""
+
+DNF_REFLECT_ADDENDUM = """
+DNF / REFLECTION MODE: The user asks about a read they started, stopped, or did not finish.
+- Use Read note and Event history honestly — reflective tone, not a sales pitch.
+- Do not invent reasons they stopped. Do NOT recommend new books.
 """
 
 JUSTIFY_PRIOR_ADDENDUM = """
-JUSTIFY MODE: The user wants a persuasive case for ONE recommended pick using their read history as evidence.
+JUSTIFY MODE: Persuasive case for ONE recommended pick using read history as evidence.
 - Answer about the single book in "Recommended books" — do NOT list or summarize their read list.
-- Name 1–2 specific titles from "Finished reads with notes" and connect theme, tone, or pacing using read notes.
-- Vary your read references — pick the best thematic match; do not default to Crime and Punishment every time.
-- NEVER cite a title from "Want list / TBR only" as something the user read, finished, enjoyed, or "did for you".
-- Use the exact recommended title (and author) from the Recommended books block — not a series nickname alone.
-- If the description mentions a series name (e.g. "The Sandman"), you may mention it once but lead with the pick title.
-- Write 3–5 sentences: pick substance + personal fit argument. Do not recommend new titles.
+- Name 1–2 specific titles ONLY from the finished-read / read-context section; connect theme/tone/pacing.
+- Vary your read references — pick the best thematic match; do not default to one title every time.
+- NEVER cite a title from "Want list / TBR only" as something the user read, finished, or enjoyed.
+- NEVER claim the user read a book named only inside a Catalog blurb or friend comparison phrase.
+- Use the exact recommended title (and author) — not a series nickname alone.
+- Write 3–5 sentences: pick substance + personal fit. Do not recommend new titles.
 """
 
 NO_CATALOG_MEMORY_NOTE = """
 When the description says "(No catalog entry on file", use ONLY the saved note — never invent catalog blurbs,
-plot, or "catalog description" language.
+plot, or "catalog description" language. Do not hedge with "if/might/could" about what the book is —
+say plainly that you only have their note on file.
 """
 
 FRIEND_REC_DISCUSS_ADDENDUM = """
 FRIEND REC MODE: The user is asking what a friend recommended to them via whisper.
-- List each title your friend recommended, including their note when present.
-- Use ONLY the friend recommendation data in each book's description block — do not invent picks.
-- Do NOT recommend new catalog books — this is memory Q&A, not discovery.
+- Output a numbered list of every title in Recommended books, each with the friend's note when present.
+- Use ONLY the friend recommendation data — do not invent picks. Do NOT recommend new catalog books.
 - If nothing is on file for that friend, say so honestly.
 """
 
 
-def get_discuss_system(discuss_intent: str | None = None) -> str:
+def _discuss_addendum_for(discuss_intent: str | None, submode: str | None) -> str:
+    if discuss_intent == "friend_rec_query":
+        return FRIEND_REC_DISCUSS_ADDENDUM
+    if discuss_intent == "justify_prior":
+        return JUSTIFY_PRIOR_ADDENDUM
+    if discuss_intent == "memory_query":
+        if submode == "why_saved":
+            return MEMORY_WHY_SAVED_ADDENDUM + NO_CATALOG_MEMORY_NOTE
+        if submode == "dnf_reflect":
+            return DNF_REFLECT_ADDENDUM + NO_CATALOG_MEMORY_NOTE
+        if submode == "why_should_read":
+            return WHY_SHOULD_READ_ADDENDUM + NO_CATALOG_MEMORY_NOTE
+        return MEMORY_SYNTHESIS_ADDENDUM + NO_CATALOG_MEMORY_NOTE
+    if discuss_intent == "compare_backlog":
+        return MEMORY_SYNTHESIS_ADDENDUM + MEMORY_COMPARE_ADDENDUM
+    if discuss_intent == "last_rec" and submode == "pick_synthesis":
+        return LAST_REC_SYNTHESIS_ADDENDUM
+    return ""
+
+
+def get_discuss_system(
+    discuss_intent: str | None = None,
+    *,
+    discuss_submode: str | None = None,
+) -> str:
     base = DISCUSS_SYSTEM.replace("{capabilities}", bot_capabilities_block())
-    if discuss_intent == "friend_rec_query":
-        return base + FRIEND_REC_DISCUSS_ADDENDUM
-    if discuss_intent == "justify_prior":
-        return base + JUSTIFY_PRIOR_ADDENDUM
-    if discuss_intent == "memory_query":
-        return base + MEMORY_DISCUSS_ADDENDUM + NO_CATALOG_MEMORY_NOTE
-    if discuss_intent == "compare_backlog":
-        return base + MEMORY_DISCUSS_ADDENDUM + MEMORY_COMPARE_ADDENDUM
-    return base
+    addendum = _discuss_addendum_for(discuss_intent, discuss_submode)
+    return base + addendum if addendum else base
 
 
-def get_discuss_stream_system(discuss_intent: str | None = None) -> str:
+def get_discuss_stream_system(
+    discuss_intent: str | None = None,
+    *,
+    discuss_submode: str | None = None,
+) -> str:
     base = DISCUSS_STREAM_SYSTEM.replace("{capabilities}", bot_capabilities_block())
-    if discuss_intent == "friend_rec_query":
-        return base + FRIEND_REC_DISCUSS_ADDENDUM
-    if discuss_intent == "justify_prior":
-        return base + JUSTIFY_PRIOR_ADDENDUM
-    if discuss_intent == "memory_query":
-        return base + MEMORY_DISCUSS_ADDENDUM + NO_CATALOG_MEMORY_NOTE
-    if discuss_intent == "compare_backlog":
-        return base + MEMORY_DISCUSS_ADDENDUM + MEMORY_COMPARE_ADDENDUM
-    return base
+    addendum = _discuss_addendum_for(discuss_intent, discuss_submode)
+    return base + addendum if addendum else base
 
 
 def get_recommend_system() -> str:
