@@ -24,6 +24,7 @@ from app.rec_constraints import (
 from app.recommend_notes import (
     build_catalog_recommend_out,
     ensure_recommendation_notes,
+    normalize_streamed_pick_blurbs,
     normalize_streamed_recommend_follow_up,
     recommendation_has_intro_before_picks,
     recommendation_has_numbered_picks,
@@ -70,8 +71,27 @@ def _stream_needs_catalog_rerender(
 
 
 def _emit_buffered_stream_reply(stream, cleaned: str) -> None:
+    import re
+
+    from app.recommend_notes import (
+        default_recommendation_intro,
+        normalize_title_markup,
+        sanitize_recommendation_intro,
+    )
+
+    normalized = normalize_title_markup(normalize_streamed_pick_blurbs(cleaned))
+    lines = normalized.split("\n")
+    if lines:
+        first = lines[0].strip()
+        cleaned_first = sanitize_recommendation_intro(first, fallback="")
+        if not cleaned_first:
+            pick_count = len(re.findall(r"^\d+\.\s+\*", normalized, flags=re.M))
+            lines[0] = default_recommendation_intro(pick_count or 3)
+        else:
+            lines[0] = cleaned_first
+    normalized = "\n".join(lines)
     stream.start_reply()
-    stream.write(normalize_streamed_recommend_follow_up(cleaned))
+    stream.write(normalize_streamed_recommend_follow_up(normalized))
     stream.end_reply()
 
 
@@ -203,9 +223,7 @@ async def _run_backlog_recommend(state: AgentState) -> AgentState:
             if not stream_picks and candidate_dicts:
                 stream_picks = candidate_dicts[: min(pick_max, len(candidate_dicts))]
             await _record_backlog_picks(phone, stream_picks)
-            stream.start_reply()
-            stream.write(cleaned)
-            stream.end_reply()
+            _emit_buffered_stream_reply(stream, cleaned)
             pick_keys = [p["key"] for p in stream_picks]
             return {
                 **state,
@@ -304,6 +322,12 @@ async def recommend_node(state: AgentState) -> AgentState:
     rec_prompt = entities.get("rec_query") or state["user_msg"]
     taste_summary = state.get("read_taste_summary", "")
     read_titles = [b["title"] for b in read_list]
+    from app.memory_retrieve import fetch_read_fit_rows
+
+    try:
+        read_rows = await fetch_read_fit_rows(store, state["phone"])
+    except Exception:
+        read_rows = list(read_list or [])
     prior_books = state.get("prior_recommended_books") or await store.get_prior_recommended_books(
         state["phone"]
     )
@@ -314,6 +338,7 @@ async def recommend_node(state: AgentState) -> AgentState:
     rec_want_text = (entities.get("rec_want") or state["user_msg"] or "").strip()
     notes_kw = {
         "read_titles": read_titles,
+        "read_rows": read_rows,
         "read_taste_summary": taste_summary,
         "query_led": query_led,
         "rec_want": rec_want_text,
@@ -324,6 +349,7 @@ async def recommend_node(state: AgentState) -> AgentState:
         "read_taste_summary": taste_summary,
         "query_led": query_led,
         "retrieve_query_blob": retrieve_query_blob,
+        "read_rows": read_rows,
     }
 
     weak, _reason = assess_weak_match(

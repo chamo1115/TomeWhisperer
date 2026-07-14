@@ -13,7 +13,14 @@ pytest tests/test_retrieve_pipeline.py tests/test_rec_dedupe.py tests/test_golde
   tests/test_rec_query_decompose.py tests/test_recommend_notes.py tests/test_reranker.py \
   tests/test_onboarding_import.py tests/test_onboarding.py tests/test_list_display.py tests/test_chat_cli_input.py tests/test_read_note_store.py tests/test_read_note_capture.py tests/test_welcome_routing.py \
   tests/test_memory_recommend.py tests/test_paste_import_continuation.py tests/test_list_utils.py tests/test_discuss_guard.py tests/test_telegram_format.py \
-  tests/test_whisper_memory.py tests/test_memory_query_routing.py -q
+  tests/test_whisper_memory.py tests/test_memory_query_routing.py \
+  tests/test_discuss_synthesis.py tests/test_recommend_notes.py -q
+```
+
+**Discuss synthesis goldens (Phase 5.1C, no live LLM):**
+
+```bash
+python scripts/verify_discuss_synthesis.py
 ```
 
 **CLI routing smoke (Suite 1 heuristics, no Ollama):**
@@ -51,7 +58,7 @@ Use this table for end-to-end replays. Each row links to `TW-REG-###` cases belo
 | **M1.7a P2** — `reading_events` | Dual-write on log/import; event history in discuss | 128–129 | — |
 | **M1.7a P3** — Memory-aware discuss | Saved-list Q&A, compare, DNF reflection, discuss guards | 130–139 | **Suite 9** |
 | **M1.696 P4.2** — Friend memory + list footers | Friend rec on redeem, memory queries, routing, list footers | 140–151 | **Suite 10** |
-| **M1.7a P5.1** — Discuss synthesis | Rich read context in discuss, prompt rebalance, cross-book reasoning | (TBD) | **Suite 11** (after Phase A) |
+| **M1.7a P5.1** — Discuss synthesis A/B/C | Rich read context, prompt sub-modes, cross-book fit, rec blurb polish | 152–172 | **Suite 11** |
 | **M1.67** — Oracle deploy | 24/7 Telegram; systemd; VM smoke | — | [M1_67_ORACLE_DEPLOY.md](../docs/M1_67_ORACLE_DEPLOY.md) |
 | **M1.68b** — Goodreads CSV | Deferred convenience import | — | — |
 | **M1.68 gate** — Cross-milestone regression | Must not break after import work | R1–R8 (below) | Suite 4 step 4H–4I; **Suite 7** |
@@ -2141,11 +2148,11 @@ Telegram playtest `tg:5988752925`. **Suite 10** replays friend memory, list foot
 | Field | Value |
 |-------|-------|
 | **category** | Discuss · last rec |
-| **source** | Telegram edge case 2026-07-13 |
-| **status** | `guard` (routing partial); **quality deferred** to M1.7a Phase 5.1 |
+| **source** | Telegram edge case 2026-07-13; quality raised in Phase 5.1C |
+| **status** | `fixed` (routing + Preferred fit anchors); stretch analogies still monitored |
 | **user_input** | `Given my previous read books why do you think I'll like this?` |
-| **routing_decision** | Should be `discuss` / `last_rec` with read notes + catalog synthesis |
-| **automated_test** | `test_justify_prior_pick_with_read_history_routes_to_last_rec` |
+| **routing_decision** | `discuss` / `justify_prior` with Preferred fit anchors + catalog synthesis |
+| **automated_test** | `test_justify_prior_pick_with_read_history_routes_to_last_rec`, Suite 11C |
 
 ---
 
@@ -2171,6 +2178,322 @@ Telegram playtest `tg:5988752925`. **Suite 10** replays friend memory, list foot
 | **user_input** | Redeem whisper for title already on want list |
 | **agent_outputs** | `friend_recommendations` row still written |
 | **automated_test** | `test_redeem_already_want_still_records_friend_memory` |
+
+---
+
+## Category L — M1.7a Phase 5.1 Discuss synthesis A / B / C (2026-07-14)
+
+Telegram playtest `tg:5988752925`. **Suite 11** replays Phase A (unified evidence), B (prompt sub-modes), and C (cross-book fit + recommend blurb polish). Source of truth: [docs/M1_7a_DISCUSS_SYNTHESIS.md](../docs/M1_7a_DISCUSS_SYNTHESIS.md).
+
+### Suite 11 — M1.7a Phase 5.1 smoke (A / B / C)
+
+**Setup:** Want list with notes + friend whispers (Simon/Elena); finished reads with notes; restart `python scripts/run_telegram_polling.py`. Prefer enriched catalog rows (run shelf ingest when possible).
+
+#### 11A — Phase A (unified evidence)
+
+| Step | User says | Expected route | Pass criteria |
+|------|-----------|----------------|---------------|
+| 11A1 | `Recommend reads not in my backlog` / `Recommend books outside of my backlog` | `recommend` **catalog** | Not want-list footer; discovery outside TBR |
+| 11A2 | After backlog/catalog 3-pick: `Given my previous read books why do you think I'll like #2?` | `discuss` / `justify_prior` | Rich read context (notes/ratings/catalog); **no** TBR title cited as finished |
+| 11A3 | `Why did I save Steppenwolf?` (catalog-linked want) | `discuss` / `why_saved` | Note or friend attribution **plus** catalog substance |
+
+#### 11B — Phase B (prompt sub-modes)
+
+| Step | User says | Expected route | Pass criteria |
+|------|-----------|----------------|---------------|
+| 11B1 | `Why did I save Klara and the Sun?` | `discuss` / `why_saved` | Note-first + catalog (≥3 sentences when catalog exists) |
+| 11B2 | Custom want with no catalog | `discuss` / `why_saved` | Honest no-catalog; does **not** invent plot |
+| 11B3 | `Tell me more about Klara and the Sun` | `discuss` / `memory_synthesis` | Catalog-led depth — distinct from decide-now |
+| 11B4 | `Why should I read Project Hail Mary?` | `discuss` / `why_should_read` | Decide-now pitch — distinct from tell-me-more |
+| 11B5 | `What did Simon recommend?` | `discuss` / `friend_rec_query` | Deterministic numbered list + friend notes |
+| 11B6 | After PHM pick: `Why do you think I'll like #2?` | `discuss` | Does **not** claim user finished *The Martian* from “Martian energy” friend note |
+
+#### 11C — Phase C (cross-book fit + blurb polish)
+
+| Step | User says | Expected route | Pass criteria |
+|------|-----------|----------------|---------------|
+| 11C1 | `Why do you think I'll like #1?` | `discuss` / `pick_synthesis` | Exact pick; ≤2 Preferred anchors with **concrete** trait — or skip if weak |
+| 11C2 | `Given my previous read books why do you think I'll like #3?` | `discuss` / `justify_prior` | No Demon Copperhead↔PHM-style stretch |
+| 11C3 | `Compare East of Eden to Material World` | `discuss` / `compare_backlog` | Flowing paragraph synthesis (not labeled mini-sections) |
+| 11C4 | `Why should I read Project Hail Mary?` | `discuss` / `why_should_read` | Optional strong anchor only |
+| 11C5 | `What did Simon recommend?` | `discuss` | Still deterministic numbered list (regression) |
+| 11C6 | `What should I read next?` | `recommend` **backlog** | Confident intro (no “tough to decide”); synthesized paragraphs; English only; catalog substance when available; `*Title*` italics on Telegram |
+| 11C7 | `Recommend a book from the catalog` | `recommend` **catalog** | Unique fit anchors per pick (not identical Why We Sleep boilerplate on all three) |
+
+**Automated guards:**
+
+```bash
+pytest tests/test_discuss_synthesis.py tests/test_memory_query_routing.py tests/test_observability.py tests/test_recommend_notes.py -q
+python scripts/verify_discuss_synthesis.py
+```
+
+---
+
+### TW-REG-152 — Rich read context in discuss prompts (Phase A)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · Phase 5.1A |
+| **source** | Phase A implementation 2026-07-13; Telegram smoke |
+| **status** | `fixed` |
+| **user_input** | Justify / tell-me-more on a prior pick |
+| **agent_outputs** | Read context includes note, rating, English catalog blurb — not titles-only |
+| **automated_test** | `tests/test_discuss_synthesis.py::test_build_read_context_includes_note_rating_and_catalog` |
+
+---
+
+### TW-REG-153 — Backlog pick discuss merges note + catalog (Phase A)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · Phase 5.1A |
+| **source** | Phase A A.3 |
+| **status** | `fixed` |
+| **user_input** | Discuss a want-list / backlog session pick with catalog link |
+| **bot_response** | Memory note **and** Catalog block — not note-only when blurb exists |
+| **automated_test** | `tests/test_discuss_synthesis.py` (list_row / backlog pick helpers) |
+
+---
+
+### TW-REG-154 — TBR never cited as finished read (Phase A+)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · guard · Phase 5.1A+ |
+| **source** | Telegram playtest — want titles spoken as “you finished…” |
+| **status** | `fixed` |
+| **user_input** | Justify prior pick while title is on want/TBR only |
+| **bot_response** | Must not claim TBR titles as finished reads |
+| **automated_test** | `tests/test_observability.py`, discuss synthesis TBR guards |
+
+---
+
+### TW-REG-155 — Catalog discovery: not in / outside backlog (Phase A+)
+
+| Field | Value |
+|-------|-------|
+| **category** | Routing · recommend mode · Phase 5.1A+ |
+| **source** | Telegram 2026-07-14 — `outside of my backlog` wrongly hit backlog |
+| **status** | `fixed` |
+| **user_input** | `Recommend books not in my backlog` · `Recommend books outside of my backlog` |
+| **routing_decision** | `recommend_mode=catalog` |
+| **observed_failure** | “outside **of** my backlog” missed phrase list (optional “of”) |
+| **automated_test** | `test_recommend_not_in_backlog_is_catalog_not_backlog`, `test_recommend_outside_of_my_backlog_is_catalog` |
+
+---
+
+### TW-REG-156 — Discuss sub-modes: why_saved vs memory_synthesis vs why_should_read (Phase B)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · Phase 5.1B |
+| **source** | Phase B prompt rebalance 2026-07-14 |
+| **status** | `fixed` |
+| **user_input** | `Why did I save X?` vs `Tell me more about X` vs `Why should I read X?` |
+| **agent_outputs** | Distinct `discuss_submode`; prompts differ (note-first vs catalog-led vs decide-now) |
+| **automated_test** | `tests/test_discuss_synthesis.py` submode classification + prompt routing |
+
+---
+
+### TW-REG-157 — No-catalog why-saved honesty (Phase B)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · Phase 5.1B |
+| **source** | Telegram B smoke — custom want without catalog |
+| **status** | `fixed` |
+| **user_input** | `Why did I save [custom title]?` |
+| **bot_response** | Uses note only; says no catalog blurb on file — no invented plot hedges |
+| **automated_test** | Prompt addendum `NO_CATALOG_MEMORY_NOTE`; Suite 11B2 manual |
+
+---
+
+### TW-REG-158 — Friend-rec list is deterministic (Phase B)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · friend memory · Phase 5.1B |
+| **source** | Telegram — LLM enumeration drift on “What did Simon recommend?” |
+| **status** | `fixed` |
+| **user_input** | `What did Simon recommend?` |
+| **bot_response** | Numbered list from `friend_recommendations` only (formatter, not free LLM list) |
+| **automated_test** | `format_friend_rec_list_reply` / whisper memory tests; Suite 11B5 |
+
+---
+
+### TW-REG-159 — Soft Martian-energy must not become finished read (Phase B/C)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · guard · Phase 5.1B/C |
+| **source** | Telegram — PHM friend note “very Martian energy” leaked into ordinal why |
+| **status** | `fixed` |
+| **user_input** | `Why do you think I'll like number 2?` (PHM pick; user has not logged *The Martian*) |
+| **observed_failure** | Reply implied finished *The Martian* from vibe metaphor + want note re-injection |
+| **bot_response** | No unfinished Martian finished-read claim; may neutralize “Martian energy” metaphor |
+| **automated_test** | `tests/test_observability.py` soft-cite guards; Suite 11B6 / 11C1 |
+
+---
+
+### TW-REG-160 — Preferred fit anchors / contrast picker (Phase C)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · Phase 5.1C |
+| **source** | Phase C implementation 2026-07-14 |
+| **status** | `fixed` |
+| **agent_outputs** | `pick_read_contrast_titles` ranks note/catalog overlap; weak scores → empty anchors |
+| **bot_response** | Justify cites Preferred anchors with concrete trait or skips analogy |
+| **automated_test** | `tests/test_discuss_synthesis.py` contrast scoring; `scripts/verify_discuss_synthesis.py` |
+
+---
+
+### TW-REG-161 — Justify / pick synthesis: no stretched cross-book analogies (Phase C)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · Phase 5.1C |
+| **source** | Telegram C smoke — Demon Copperhead ↔ PHM “problem-solving” |
+| **status** | `fixed` (prompt + anchors); residual risk → A.5 |
+| **user_input** | `Given my previous read books why do you think I'll like #3?` |
+| **bot_response** | Concrete shared trait only; no vague “perspective / depth” bridges |
+| **automated_test** | Suite 11C2; `CROSS_BOOK_FIT_RULES` in prompts |
+
+---
+
+### TW-REG-162 — Compare backlog uses flowing synthesis paragraphs (Phase C)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · Phase 5.1C |
+| **source** | User preference — compare format as blurb gold standard |
+| **status** | `fixed` |
+| **user_input** | `Compare East of Eden to Material World` |
+| **bot_response** | 1–2 flowing paragraphs — not labeled mini-sections / Title A: Title B: fragments |
+| **automated_test** | `MEMORY_COMPARE_ADDENDUM`; Suite 11C3 |
+
+---
+
+### TW-REG-163 — Discuss synthesis goldens route correctly (Phase C)
+
+| Field | Value |
+|-------|-------|
+| **category** | Routing · Phase 5.1C |
+| **source** | `research/scenarios/discuss_synthesis_gold.json` |
+| **status** | `guard` |
+| **user_input** | DS001–DS00x justify / ordinal / compare / why-should / friend-rec messages |
+| **automated_test** | `python scripts/verify_discuss_synthesis.py` |
+
+---
+
+### TW-REG-164 — Recommend blurbs are synthesized paragraphs (Phase C+)
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend UX · Phase 5.1C+ |
+| **source** | Telegram 2026-07-14 — sectioned Why/About felt fragmented vs compare |
+| **status** | `fixed` |
+| **user_input** | Backlog or catalog recommend |
+| **bot_response** | `1. *Title* by Author` + one English paragraph (fit + substance) — **no** `**Why…**` / `**About…**` headers |
+| **automated_test** | `tests/test_recommend_notes.py` collapse/ensure; Suite 11C6 |
+
+---
+
+### TW-REG-165 — Recommend intro never casts capability doubt (Phase C+)
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend UX · Phase 5.1C+ |
+| **source** | Telegram — “With so many titles, it's tough to decide!” |
+| **status** | `fixed` |
+| **user_input** | `What should I read next?` |
+| **bot_response** | Confident intro — no tough/hard to decide / overwhelming framing |
+| **automated_test** | `test_sanitize_intro_strips_capability_doubt` |
+
+---
+
+### TW-REG-166 — Telegram italicizes book titles in recommend replies (Phase C+)
+
+| Field | Value |
+|-------|-------|
+| **category** | Telegram format · Phase 5.1C+ |
+| **source** | Telegram — raw `*` / quoted titles looked broken |
+| **status** | `fixed` |
+| **bot_response** | Recommend path sets `reply_parse_mode=HTML`; `*Title*` → `<i>Title</i>`; quoted pick titles normalized |
+| **automated_test** | `test_normalize_title_markup_converts_quotes`; `telegram_format` markdown→HTML |
+
+---
+
+### TW-REG-167 — English-only recommend/discuss copy; no French OL paste (Phase C+)
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend UX · Phase 5.1C+ |
+| **source** | Telegram — *Doce cuentos peregrinos* About section pasted French Analyse: Contes… |
+| **status** | `fixed` |
+| **bot_response** | Prefers `llm_pitch_snippet`; suppresses non-English OL description |
+| **automated_test** | `test_prefer_english_skips_french_description` |
+
+---
+
+### TW-REG-168 — Catalog rec blurbs use unique Phase C fit anchors (Phase C+)
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend UX · Phase 5.1C+ |
+| **source** | Telegram — all 3 catalog picks cited Why We Sleep + Man's Search + same boilerplate |
+| **status** | `fixed` |
+| **user_input** | `Recommend a book from the catalog` |
+| **bot_response** | Per-pick Preferred fit anchors from thematic scoring; no identical “same kind of reader-reward” on every blurb |
+| **automated_test** | `test_fit_anchors_differ_by_pick`; Suite 11C7 |
+
+---
+
+### TW-REG-169 — Recommend blurbs include catalog substance when available (Phase C+)
+
+| Field | Value |
+|-------|-------|
+| **category** | Recommend UX · Phase 5.1C+ |
+| **source** | Telegram backlog — note-only paragraphs missing what the book is |
+| **status** | `fixed` |
+| **bot_response** | When English pitch/description exists, blurb weaves substance (not note-only) |
+| **automated_test** | `ensure_catalog_in_blurb` / `tests/test_recommend_notes.py` |
+
+---
+
+### TW-REG-170 — Soft fallback: empty contrast anchors skip forced read cite (Phase C)
+
+| Field | Value |
+|-------|-------|
+| **category** | Discuss · recommend · Phase 5.1C |
+| **source** | Phase C design — weak overlap should not force favorites |
+| **status** | `fixed` |
+| **agent_outputs** | Preferred fit anchors empty/weak → lead with catalog + ask |
+| **automated_test** | Contrast min-score path in `pick_read_contrast_titles`; Suite 11C1 |
+
+---
+
+### TW-REG-171 — Phase A/B/C automated gate (bundle)
+
+| Field | Value |
+|-------|-------|
+| **category** | Gate · Phase 5.1 |
+| **source** | Sign-off checklist 2026-07-14 |
+| **status** | `guard` |
+| **automated_test** | `pytest tests/test_discuss_synthesis.py tests/test_memory_query_routing.py tests/test_observability.py tests/test_recommend_notes.py -q` + `python scripts/verify_discuss_synthesis.py` |
+
+---
+
+### TW-REG-172 — Suite 11 end-to-end Telegram smoke (manual)
+
+| Field | Value |
+|-------|-------|
+| **category** | Manual smoke · Phase 5.1 |
+| **source** | Telegram `tg:5988752925` 2026-07-13–14 |
+| **status** | `guard` |
+| **user_input** | Suite 11A–11C steps above |
+| **bot_response** | All pass criteria in Suite 11 table |
+| **automated_test** | Manual; TW-REG-152–170 for unit guards |
 
 ---
 

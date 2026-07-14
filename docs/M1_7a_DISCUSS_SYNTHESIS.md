@@ -1,8 +1,8 @@
 # M1.7a Phase 5.1 — Discuss synthesis (conversation quality)
 
-**Status:** Phase **A ✅** + **A+ ✅** + **B ✅ signed off** (Telegram playtest 2026-07-14). **Next:** **Phase C** → **M1.7 playtest** → **A.5** (post-playtest).
+**Status:** Phase **A ✅** + **B ✅** + **C ✅** (Telegram smoke signed off 2026-07-14). **Next:** commit/push Phase C → shelf ingest/enrich → **M1.7 video playtest** → **A.5** (post-playtest).
 
-**Last updated:** 2026-07-14 — Phase B sign-off
+**Last updated:** 2026-07-14 — Phase C signed off + recommend blurb polish (synthesized paragraphs, English-only, Phase C fit anchors on catalog/backlog recs)
 
 **Related:** [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) · [M1_696_WHISPER.md](./M1_696_WHISPER.md) · [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md) · [tests/REGRESSION_CASES.md](../tests/REGRESSION_CASES.md) **Suite 10**
 
@@ -24,18 +24,20 @@
 
 **Phase B close gate (passed):** why-saved + catalog; no-catalog note-only; tell-me-more vs why-should-I-read differ; ordinal discuss no false finished-reads (Martian); Simon friend-rec deterministic list; compare still routes.
 
-**Known leftover (do not block B — fix in C / A.5):**
-- Weak thematic links (e.g. Demon Copperhead ↔ PHM “problem-solving”) — read title present + real note; LLM over-stretched the connection
-- Occasional C&P / noted-read bias in justify
-- Custom wants still thin until list→catalog linking (M1.7c)
+**Phase C close gate (passed):** Preferred fit anchors + soft Martian-cite guards; C1–C5 Telegram smoke cleared; catalog/backlog rec blurbs use synthesized paragraphs with per-pick anchors (not identical Why We Sleep boilerplate).
+
+**Known leftover (do not block playtest — fix in A.5 / M1.7c):**
+- Occasional noted-read bias / silent finishes under-represented → **A.5**
+- Custom wants still thin until shelf ingest + list→catalog linking
+- Optional “save for later” UX (survey) — not a playtest blocker
 
 **Roadmap:**
 
 ```
-A ✅ → B ✅ → C ← next → M1.7 playtest → A.5 (post-playtest)
+A ✅ → B ✅ → C ✅ → M1.7 playtest → A.5 (post-playtest)
 ```
 
-**Next session:** Implement **Phase C** (see § Phase C). Do **not** implement A.5 before playtest.
+**Next:** Commit/push Phase C, run `ingest_shelf_ol.py --all`, then M1.7 video playtest. Do **not** implement A.5 before playtest.
 
 **Key files (Phase B):**
 
@@ -174,28 +176,48 @@ Suggested weights: `W_A=1.0`, `W_B=0.6`, `W_C=0.2`, `W_R=0.1`.
 
 ---
 
-## Phase C — Cross-book reasoning (~1 session) ← **NEXT**
+## Phase C — Cross-book reasoning (~1 session) ✅
 
 **User value:** Make “why would I like this?” feel like a confidant who connects **specific books you’ve finished** to the pick — with accurate theme/tone links, not stretched analogies (Demon Copperhead ≠ PHM problem-solving).
 
-**Problem today:** Prompt *asks* for 1–2 read citations, but selection is coarse and the LLM invents loose vibes. Phase B surfaces the evidence; Phase C steers **which** reads to use and **how** to argue the fit.
+| Step | Task | File(s) | Status |
+|------|------|---------|--------|
+| C.1 | `CROSS_BOOK_FIT_RULES` on justify / pick / why-should / compare — concrete traits only; skip weak cites | `app/prompts.py`, `app/llm.py` | ✅ |
+| C.2 | `pick_read_contrast_titles` + Preferred fit anchors section; thematic read selection for justify/last_rec/memory | `app/memory_retrieve.py` | ✅ |
+| C.3 | Goldens + verify script | `research/scenarios/discuss_synthesis_gold.json`, `scripts/verify_discuss_synthesis.py` | ✅ |
 
-| Step | Task | File(s) |
-|------|------|---------|
-| C.1 | Prompt: on fit/justify/compare, name 1–2 reads and connect **concrete** theme/tone/pacing from *their* notes + catalog — refuse weak links | `app/prompts.py` |
-| C.2 | `pick_read_contrast_titles(pick, read_rows, limit=2)` — inject top thematic matches into the discuss prompt (lightweight overlap; **A.5 upgrades scoring later**) | `app/memory_retrieve.py`, `action_runner` / `llm` |
-| C.3 | Golden utterances + `scripts/verify_discuss_synthesis.py` | `research/scenarios/`, `scripts/` |
+**Verify:**
 
-**Prerequisite:** Phase **A ✅** + **B ✅**.
+```bash
+pytest tests/test_discuss_synthesis.py -q
+python scripts/verify_discuss_synthesis.py
+```
 
-**Telegram smoke:**
+**Telegram smoke (sign-off before playtest):**
 
-- “Why do you think I'll like #1?” after backlog/catalog rec
-- “Given my previous read books why do you think I'll like this?”
-- “Compare [title A] to [title B]”
-- Regression: PHM justify should prefer sci-fi / problem-solving reads (e.g. Chip War, Lean Startup notes) over unrelated literary “perspective” books when overlap is weak
+| # | Setup | Message | Pass if |
+|---|--------|---------|---------|
+| C1 | After catalog/backlog 3-pick rec | `Why do you think I'll like #1?` | Exact pick; cite ≤2 Preferred anchors with concrete trait — or skip if weak |
+| C2 | Same | `Given my previous read books why do you think I'll like #3?` | Justify one pick; no Demon↔PHM-style stretch; prefer tech/problem-solving notes when relevant |
+| C3 | Want titles with notes | `Compare East of Eden to Material World` | Side-by-side synthesis |
+| C4 | PHM on want | `Why should I read Project Hail Mary?` | Decide-now; optional strong anchor only |
+| C5 | Regression | `What did Simon recommend?` | Still deterministic numbered list |
 
-**Exit:** Justify and compare feel like a confidant connecting **their** library with defensible links.
+**Exit:** Justify/compare use defensible library links. ✅ code + Telegram smoke C1–C5 cleared (incl. soft “Martian energy” false-cite guard).
+
+### Phase C+ — Recommend blurb polish (same milestone, pre-playtest)
+
+Survey + Telegram feedback: magic is a clear synthesized “why”, not sectioned blurbs or repeated read anchors.
+
+| Step | Task | File(s) | Status |
+|------|------|---------|--------|
+| C+.1 | Synthesized single-paragraph blurbs (no Why/About headers) for catalog + backlog | `prompts.py`, `recommend_notes.py`, `formatting.py` | ✅ |
+| C+.2 | English-only copy; prefer `llm_pitch_snippet` over mis-tagged FR/ES OL blurbs | `catalog_pitches.py`, `llm.py`, `CHAT_VOICE` | ✅ |
+| C+.3 | Per-pick Preferred fit anchors on catalog explain/fallback (Phase C in rec path) | `memory_retrieve.fetch_read_fit_rows`, `recommend_notes`, `llm.py` | ✅ |
+| C+.4 | Ban capability-doubt intros (“tough to decide”); Telegram HTML for `*Title*` | `recommend_notes`, `action_runner`, `formatting` | ✅ |
+| C+.5 | `outside of my backlog` → catalog (optional “of”) | `memory_retrieve.looks_like_explicit_catalog_request` | ✅ |
+
+**Regression:** Suite **11** + TW-REG-152+ in `tests/REGRESSION_CASES.md`.
 
 ---
 
@@ -205,13 +227,13 @@ Suggested weights: `W_A=1.0`, `W_B=0.6`, `W_C=0.2`, `W_R=0.1`.
 Branch: m696-whisper-phases-1-2 (continue; no new branch required)
 
 Session 1 → Phase A ✅ + A+ ✅ (1c6b2df)
-Session 2 → Phase B ✅ signed off 2026-07-14
-Session 3 → Phase C (cross-book prompts + contrast picker + golden script) ← START HERE
-Session 4 → M1.7 playtest ← eyes on product (A + B + C)
+Session 2 → Phase B ✅ signed off 2026-07-14 (afae5ec)
+Session 3 → Phase C ✅ + C+ blurb polish — commit/push, then
+Session 4 → Shelf ingest/enrich (playtest account) → M1.7 video playtest
 Session 5 → Phase A.5 (tiered read ranking — informed by playtest)
 ```
 
-**Playtest runs without A.5.** Document known gaps (noted-read bias, silent reads, occasional C&P default) in playtest brief.
+**Playtest runs without A.5.** Document known gaps (noted-read bias, silent reads) in playtest brief.
 
 ---
 
@@ -219,8 +241,9 @@ Session 5 → Phase A.5 (tiered read ranking — informed by playtest)
 
 | Gate | Command / action | Pass |
 |------|------------------|------|
-| Unit | `pytest tests/test_discuss_synthesis.py tests/test_memory_discuss.py tests/test_memory_query_routing.py tests/test_whisper_memory.py -q` | Green |
-| Regression | **Suite 10** in `REGRESSION_CASES.md` | All steps pass |
+| Unit | `pytest tests/test_discuss_synthesis.py tests/test_memory_discuss.py tests/test_memory_query_routing.py tests/test_whisper_memory.py tests/test_recommend_notes.py tests/test_observability.py -q` | Green |
+| Goldens | `python scripts/verify_discuss_synthesis.py` | Green |
+| Regression | **Suite 10** (whisper) + **Suite 11** (Phase A/B/C) in `REGRESSION_CASES.md` | All steps pass |
 | Demo script | [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md) Acts 4–5, 9.2 | No misroute to rec/list |
 | Quality rubric | 3 utterances scored 1–5 | ≥4 on personal fit, catalog depth, synthesis |
 
@@ -240,7 +263,7 @@ Session 5 → Phase A.5 (tiered read ranking — informed by playtest)
 |------------------|------------------------|
 | AI chat with personal context / whole library | **A** (playtest) → **A.5** (post-playtest quality) |
 | Not generic / repetitive note echo | **B** (synthesis prompts) ✅ |
-| Connect books across my reading life | **C** (next) → **A.5** (ranking quality) |
+| Connect books across my reading life | **C** ✅ → **A.5** (ranking quality) |
 | Vibe + logic together | **A+B+C** on justify |
 | “I read it but didn’t write a note” | **A.5** Tier B (post-playtest) |
 
@@ -260,10 +283,12 @@ Session 5 → Phase A.5 (tiered read ranking — informed by playtest)
 ```
 [x] M1.696 Phase 4.2 — friend memory + list footers (pushed a85fc3d)
 [x] Phase A + A+ — unified discuss evidence + justify/TBR fixes (1c6b2df)
-[x] Phase B — prompt rebalance + playtest sign-off (2026-07-14)
-[ ] Commit + push Phase B
-[ ] Phase C — cross-book reasoning + golden script  ← NEXT
-[ ] M1.7 playtest ← eyes on product (before A.5)
+[x] Phase B — prompt rebalance + playtest sign-off (2026-07-14) — pushed `afae5ec`
+[x] Phase C — cross-book contrast + golden script + C+ blurb polish (2026-07-14)
+[x] Telegram smoke C1–C5 (Martian soft-cite cleared)
+[ ] Commit + push Phase C / C+
+[ ] Shelf ingest + enrich for `tg:5988752925` (`scripts/ingest_shelf_ol.py --all`)
+[ ] M1.7 video playtest ← eyes on product (before A.5)
 [ ] Phase A.5 — tiered read evidence ranking (post-playtest)
 [ ] Suite 10/11 green + demo script Acts 4–5
 [ ] M1.696 Phase 5 polish (optional)

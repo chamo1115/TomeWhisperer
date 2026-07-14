@@ -76,6 +76,19 @@ def test_recommend_not_in_backlog_is_catalog_not_backlog():
     assert infer_recommend_mode(msg, want_count=19, actions=["recommend"]) == "catalog"
 
 
+def test_recommend_outside_of_my_backlog_is_catalog():
+    from app.memory_retrieve import (
+        infer_recommend_mode,
+        looks_like_backlog_rec_request,
+        looks_like_explicit_catalog_request,
+    )
+
+    msg = "Recommend books outside of my backlog"
+    assert looks_like_explicit_catalog_request(msg)
+    assert not looks_like_backlog_rec_request(msg)
+    assert infer_recommend_mode(msg, want_count=15, actions=["recommend"]) == "catalog"
+
+
 def test_list_utils_does_not_steal_justify_query():
     from app.list_utils import looks_like_list_request
 

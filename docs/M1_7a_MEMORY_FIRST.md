@@ -1,8 +1,8 @@
 # M1.7a — Reading Memory First — implementation plan
 
-**Last updated:** 2026-07-14 — Phases 1–4 ✅ · Phase **5.1 A+B ✅ signed off** · **Next: 5.1C** → playtest → A.5. Details: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
+**Last updated:** 2026-07-14 — Phases 1–4 ✅ · Phase **5.1 A+B+C ✅** (Telegram C smoke signed off; C+ recommend blurb polish in) → shelf enrich → **M1.7 playtest** → A.5. Details: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 
-**Status:** Phase **4 ✅** via M1.696. Phase **5.1** discuss synthesis: **A ✅ B ✅ playtest signed off** → **C next** → **M1.7 playtest** → A.5 post-playtest → M1.696 Phase 5 polish optional.
+**Status:** Phase **4 ✅** via M1.696. Phase **5.1** discuss synthesis: **A ✅ B ✅ C ✅** → commit/push → shelf ingest → **M1.7 video playtest** → A.5 post-playtest → M1.696 Phase 5 polish optional.
 
 **Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.7a; builds on **M1.68** (import + notes); Phase 4 in **M1.696**; Phase 5.1 = conversation quality; reframes **M1.7** playtest hypothesis.
 
@@ -373,15 +373,15 @@ Unified `user_books` with `status` (`read` | `reading` | `want_to_read` | `aband
 
 ---
 
-### Phase 5.1 — Discuss synthesis (conversation quality) ← **ACTIVE (C next)**
+### Phase 5.1 — Discuss synthesis (conversation quality) ← **ACTIVE (playtest next)**
 
-> **Status (2026-07-14):** Phase **A ✅** + **A+ ✅** + **B ✅ signed off** (Telegram). **Next: C → playtest → A.5**. Checkpoint: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
+> **Status (2026-07-14):** Phase **A ✅** + **B ✅** + **C ✅** (code). Telegram C smoke → playtest → A.5. Checkpoint: [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 
 | Phase | Deliverable | Effort / status |
 |-------|-------------|-----------------|
 | **A** ✅ | Rich read context in discuss payload; backlog note+catalog merge; justify routing + TBR guards | done (`1c6b2df`) |
-| **B** ✅ | Prompt rebalance — sub-modes, friend-rec list, unlogged-read guard; playtest signed off | done 2026-07-14 |
-| **C** ← next | Cross-book reasoning — contrast picker + golden script; accurate read↔pick links | ~1 session |
+| **B** ✅ | Prompt rebalance — sub-modes, friend-rec list, unlogged-read guard; playtest signed off | done (`afae5ec`) |
+| **C** ✅ | Cross-book contrast picker + Preferred fit anchors + goldens | done 2026-07-14 |
 | **Playtest** | M1.7 — validate memory-first UX **before** ranking investment | — |
 | **A.5** | **Tiered read evidence ranking** (post-playtest) — A/B/C tiers, catalog in scoring | ~0.5–1 session |
 
@@ -610,7 +610,7 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 - [x] `pytest -q` green
 - [x] Roadmap + REGRESSION_CASES updated
 - [x] Whisper friend-rec memory (`friend_recommendations`) — **M1.696 Phase 4.2 ✅**
-- [~] Discuss synthesis (notes + catalog + read history) — **M1.7a Phase 5.1** A+B ✅ · **C remaining** ([M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md))
+- [x] Discuss synthesis (notes + catalog + read history) — **M1.7a Phase 5.1** A+B+C ✅ (Telegram C smoke / playtest remaining)
 
 ---
 

@@ -283,7 +283,7 @@ async def test_backlog_fallback_cites_evidence_or_missing_note(test_store):
 def test_backlog_pick_note_model():
     note = BacklogPickNote(
         candidate_key="book:3",
-        blurb="**Why this fits today:** Cozy\n**About this book:** Short.",
+        blurb="Cozy short read you saved for a light night.",
     )
     assert note.candidate_key == "book:3"
 

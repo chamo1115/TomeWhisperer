@@ -93,6 +93,42 @@ def test_discuss_guard_blocks_unlogged_read_cite():
     assert "finished-read" in out.lower() or "read list" in out.lower()
 
 
+def test_discuss_guard_blocks_soft_martian_comparison():
+    from app.observability import apply_discuss_guard
+
+    reply = (
+        "Like *The Martian*, *Project Hail Mary* leans on engineering improvisation "
+        "and that problem-solving vibe you enjoy."
+    )
+    out, triggered = apply_discuss_guard(
+        reply,
+        [{"title": "Project Hail Mary", "author": "Andy Weir"}],
+        read_list=[{"title": "Chip War"}],
+        user_msg="Why do you think I'll like number 2?",
+        discuss_intent="last_rec",
+    )
+    assert triggered is True
+    assert "Martian" in out
+
+
+def test_discuss_guard_blocks_martian_energy_metaphor():
+    from app.observability import apply_discuss_guard
+
+    reply = (
+        "*Project Hail Mary* has that Martian energy but weirder — "
+        "perfect after Chip War."
+    )
+    out, triggered = apply_discuss_guard(
+        reply,
+        [{"title": "Project Hail Mary", "author": "Andy Weir"}],
+        read_list=[{"title": "Chip War"}],
+        user_msg="Why do you think I'll like number 2?",
+        discuss_intent="last_rec",
+    )
+    assert triggered is True
+    assert "Martian" in out
+
+
 def test_discuss_guard_foreign_titles():
     reply = (
         'Sure! Try **"The Story of the Human Body"** by Lieberman '

@@ -1,8 +1,8 @@
 # M1.696 — Whisper (Telegram social share)
 
-**Status:** Phase **4.2 ✅ signed off** (2026-07-13) — Phases **1–4.2 ✅**. Whisper product path complete for playtest. **Active:** M1.7a Phase 5.1 — **A ✅ B ✅ signed off → C next**.
+**Status:** Phase **4.2 ✅ signed off** (2026-07-13) — Phases **1–4.2 ✅**. Whisper product path complete for playtest. **Active:** M1.7a Phase 5.1 — **A+B+C ✅** (C smoke signed off) → commit/push → M1.7 video playtest.
 
-**Last updated:** 2026-07-14 — Phase 5.1B Telegram sign-off; next is Phase C.
+**Last updated:** 2026-07-14 — Phase 5.1C signed off + recommend blurb polish.
 
 **Related:** [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) § M1.696, D15 (onboarding), D21 (reading memory). **M1.7a:** whisper must persist `friend_recommendations` + `reading_events` — see [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) Phase 4. **Discuss quality:** [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 
@@ -18,24 +18,25 @@
 |-----------------|--------|
 | M1.696 Phase 4.2 | ✅ pushed `a85fc3d` |
 | Phase 5.1 **A + A+** | ✅ committed `1c6b2df` |
-| Phase 5.1 **B** | ✅ signed off 2026-07-14 — **commit/push** |
-| Phase 5.1 **C** | ⬜ **NEXT** |
-| M1.696 Phase 5 polish | ⬜ optional after/alongside C |
-| M1.7 playtest | ⬜ after A+B+C |
+| Phase 5.1 **B** | ✅ signed off + pushed `afae5ec` |
+| Phase 5.1 **C** | ✅ smoke signed off — commit/push + shelf enrich next |
+| M1.696 Phase 5 polish | ⬜ optional after/alongside playtest |
+| M1.7 playtest | ⬜ after Phase C push + shelf enrich |
 
 **Resume checklist:**
 
 ```
 [x] Phase 4.2 — friend memory + list footers (pushed)
 [x] Phase 5.1A + A+ — unified discuss evidence (1c6b2df)
-[x] Phase 5.1B — prompt rebalance / discuss sub-modes (signed off)
-[ ] Commit + push Phase 5.1B
-[ ] Phase 5.1C — cross-book reasoning + golden script  ← NEXT
+[x] Phase 5.1B — prompt rebalance / discuss sub-modes (afae5ec)
+[x] Phase 5.1C — cross-book contrast + C+ blurb polish (smoke signed off)
+[ ] Commit/push Phase C
+[ ] Shelf ingest/enrich for playtest account
 [ ] M1.696 Phase 5 — whisper polish (optional)
 [ ] M1.7 video playtest
 ```
 
-**Start here when you return:** Open [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md) § Session checkpoint 2026-07-14 → commit B → implement Phase C.
+**Start here when you return:** Commit/push Phase C → `scripts/ingest_shelf_ol.py --all` → [M1_7_DEMO_SCRIPT.md](./M1_7_DEMO_SCRIPT.md) video playtest.
 
 ---
 
@@ -294,7 +295,7 @@ These constraints drive the hybrid delivery design — **not** a preference for 
 
 **Does not depend on:** M1.65 catalog miss (post-playtest), M2 taste pillars, M1.67 (for development).
 
-**Start here when you return:** Whisper **1–4.2 ✅**. Active work is **M1.7a Phase 5.1C** — see § 2026-07-14 checkpoint and [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
+**Start here when you return:** Whisper **1–4.2 ✅**. Active work is M1.7a Phase 5.1 Telegram C smoke → M1.7 playtest — see [M1_7a_DISCUSS_SYNTHESIS.md](./M1_7a_DISCUSS_SYNTHESIS.md).
 
 ---
 

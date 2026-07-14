@@ -154,14 +154,11 @@ async def test_recommend_node_rerank_locked_streams_explanation(monkeypatch):
     tokens = [
         "Three survival picks.\n\n"
         "1. *A* by X\n"
-        "   **Why I think you'll like this:** If you want tense survival, this fits.\n"
-        "   **About this book:** A stranded crew fights the elements.\n\n"
+        "   If you want tense survival, this fits. A stranded crew fights the elements.\n\n"
         "2. *B* by Y\n"
-        "   **Why I think you'll like this:** Same survival lane as your ask.\n"
-        "   **About this book:** Isolation on an ice world.\n\n"
+        "   Same survival lane as your ask. Isolation on an ice world.\n\n"
         "3. *C* by Z\n"
-        "   **Why I think you'll like this:** Hard-scrabble endurance throughout.\n"
-        "   **About this book:** A marathon across a dead planet.\n"
+        "   Hard-scrabble endurance throughout. A marathon across a dead planet.\n"
     ]
 
     async def fake_explain_stream(*_args, **_kwargs):
@@ -202,7 +199,8 @@ async def test_recommend_node_rerank_locked_streams_explanation(monkeypatch):
     assert state.get("streamed_recommend") is True
     assert state.get("book_ids_recommended") == [1, 2, 3]
     assert state.get("stream_rerendered") is not True
-    assert "**Why I think you'll like this:**" in stream.full_reply
+    assert "**Why I think you'll like this:**" not in stream.full_reply
+    assert "tense survival" in stream.full_reply
     assert "Three survival picks." in stream.full_reply
     assert stream.reply_started is True
 

@@ -419,6 +419,8 @@ async def _run_recommend(state: AgentState, store: Store) -> str | None:
     phone = state["phone"]
     book_ids = state.get("book_ids_recommended") or []
     from_want_list = state.get("recommend_mode") == "backlog"
+    # Telegram: markdown *Title* → HTML italics for recommend replies.
+    state["reply_parse_mode"] = "HTML"
     footer_lines = await recommendation_footer_lines_for_user(
         store, phone, pick_count=len(book_ids), from_want_list=from_want_list
     )
