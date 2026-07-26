@@ -5,10 +5,20 @@ from __future__ import annotations
 from typing import Any, Literal
 
 DiscussIntent = Literal[
-    "last_rec", "memory_query", "compare_backlog", "friend_rec_query", "justify_prior"
+    "last_rec",
+    "memory_query",
+    "compare_backlog",
+    "friend_rec_query",
+    "justify_prior",
+    "reading_profile",
 ]
 DiscussSubmode = Literal[
-    "why_saved", "memory_synthesis", "why_should_read", "dnf_reflect", "pick_synthesis"
+    "why_saved",
+    "memory_synthesis",
+    "why_should_read",
+    "dnf_reflect",
+    "pick_synthesis",
+    "genres_enjoyed",
 ]
 
 
@@ -779,8 +789,11 @@ def classify_discuss_intent(user_msg: str) -> DiscussIntent:
         looks_like_compare_backlog_query,
         looks_like_friend_rec_query,
         looks_like_memory_discuss_query,
+        looks_like_reading_profile_query,
     )
 
+    if looks_like_reading_profile_query(user_msg):
+        return "reading_profile"
     if looks_like_compare_backlog_query(user_msg):
         return "compare_backlog"
     if looks_like_friend_rec_query(user_msg):
@@ -805,6 +818,9 @@ def classify_discuss_submode(user_msg: str, discuss_intent: DiscussIntent) -> Di
     lower = _normalize_apostrophes(user_msg).strip().lower()
     if not lower:
         return None
+
+    if discuss_intent == "reading_profile":
+        return "genres_enjoyed"
 
     if discuss_intent == "memory_query":
         if re.search(r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\b", lower):

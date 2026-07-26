@@ -42,3 +42,22 @@ def test_add_dune_to_read_list_is_not_list_display():
 def test_whisper_from_read_list_is_not_list_display():
     assert not looks_like_list_request("whisper number 2 from my read list")
     assert not looks_like_list_request("whisper #3 from my want list to a friend")
+
+
+def test_list_my_tbrs_is_want_list():
+    assert looks_like_list_request("List my TBRs")
+    assert looks_like_list_request("list my TBR")
+    assert looks_like_list_request("show my tbr")
+    assert resolve_list_target("List my TBRs", {}) == "want"
+    assert resolve_list_target("list my unread books", {}) == "want"
+    assert looks_like_list_request("list my unread books")
+
+
+def test_list_my_tbr_is_not_help_or_rec():
+    from app.intent_utils import looks_like_rec_request
+    from app.onboarding import looks_like_greeting
+
+    msg = "List my TBRs"
+    assert looks_like_list_request(msg)
+    assert not looks_like_rec_request(msg)
+    assert not looks_like_greeting(msg)

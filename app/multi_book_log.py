@@ -7,7 +7,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.book_match import parse_title_author, pick_best_match
+from app.book_match import parse_title_author
+from app.shelf_ingest import resolve_import_catalog_match
 from app.intent_utils import looks_like_add_want_request
 from app.read_log import (
     READ_SIGNALS,
@@ -218,12 +219,8 @@ async def batch_log_reads(
         if _already_on_read(search_title):
             _mark_already(search_title)
             continue
-        matches = await store.search_books_by_title_author(
-            search_title,
-            author,
-            limit=8,
-        )
-        if not matches:
+        book = await resolve_import_catalog_match(store, search_title, author)
+        if book is None:
             if await store.has_read_title(phone, search_title):
                 _mark_already(search_title)
                 continue
@@ -235,56 +232,6 @@ async def batch_log_reads(
                 continue
             read_titles.append(search_title)
             result.logged_custom.append(search_title)
-            if read_note and read_note.strip():
-                result.notes_saved += 1
-            await append_read_event(
-                store,
-                phone,
-                source=source,
-                custom_title=search_title,
-                custom_author=author,
-                read_note=read_note,
-                rating=rating,
-                import_batch_id=import_batch_id,
-            )
-            continue
-
-        book = pick_best_match(search_title, matches, author)
-        if book is None:
-            if author or len(matches) == 1:
-                if await store.has_read_title(phone, search_title):
-                    _mark_already(search_title)
-                    continue
-                added_new = await store.add_custom_read(
-                    phone, search_title, author, read_note=read_note, rating=rating
-                )
-                if not added_new:
-                    _mark_already(search_title)
-                    continue
-                read_titles.append(search_title)
-                result.logged_custom.append(search_title)
-                if read_note and read_note.strip():
-                    result.notes_saved += 1
-                await append_read_event(
-                    store,
-                    phone,
-                    source=source,
-                    custom_title=search_title,
-                    custom_author=author,
-                    read_note=read_note,
-                    rating=rating,
-                    import_batch_id=import_batch_id,
-                )
-                continue
-            result.ambiguous.append(search_title)
-            added_new = await store.add_custom_read(
-                phone, search_title, author, read_note=read_note, rating=rating
-            )
-            if not added_new:
-                _mark_already(search_title)
-                continue
-            read_titles.append(search_title)
-            result.logged_custom.append(f"{search_title} (custom — tell me author to link catalog)")
             if read_note and read_note.strip():
                 result.notes_saved += 1
             await append_read_event(

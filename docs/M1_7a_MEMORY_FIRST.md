@@ -581,8 +581,8 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 | 3 | **M1.696** Whisper | **4.2 ✅** — friend memory complete; **5.1** A+B done → **C next** |
 | 4 | **M1.67** Oracle deploy *(optional)* | 24/7 Telegram — [M1_67_ORACLE_DEPLOY.md](./M1_67_ORACLE_DEPLOY.md) |
 | 5 | **M1.7** playtest | Memory hypothesis |
-| 6 | **M1.7c** lazy enrichment | Post-retention optional |
-| 7 | M1.65, M1.75d, M2 | Only after retention signal |
+| 6 | **M1.7c** lazy enrichment | **Active** → [POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md) |
+| 7 | M1.65, M1.75d, M2 | Parking / frozen until capture compounds |
 
 **Effort estimate:** M1.7a Phases 1–4 ✅ done. **Phase 5.1** A+B ✅; **~1 session left for C**, then playtest. Legacy Phase 5 (mood filters) remains optional stretch.
 
@@ -630,5 +630,6 @@ M1.68b Goodreads CSV                   ─── optional, post-M1.7 or on user 
 
 - [M1_68_ONBOARDING.md](./M1_68_ONBOARDING.md) — import + notes (capture layer)
 - [M1_696_WHISPER.md](./M1_696_WHISPER.md) — whisper UX (memory input)
-- [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) — execution sequence
+- [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) — pre-playtest archive
+- [POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md) — **active** capture / distribution milestones (incl. M1.7c)
 - [tests/REGRESSION_CASES.md](../tests/REGRESSION_CASES.md) — manual + automated guards

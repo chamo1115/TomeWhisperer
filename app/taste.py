@@ -141,6 +141,12 @@ def wants_rec_from_reading_history(user_msg: str) -> bool:
 def _looks_like_list_display(msg: str) -> bool:
     import re
 
+    if re.search(
+        r"\b(list|show|display)\s+(?:me\s+)?(?:my\s+)?"
+        r"(read|want|saved|tbrs?|unread|backlog)\b",
+        msg,
+    ):
+        return True
     if re.search(r"\b(list|show|display)\s+(my\s+)?(read|want|saved)", msg):
         return True
     if "list my" in msg or "show my" in msg or "can you list" in msg:
@@ -201,6 +207,282 @@ async def build_read_taste_context(
         "search_summary": ". ".join(search_lines),
         "catalog_books": catalog_books,
     }
+
+
+# Collapse catalog spelling variants before bucketing.
+_GENRE_ALIASES: dict[str, str] = {
+    "non-fiction": "nonfiction",
+    "non fiction": "nonfiction",
+    "sci-fi": "science fiction",
+    "scifi": "science fiction",
+    "science-fiction": "science fiction",
+    "classic": "classics",
+    "ya": "young adult",
+    "y.a.": "young adult",
+}
+
+# Coarse buckets; first matching rule wins so one book → one primary genre.
+_GENRE_BUCKETS: tuple[tuple[str, frozenset[str]], ...] = (
+    (
+        "Business",
+        frozenset(
+            {
+                "business",
+                "business-books",
+                "startup",
+                "startups",
+                "entrepreneurship",
+                "entrepreneur",
+                "marketing",
+                "management",
+                "finance",
+                "personal-finance",
+                "investing",
+                "personal-mba",
+                "product-management",
+            }
+        ),
+    ),
+    (
+        "History",
+        frozenset(
+            {
+                "history",
+                "world-history",
+                "historical",
+                "biography",
+                "autobiography",
+                "memoir",
+                "china",
+                "asia",
+            }
+        ),
+    ),
+    (
+        "Science fiction",
+        frozenset(
+            {
+                "science fiction",
+                "space opera",
+                "dystopia",
+                "cyberpunk",
+                "speculative fiction",
+            }
+        ),
+    ),
+    (
+        "Fantasy",
+        frozenset({"fantasy", "epic fantasy", "urban fantasy", "magic"}),
+    ),
+    (
+        "Thriller & mystery",
+        frozenset(
+            {
+                "thriller",
+                "mystery",
+                "crime",
+                "suspense",
+                "horror",
+                "mystery thriller",
+                "psychological thriller",
+            }
+        ),
+    ),
+    (
+        "Self-help",
+        frozenset(
+            {
+                "self-help",
+                "self help",
+                "personal development",
+                "psychology",
+                "happiness",
+                "motivation",
+            }
+        ),
+    ),
+    (
+        "Science & tech",
+        frozenset(
+            {
+                "science",
+                "technology",
+                "tech",
+                "computers",
+                "artificial intelligence",
+                "ai",
+                "machine learning",
+                "deep learning",
+                "engineering",
+                "physics",
+                "biology",
+                "neuroscience",
+                "sleep",
+            }
+        ),
+    ),
+    (
+        "Philosophy",
+        frozenset({"philosophy", "religion", "spirituality", "ethics"}),
+    ),
+    (
+        "Classics",
+        frozenset({"classics", "classic literature", "literary classics"}),
+    ),
+    (
+        "Literary fiction",
+        frozenset({"literary fiction", "literary", "novels", "contemporary fiction"}),
+    ),
+    (
+        "Nonfiction",
+        frozenset({"nonfiction", "essays", "culture", "politics", "journalism"}),
+    ),
+)
+
+_SKIP_LABELS = frozenset(
+    {
+        "fiction",
+        "literature",
+        "general",
+        "books",
+        "to-read",
+        "owned",
+        "kindle",
+        "audible",
+        "audiobook",
+        "ebook",
+    }
+)
+
+
+def _genre_labels_from_book(book: dict[str, Any]) -> list[str]:
+    """Prefer comma-separated genre labels over whitespace tokens."""
+    raw = (book.get("genres") or book.get("subjects") or "").strip()
+    if not raw:
+        return []
+    labels: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        g = re.sub(r"\s+", " ", part.strip().lower())
+        if len(g) < 3 or g in _SKIP_LABELS:
+            continue
+        g = _GENRE_ALIASES.get(g, g)
+        if g in seen:
+            continue
+        seen.add(g)
+        labels.append(g)
+    return labels
+
+
+def _short_example_title(title: str) -> str:
+    """Drop subtitle after colon for compact Telegram replies."""
+    text = (title or "").strip()
+    if ":" in text:
+        text = text.split(":", 1)[0].strip()
+    if len(text) > 48:
+        text = text[:45].rstrip() + "…"
+    return text
+
+
+def primary_genre_bucket(book: dict[str, Any]) -> str | None:
+    """Assign one coarse genre bucket per book (most specific first)."""
+    labels = set(_genre_labels_from_book(book))
+    if not labels:
+        return None
+    for bucket, members in _GENRE_BUCKETS:
+        if labels & members:
+            return bucket
+    return None
+
+
+_BUCKET_CORE_TAGS: dict[str, frozenset[str]] = {
+    "Business": frozenset(
+        {"business", "startup", "startups", "entrepreneurship", "entrepreneur"}
+    ),
+    "History": frozenset({"history", "world-history", "biography", "memoir"}),
+    "Science fiction": frozenset({"science fiction", "space opera"}),
+    "Fantasy": frozenset({"fantasy"}),
+    "Thriller & mystery": frozenset({"thriller", "mystery", "crime"}),
+    "Self-help": frozenset({"self-help", "self help", "personal development"}),
+    "Science & tech": frozenset({"science", "technology", "ai", "engineering"}),
+    "Philosophy": frozenset({"philosophy"}),
+    "Classics": frozenset({"classics"}),
+    "Literary fiction": frozenset({"literary fiction", "literary"}),
+    "Nonfiction": frozenset({"nonfiction", "essays"}),
+}
+
+
+def aggregate_enjoyed_genres(
+    catalog_books: list[dict[str, Any]],
+    *,
+    limit: int = 6,
+) -> list[tuple[str, int, list[str]]]:
+    """
+    Rank coarse genre buckets from finished catalog rows.
+
+    Each book contributes to exactly one primary bucket so examples do not
+    repeat across Nonfiction vs History (etc.).
+
+    Returns [(genre, count, example_titles), ...] most common first.
+    """
+    genre_counts: Counter[str] = Counter()
+    genre_candidates: dict[str, list[tuple[int, str]]] = {}
+    for book in catalog_books:
+        bucket = primary_genre_bucket(book)
+        if not bucket:
+            continue
+        genre_counts[bucket] += 1
+        title = _short_example_title(book.get("title") or "")
+        if not title:
+            continue
+        labels = set(_genre_labels_from_book(book))
+        core = _BUCKET_CORE_TAGS.get(bucket, frozenset())
+        score = len(labels & core)
+        genre_candidates.setdefault(bucket, []).append((score, title))
+
+    ranked: list[tuple[str, int, list[str]]] = []
+    for g, count in genre_counts.most_common(limit):
+        examples: list[str] = []
+        for _score, title in sorted(
+            genre_candidates.get(g, []), key=lambda item: (-item[0], len(item[1]))
+        ):
+            if title not in examples:
+                examples.append(title)
+            if len(examples) >= 3:
+                break
+        ranked.append((g, count, examples))
+    return ranked
+
+
+def format_genres_enjoyed_reply(
+    ranked: list[tuple[str, int, list[str]]],
+    *,
+    read_count: int,
+) -> str:
+    """Deterministic English reply for 'What genres do I seem to enjoy?'"""
+    if not ranked or read_count <= 0:
+        return (
+            "I don't have finished books with genre tags on file yet — "
+            "paste a reading list or log a few books you've finished, "
+            "then ask again."
+        )
+    lines = [
+        f"From the **{read_count}** finished book(s) on file, you seem to lean toward:",
+        "",
+    ]
+    for genre, count, examples in ranked[:5]:
+        if examples:
+            sample = ", ".join(f"*{t}*" for t in examples[:2])
+            lines.append(f"• **{genre}** ({count}) — e.g. {sample}")
+        else:
+            lines.append(f"• **{genre}** ({count})")
+    lines.extend(
+        [
+            "",
+            "Ask *what should I read next?* if you want a pick that leans into those patterns.",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def blend_query_with_read_embeddings(

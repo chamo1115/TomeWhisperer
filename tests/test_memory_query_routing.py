@@ -118,3 +118,106 @@ def test_apply_friend_whisper_attribution_rewrites_you_noted():
     assert "*Simon* thinks you'll like *The Kite Runner*" in fixed
     assert "you noted" not in fixed.lower()
     assert "Demon Copperhead" in fixed or "heavy but beautiful" in fixed.lower()
+
+
+def test_genres_enjoyed_routes_to_reading_profile_not_rec():
+    from app.discuss_utils import classify_discuss_intent, classify_discuss_submode
+    from app.intent_utils import looks_like_rec_request
+    from app.memory_retrieve import looks_like_memory_discuss_query, looks_like_reading_profile_query
+
+    msg = "What genres do I seem to enjoy?"
+    assert looks_like_reading_profile_query(msg)
+    assert looks_like_memory_discuss_query(msg)
+    assert not looks_like_rec_request(msg)
+    assert classify_discuss_intent(msg) == "reading_profile"
+    assert classify_discuss_submode(msg, "reading_profile") == "genres_enjoyed"
+
+
+def test_should_i_read_a_or_b_routes_to_compare_not_rec():
+    from app.discuss_utils import classify_discuss_intent
+    from app.intent_utils import looks_like_rec_request
+    from app.memory_retrieve import (
+        extract_should_i_choose_segment,
+        looks_like_compare_backlog_query,
+        looks_like_memory_discuss_query,
+    )
+
+    msg = (
+        "I'm exhausted tonight. Should I read Project Hail Mary "
+        "or Doce cuentos peregrinos?"
+    )
+    segment = extract_should_i_choose_segment(msg)
+    assert segment is not None
+    assert "Project Hail Mary" in segment
+    assert "Doce cuentos" in segment
+    assert looks_like_compare_backlog_query(msg)
+    assert looks_like_memory_discuss_query(msg)
+    assert not looks_like_rec_request(msg)
+    assert classify_discuss_intent(msg) == "compare_backlog"
+
+
+def test_bare_what_should_i_read_still_is_rec_not_compare():
+    from app.intent_utils import looks_like_rec_request
+    from app.memory_retrieve import looks_like_compare_backlog_query
+
+    msg = "What should I read next?"
+    assert not looks_like_compare_backlog_query(msg)
+    assert looks_like_rec_request(msg)
+
+
+def test_format_genres_enjoyed_reply_empty_and_ranked():
+    from app.taste import aggregate_enjoyed_genres, format_genres_enjoyed_reply
+
+    assert "don't have finished books" in format_genres_enjoyed_reply([], read_count=0).lower()
+    books = [
+        {"title": "Dune", "genres": "science fiction, space opera"},
+        {"title": "Foundation", "genres": "science fiction, classics"},
+        {"title": "Klara and the Sun", "genres": "literary fiction, science fiction"},
+    ]
+    ranked = aggregate_enjoyed_genres(books)
+    assert ranked[0][0] == "Science fiction"
+    assert ranked[0][1] == 3
+    reply = format_genres_enjoyed_reply(ranked, read_count=3)
+    assert "Science fiction" in reply
+    assert "Dune" in reply
+
+
+def test_genre_buckets_prefer_business_over_nonfiction_and_dedupe_examples():
+    from app.taste import aggregate_enjoyed_genres, format_genres_enjoyed_reply
+
+    books = [
+        {
+            "title": "My Country and My People",
+            "genres": "nonfiction, history, culture, china, essays",
+        },
+        {
+            "title": "The Shortest History of China",
+            "genres": "nonfiction, history, china, culture",
+        },
+        {
+            "title": "Zero to One: Notes on Startups",
+            "genres": "business, non-fiction, startup, entrepreneurship",
+        },
+        {
+            "title": "The Lean Startup: How Today's Entrepreneurs…",
+            "genres": "business, non-fiction, entrepreneurship, startup",
+        },
+        {
+            "title": "The Psychology of Money",
+            "genres": "nonfiction, finance, psychology, business",
+        },
+    ]
+    ranked = aggregate_enjoyed_genres(books)
+    buckets = {name: (count, examples) for name, count, examples in ranked}
+    assert "Business" in buckets
+    assert buckets["Business"][0] == 3
+    assert "History" in buckets
+    assert buckets["History"][0] == 2
+    # Nonfiction catch-all must not steal history/business books.
+    assert "Nonfiction" not in buckets
+    hist_examples = set(buckets["History"][1])
+    biz_examples = set(buckets["Business"][1])
+    assert not (hist_examples & biz_examples)
+    reply = format_genres_enjoyed_reply(ranked, read_count=5)
+    assert "Zero to One" in reply
+    assert "Notes on Startups" not in reply  # subtitle stripped

@@ -38,6 +38,25 @@ def test_why_should_i_read_is_not_read_log():
     assert applied is False
 
 
+def test_mood_should_i_choose_is_not_read_log():
+    msg = (
+        "I'm exhausted tonight. Should I read Project Hail Mary "
+        "or Doce cuentos peregrinos?"
+    )
+    assert not message_mentions_read_log(msg)
+    assert not looks_like_chat_single_log_read(msg)
+    _plan, _entities, applied = apply_chat_log_read_routing(msg, ["log_read"], {})
+    assert applied is False
+    assert infer_actions_from_message(msg, {}) == ["discuss"]
+    assert classify_discuss_intent(msg) == "compare_backlog"
+
+
+def test_past_tense_i_read_still_logs():
+    msg = "I read Project Hail Mary last week"
+    assert message_mentions_read_log(msg)
+    assert looks_like_chat_single_log_read(msg)
+
+
 def test_why_should_i_read_routes_to_discuss():
     msg = "Why should I read The Art of War?"
     assert infer_actions_from_message(msg, {}) == ["discuss"]
