@@ -6,7 +6,8 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
-from app.book_match import parse_title_author, pick_best_match, pick_exact_title_match
+from app.book_match import parse_title_author, pick_exact_title_match
+from app.shelf_ingest import resolve_import_catalog_match
 from app.intent_utils import looks_like_add_want_request
 from app.reading_events import ReadSource, append_want_event
 from app.store import Store
@@ -143,38 +144,13 @@ async def batch_add_wants(
         want_note = item.want_note
         title, author = parse_title_author(fragment)
         search_title = title or fragment
-        matches = await store.search_books_by_title_author(
-            search_title,
-            author,
-            limit=8,
-        )
-        if not matches:
-            if await store.has_want_title(phone, search_title, author):
-                result.already_on_list.append(search_title)
-                continue
-            if any(title_matches_query(search_title, rt) for rt in read_titles):
-                result.already_read.append(search_title)
-                continue
-            await store.add_custom_want(phone, search_title, author, want_note=want_note)
-            result.logged_custom.append(search_title)
-            result.added.append(search_title)
-            if want_note and want_note.strip():
-                result.notes_saved += 1
-            await append_want_event(
-                store,
-                phone,
-                source=source,
-                custom_title=search_title,
-                custom_author=author,
-                want_note=want_note,
-                import_batch_id=import_batch_id,
+        book = await resolve_import_catalog_match(store, search_title, author)
+        if book is None and prefer_exact_title:
+            # Rare: exact-title preference after shelf matcher miss.
+            matches = await store.search_books_by_title_author(
+                search_title, author, limit=8
             )
-            continue
-        book = None
-        if prefer_exact_title:
-            book = pick_exact_title_match(search_title, matches)
-        if book is None:
-            book = pick_best_match(search_title, matches, author)
+            book = pick_exact_title_match(search_title, matches) if matches else None
         if book is None:
             if await store.has_want_title(phone, search_title, author):
                 result.already_on_list.append(search_title)

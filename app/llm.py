@@ -425,9 +425,19 @@ def _discuss_books_prompt(
                 "\n\nDNF REFLECT: Use Read note and event history honestly — reflective, not a sales pitch."
             )
         elif discuss_intent == "compare_backlog":
+            mood = ""
+            if re.search(
+                r"\b(?:exhausted|tired|light|short|cozy|quick|tonight)\b",
+                (user_msg or "").lower(),
+            ):
+                mood = (
+                    "\n\nMOOD CHOOSE: User named a current mood — pick ONE winner for tonight "
+                    "and justify with friend notes / length / intensity. Do not fence-sit."
+                )
             memory_section = (
                 "\n\nCOMPARE: Side-by-side using notes + catalog blurbs — synthesize differences in tone, "
                 "length, and subject."
+                + mood
             )
         elif discuss_intent == "friend_rec_query":
             memory_section = (

@@ -1,23 +1,22 @@
-# M1.68b — Goodreads CSV import (deferred)
+# M1.68b — Goodreads CSV import
 
-**Status:** **Deferred** — not required for M1.68 exit or M1.7 playtest.
+**Status:** **Active in post-playtest plan** — [POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md) § M1.68b.
 
-**Last updated:** 2026-06-25
+**Last updated:** 2026-07-26
 
-**Related:** [M1_68_ONBOARDING.md](./M1_68_ONBOARDING.md) (former Phase 6); [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) D16; [M1_7a_MEMORY_FIRST.md](./M1_7a_MEMORY_FIRST.md) D21.
+**Related:** [M1_68_ONBOARDING.md](./M1_68_ONBOARDING.md) (former Phase 6); [POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md); [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) D16 (stub).
 
 ---
 
-## Why deferred
+## Why it was deferred (pre-playtest)
 
-Post-interview synthesis + survey review (n≈11):
+Post-interview synthesis + early survey (n≈11):
 
 - Most participants do **not** maintain Goodreads as their system of record.
-- Primary pain is **messy, fragmented memory** (Notes, mental lists, Kindle backlog) — already addressed by M1.68 Phases 4–5.
-- Goodreads CSV assumes **structured data elsewhere** — violates D21 rule: *not P0*.
-- Engineering effort (CSV edge cases, BOM, quoted fields) has **opportunity cost** vs Phase 6 messy-import hardening and M1.7a backlog decisions.
+- Primary pain is **messy, fragmented memory** — addressed first by M1.68 paste.
+- Goodreads CSV was correctly not P0 before retention.
 
-**When to build:** After M1.7 playtest shows **retention** on reading memory, or a cohort member explicitly requests it.
+**When to build now:** Retention signal is in. CSV is a high-ROI **bulk seed** after photo ingest starts — see post-playtest priority order (after M1.9 / web capture core, or parallel if a user asks).
 
 ---
 
@@ -64,9 +63,8 @@ Post-interview synthesis + survey review (n≈11):
 
 ```
 M1.68 Phases 6–7 (messy paste + chat notes) ✅
-  → M1.67 deploy
-  → M1.7a (backlog decisions)
-  → M1.696 Whisper
-  → M1.7 playtest
-  → M1.68b Goodreads CSV  ← only if retention validates or user asks
+  → M1.7a + M1.696 + M1.7 playtest ✅
+  → POST_PLAYTEST: M1.9 photo → … → M1.68b Goodreads CSV
 ```
+
+Authoritative checklist: [POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md) § M1.68b.

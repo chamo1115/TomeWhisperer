@@ -398,6 +398,9 @@ Write 1–2 flowing paragraphs (not labeled mini-sections or bullet fragments in
 Weave tone, length, subject, and what each note reveals into continuous prose.
 Synthesize — do not alternate "Title A: … Title B: …" note quotes.
 When Preferred fit anchors appear, you may optionally relate one shared trait — only if concrete.
+If the user names a mood (exhausted, tired, light, short, cozy, tonight), end with a clear
+winner for THAT mood and say why — friend notes and length/intensity matter more than
+which title is "better" in the abstract.
 """
 
 CROSS_BOOK_FIT_RULES = """

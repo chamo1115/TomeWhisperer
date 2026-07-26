@@ -28,6 +28,19 @@ def test_friend_rec_query_detection():
     assert not looks_like_friend_rec_query("Why did I save Dune?")
 
 
+def test_which_books_did_elena_recommend_is_friend_rec_not_tbr():
+    """Playtest: 'Which books…' must not fall through to backlog recommend."""
+    from app.actions import infer_actions_from_message
+    from app.intent_utils import looks_like_rec_request
+
+    msg = "Which books did Elena recommend?"
+    assert looks_like_friend_rec_query(msg)
+    assert extract_friend_name_from_query(msg) == "Elena"
+    assert classify_discuss_intent(msg) == "friend_rec_query"
+    assert not looks_like_rec_request(msg)
+    assert infer_actions_from_message(msg, {}) == ["discuss"]
+
+
 def test_friend_name_matches_partial():
     assert friend_name_matches("Fabio", "Fabo")
     assert friend_name_matches("Aurelio Miranda", "aurelio")
@@ -36,6 +49,7 @@ def test_friend_name_matches_partial():
 
 def test_classify_discuss_intent_friend_rec():
     assert classify_discuss_intent("What did Alex recommend?") == "friend_rec_query"
+    assert classify_discuss_intent("Which books did Elena recommend?") == "friend_rec_query"
 
 
 @pytest.mark.asyncio

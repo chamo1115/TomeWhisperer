@@ -190,6 +190,8 @@ def looks_like_memory_discuss_query(user_msg: str) -> bool:
         return False
     if looks_like_compare_backlog_query(user_msg):
         return True
+    if looks_like_reading_profile_query(user_msg):
+        return True
     has_justify, uses_read_history = _justify_prior_pick_patterns(user_msg)
     if has_justify and uses_read_history:
         return False
@@ -224,10 +226,51 @@ _FRIEND_REC_QUERY_PATTERNS = (
         r"\bwhat\s+(?:books?\s+)?(?:has|did)\s+(.+?)\s+recommend(?:ed)?\b", re.I
     ),
     re.compile(r"\bwhat\s+(.+?)\s+(?:has|have)\s+recommended\b", re.I),
+    # "Which books did Elena recommend?" / "Which books has Simon recommended?"
+    re.compile(
+        r"\bwhich\s+books?\s+(?:has|have|did)\s+(.+?)\s+recommend(?:ed)?\b", re.I
+    ),
+    re.compile(
+        r"\b(?:what|which)\s+books?\s+(?:were\s+)?(?:recommended\s+by|from)\s+(.+?)\b",
+        re.I,
+    ),
+    # "Elena's recommendations" / "Simon's book recommendations"
+    re.compile(
+        r"\b([A-Za-z][\w'-]{1,40})(?:'s)\s+(?:book\s+)?recommendations?\b",
+        re.I,
+    ),
 )
 
 _FRIEND_REC_QUERY_STOPWORDS = frozenset(
-    {"you", "they", "she", "he", "we", "i", "someone", "anyone", "anybody"}
+    {
+        "you",
+        "your",
+        "they",
+        "their",
+        "she",
+        "he",
+        "we",
+        "our",
+        "i",
+        "my",
+        "the",
+        "a",
+        "an",
+        "some",
+        "any",
+        "these",
+        "those",
+        "someone",
+        "anyone",
+        "anybody",
+        "good",
+        "great",
+        "new",
+        "best",
+        "more",
+        "book",
+        "books",
+    }
 )
 
 
@@ -425,10 +468,67 @@ async def resolve_friend_rec_discuss_books(
     return books
 
 
+def looks_like_reading_profile_query(user_msg: str) -> bool:
+    """Profile Q&A over reading history — e.g. genres enjoyed (not a single-title discuss)."""
+    lower = (user_msg or "").strip().lower()
+    if not lower:
+        return False
+    if re.search(r"\bwhy\s+did\s+i\s+(?:save|add)\b", lower):
+        return False
+    genre_patterns = (
+        r"\bwhat\s+genres?\s+do\s+i\s+(?:seem\s+to\s+)?(?:enjoy|like|prefer|favor|favour)\b",
+        r"\bwhat\s+genres?\s+am\s+i\s+into\b",
+        r"\bwhat\s+genres?\s+have\s+i\s+been\s+(?:reading|into)\b",
+        r"\bmy\s+(?:favorite|favourite)\s+genres?\b",
+        r"\bgenres?\s+do\s+i\s+(?:seem\s+to\s+)?(?:enjoy|like)\b",
+        r"\bwhich\s+genres?\s+do\s+i\s+(?:seem\s+to\s+)?(?:enjoy|like)\b",
+    )
+    return any(re.search(p, lower) for p in genre_patterns)
+
+
+def extract_should_i_choose_segment(user_msg: str) -> str | None:
+    """
+    'Should I read A or B?' → 'A to B' (reuse compare title splitter).
+
+    Requires two title-ish fragments joined by or/vs — does not match bare
+    'what should I read'.
+    """
+    text = (user_msg or "").strip()
+    if not text:
+        return None
+    patterns = (
+        r"\b(?:should|shall)\s+i\s+(?:read|pick|choose|start(?:\s+reading)?(?:\s+with)?)\s+(.+?)\s+(?:or|versus|vs\.?)\s+(.+?)(?:\?+[\"']?\s*$|[.!]+[\"']?\s*$|\?\s*$)",
+        r"\bpick\s+between\s+(.+?)\s+and\s+(.+?)(?:\?+[\"']?\s*$|[.!]+[\"']?\s*$|\?\s*$)",
+        r"\b(?:choose|decide)\s+between\s+(.+?)\s+and\s+(.+?)(?:\?+[\"']?\s*$|[.!]+[\"']?\s*$|\?\s*$)",
+    )
+    for pat in patterns:
+        match = re.search(pat, text, re.I | re.DOTALL)
+        if not match:
+            continue
+        left = match.group(1).strip(" .,;\"'\n")
+        right = match.group(2).strip(" .,;\"'\n?")
+        right = re.split(
+            r"\s+(?:for|tonight|today|this\s+evening|right\s+now)\b",
+            right,
+            maxsplit=1,
+            flags=re.I,
+        )[0].strip(" .,;\"'")
+        if len(left) < 3 or len(right) < 3:
+            continue
+        if left.lower() in {"something", "anything", "a book", "the book"}:
+            continue
+        return f"{left} to {right}"
+    return None
+
+
 def looks_like_compare_backlog_query(user_msg: str) -> bool:
     """Compare two or more saved want/read titles using the user's notes."""
     lower = user_msg.lower().strip()
-    if not lower or "compare" not in lower:
+    if not lower:
+        return False
+    if extract_should_i_choose_segment(user_msg):
+        return True
+    if "compare" not in lower:
         return False
     if extract_compare_backlog_segment(user_msg):
         return True
@@ -442,7 +542,7 @@ def split_compare_title_segments(segment: str) -> list[str]:
     segment = (segment or "").strip()
     if not segment:
         return []
-    for pat in (r"\s+to\s+", r"\s+versus\s+", r"\s+vs\.?\s+", r"\s+with\s+"):
+    for pat in (r"\s+to\s+", r"\s+versus\s+", r"\s+vs\.?\s+", r"\s+with\s+", r"\s+or\s+"):
         if re.search(pat, segment, re.I):
             return [p.strip(" .,;\"'") for p in re.split(pat, segment, flags=re.I) if p.strip()]
     from app.title_list_parse import split_title_segments
@@ -452,6 +552,9 @@ def split_compare_title_segments(segment: str) -> list[str]:
 
 def extract_compare_backlog_segment(user_msg: str) -> str | None:
     """Title fragment(s) in a compare query."""
+    choose = extract_should_i_choose_segment(user_msg)
+    if choose:
+        return choose
     m = re.search(
         r"\bcompare\s+(.+?)\s+from\s+my\s+(?:want(?:\s+list)?|backlog|tbr|unread)\b",
         user_msg.strip(),
@@ -463,7 +566,7 @@ def extract_compare_backlog_segment(user_msg: str) -> str | None:
     if not m:
         return None
     body = m.group(1).strip(" .,;\"'")
-    if re.search(r"\b(?:to|versus|vs\.?|with|and)\b", body, re.I):
+    if re.search(r"\b(?:to|versus|vs\.?|with|and|or)\b", body, re.I):
         return body
     return None
 

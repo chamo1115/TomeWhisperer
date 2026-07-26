@@ -9,6 +9,12 @@ Usage:
   python scripts/ingest_shelf_ol.py --all
   python scripts/ingest_shelf_ol.py --dry-run
   python scripts/ingest_shelf_ol.py --phone tg:5988752925 --all
+  python scripts/ingest_shelf_ol.py --phone tg:5988752925 --link \\
+      --titles "Crime and Punishment,Brothers Karamazov,Frankenstein"
+  # Offline (no OL): audit + link what is already in books_ol
+  python scripts/ingest_shelf_ol.py --phone tg:5988752925 --link
+  # Offline seed from local Goodreads books table → enrich → load → link
+  python scripts/ingest_shelf_ol.py --phone tg:5988752925 --from-goodreads --all
 """
 
 from __future__ import annotations
@@ -29,10 +35,20 @@ sys.path.insert(0, str(ROOT))
 
 load_dotenv(ROOT / ".env")
 
-from app.shelf_ingest import ShelfEntry, catalog_is_enriched, collect_shelf_entries
+from app.shelf_ingest import (
+    ShelfEntry,
+    catalog_is_enriched,
+    collect_shelf_entries,
+    filter_shelf_entries_by_titles,
+    find_goodreads_match,
+    find_local_catalog_match,
+    goodreads_row_to_ol_seed,
+    search_title_author_for_entry,
+)
 
 DEFAULT_JSONL = ROOT / "data" / "shelf_catalog_ol.jsonl"
 DEFAULT_PHONE = os.getenv("SHELF_INGEST_PHONE", "tg:5988752925").strip()
+MAX_CONSECUTIVE_OL_NETWORK_ERRORS = 3
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -70,9 +86,6 @@ def merge_jsonl_rows(existing: list[dict], new_rows: list[dict]) -> list[dict]:
 
 
 async def audit_shelf(store, phone: str) -> tuple[list[ShelfEntry], dict[str, list]]:
-    from app.book_match import pick_best_match
-    from app.list_match_utils import title_matches_query
-
     read_rows = await store.get_read_list(phone)
     want_rows = await store.get_want_list(phone)
     entries = collect_shelf_entries(read_rows, want_rows)
@@ -86,6 +99,7 @@ async def audit_shelf(store, phone: str) -> tuple[list[ShelfEntry], dict[str, li
 
     for entry in entries:
         label = f"{entry.title}" + (f" — {entry.author}" if entry.author else "")
+        search_title, search_author = search_title_author_for_entry(entry)
 
         if entry.book_id is not None:
             book = await store.get_book_by_id(entry.book_id)
@@ -101,10 +115,7 @@ async def audit_shelf(store, phone: str) -> tuple[list[ShelfEntry], dict[str, li
                 continue
             # catalog id but sparse row — fall through to title search / OL fetch
 
-        matches = await store.search_books_by_title_author(
-            entry.title, entry.author, limit=8
-        )
-        best = pick_best_match(entry.title, matches, entry.author)
+        best = await find_local_catalog_match(store, search_title, search_author)
         if best and catalog_is_enriched(best):
             report["ready"].append(f"{label} → match id={best['id']}")
             if entry.book_id is None or entry.book_id != best["id"]:
@@ -130,8 +141,11 @@ async def fetch_missing_ol_rows(
     existing_keys = {str(r.get("ol_work_key") or "").strip() for r in existing}
     new_rows: list[dict] = []
     now = datetime.now(timezone.utc).isoformat()
+    consecutive_net_errors = 0
 
     for entry in entries:
+        search_title, search_author = search_title_author_for_entry(entry)
+
         if entry.book_id is not None:
             book = await store.get_book_by_id(entry.book_id)
             if book and catalog_is_enriched(book):
@@ -145,51 +159,84 @@ async def fetch_missing_ol_rows(
                     # Re-fetch full work from OL by key
                     from app.openlibrary_client import enrich_work, ol_http_client, resolve_work_key
 
-                    with ol_http_client() as client:
-                        resolved = resolve_work_key(client, wk) or wk
-                        seed = {
-                            "ol_work_key": resolved,
-                            "title": book.get("title") or entry.title,
-                            "author": book.get("author") or entry.author or "Unknown",
-                            "source": "openlibrary",
-                            "source_id": resolved,
-                        }
-                        row = enrich_work(client, seed, 0.2)
-                        row["ingested_at"] = now
-                        row["updated_at"] = now
-                        new_rows.append(row)
-                        existing_keys.add(resolved)
+                    try:
+                        with ol_http_client() as client:
+                            resolved = resolve_work_key(client, wk) or wk
+                            seed = {
+                                "ol_work_key": resolved,
+                                "title": book.get("title") or entry.title,
+                                "author": book.get("author") or entry.author or "Unknown",
+                                "source": "openlibrary",
+                                "source_id": resolved,
+                            }
+                            row = enrich_work(client, seed, 0.2)
+                            row["ingested_at"] = now
+                            row["updated_at"] = now
+                            new_rows.append(row)
+                            existing_keys.add(resolved)
+                        consecutive_net_errors = 0
+                    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as exc:
+                        consecutive_net_errors += 1
+                        print(
+                            f"  ✗ network error re-enrich {entry.title}: "
+                            f"{exc.__class__.__name__}"
+                        )
+                        if consecutive_net_errors >= MAX_CONSECUTIVE_OL_NETWORK_ERRORS:
+                            print(
+                                "\nAborting OL fetch — openlibrary.org unreachable "
+                                f"({consecutive_net_errors} consecutive timeouts).\n"
+                                "  • ZionLadder may be up while OL is still blocked on that exit.\n"
+                                "  • Switch VPN node / enable openlibrary.org in the proxy rules.\n"
+                                "  • Meanwhile: run --link (local catalog only) for titles already in books_ol.\n"
+                            )
+                            break
                 continue
 
-        matches = await store.search_books_by_title_author(
-            entry.title, entry.author, limit=8
-        )
-        best = pick_best_match(entry.title, matches, entry.author)
+        best = await find_local_catalog_match(store, search_title, search_author)
         if best and catalog_is_enriched(best):
             continue
 
         if dry_run:
-            print(f"  [fetch] OL search: {entry.title}" + (f" / {entry.author}" if entry.author else ""))
+            print(
+                f"  [fetch] OL search: {search_title}"
+                + (f" / {search_author}" if search_author else "")
+                + (f"  (shelf: {entry.title})" if search_title != entry.title else "")
+            )
             continue
 
         print(
-            f"  OL search: {entry.title}"
-            + (f" — {entry.author}" if entry.author else "")
+            f"  OL search: {search_title}"
+            + (f" — {search_author}" if search_author else "")
             + "…",
             flush=True,
         )
         try:
-            ol_hits = search_works_by_title_author(entry.title, entry.author, limit=10)
+            ol_hits = search_works_by_title_author(search_title, search_author, limit=10)
+            consecutive_net_errors = 0
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as exc:
+            consecutive_net_errors += 1
             print(
                 f"  ✗ network error for {entry.title}: {exc.__class__.__name__}\n"
-                "    → Ensure VPN is on and TELEGRAM_HTTP_PROXY is set in .env "
-                "(same as Telegram polling)."
+                "    → SOCKS proxy alone is not enough if this exit cannot reach "
+                "openlibrary.org. Try another VPN node, or run --link offline."
             )
+            if consecutive_net_errors >= MAX_CONSECUTIVE_OL_NETWORK_ERRORS:
+                print(
+                    "\nAborting OL fetch — openlibrary.org unreachable "
+                    f"({consecutive_net_errors} consecutive timeouts).\n"
+                    "  Skip --fetch/--all until OL works; use:\n"
+                    "    python scripts/ingest_shelf_ol.py --phone … --link\n"
+                    "    python scripts/ingest_shelf_ol.py --phone … --link "
+                    '--titles "Crime and Punishment,Frankenstein"\n'
+                )
+                break
             continue
-        ol_best = pick_best_match(entry.title, ol_hits, entry.author)
+        ol_best = pick_best_match(search_title, ol_hits, search_author)
         if ol_best is None:
-            print(f"  ⚠ OL miss: {entry.title}" + (f" — {entry.author}" if entry.author else ""))
+            print(
+                f"  ⚠ OL miss: {search_title}"
+                + (f" — {search_author}" if search_author else "")
+            )
             continue
 
         wk = str(ol_best.get("ol_work_key") or "").strip()
@@ -211,6 +258,86 @@ async def fetch_missing_ol_rows(
     merged = merge_jsonl_rows(existing, new_rows)
     write_jsonl(jsonl_path, merged)
     print(f"Wrote {len(new_rows)} new rows → {jsonl_path} ({len(merged)} total)")
+    return new_rows
+
+
+async def seed_from_goodreads(
+    entries: list[ShelfEntry],
+    store,
+    *,
+    jsonl_path: Path,
+    dry_run: bool,
+) -> list[dict]:
+    """Copy missing shelf titles from local Goodreads `books` into shelf JSONL."""
+    existing = load_jsonl(jsonl_path)
+    existing_keys = {str(r.get("ol_work_key") or "").strip() for r in existing}
+    new_rows: list[dict] = []
+    misses: list[str] = []
+
+    for entry in entries:
+        search_title, search_author = search_title_author_for_entry(entry)
+
+        if entry.book_id is not None:
+            book = await store.get_book_by_id(entry.book_id)
+            if book and catalog_is_enriched(book):
+                continue
+
+        best_ol = await find_local_catalog_match(store, search_title, search_author)
+        if best_ol and catalog_is_enriched(best_ol):
+            continue
+
+        gr = await find_goodreads_match(store, search_title, search_author)
+        if not gr:
+            misses.append(
+                f"{entry.title}" + (f" — {entry.author}" if entry.author else "")
+            )
+            if dry_run:
+                print(f"  [gr-miss] {entry.title}")
+            else:
+                print(f"  ⚠ Goodreads miss: {entry.title}")
+            continue
+
+        row = goodreads_row_to_ol_seed(gr)
+        wk = row["ol_work_key"]
+        if wk in existing_keys:
+            if dry_run:
+                print(f"  [gr-skip] already in JSONL: {entry.title} → {wk}")
+            continue
+
+        if dry_run:
+            print(
+                f"  [gr] {entry.title} → GR {row['goodreads_id']} "
+                f"{row['title']!r} desc={bool(str(row.get('description') or '').strip())}"
+            )
+            new_rows.append(row)
+            continue
+
+        new_rows.append(row)
+        existing_keys.add(wk)
+        print(
+            f"  ✓ seeded from Goodreads: {entry.title} → {wk} "
+            f"({row['title']})"
+        )
+
+    if dry_run:
+        print(
+            f"  [gr] would seed {len(new_rows)} row(s); "
+            f"{len(misses)} still missing from local Goodreads"
+        )
+        return new_rows
+
+    merged = merge_jsonl_rows(existing, new_rows)
+    write_jsonl(jsonl_path, merged)
+    print(
+        f"Wrote {len(new_rows)} Goodreads-seeded rows → {jsonl_path} "
+        f"({len(merged)} total); still missing {len(misses)}"
+    )
+    if misses:
+        print("Still needing OL or manual seed:")
+        for item in misses[:25]:
+            print(f"  • {item}")
+        if len(misses) > 25:
+            print(f"  … and {len(misses) - 25} more")
     return new_rows
 
 
@@ -271,17 +398,14 @@ async def load_shelf_into_db(jsonl_path: Path, db_path: Path | None, *, dry_run:
 
 
 async def link_shelf_rows(store, phone: str, entries: list[ShelfEntry], *, dry_run: bool) -> None:
-    from app.book_match import pick_best_match
     from app.list_match_utils import title_matches_query
 
     linked = 0
     for entry in entries:
+        search_title, search_author = search_title_author_for_entry(entry)
         book_id = entry.book_id
         if book_id is None:
-            matches = await store.search_books_by_title_author(
-                entry.title, entry.author, limit=8
-            )
-            best = pick_best_match(entry.title, matches, entry.author)
+            best = await find_local_catalog_match(store, search_title, search_author)
             if not best:
                 continue
             book_id = int(best["id"])
@@ -370,16 +494,63 @@ async def run(args: argparse.Namespace) -> None:
     jsonl_path = args.jsonl
 
     entries, report = await audit_shelf(store, phone)
+    if args.titles:
+        before = len(entries)
+        want = filter_shelf_entries_by_titles(entries, args.titles)
+        print(
+            f"Filtered to {len(want)} / {before} shelf title(s) matching "
+            f"--titles {args.titles!r}\n"
+        )
+        entries = want
+        report = {
+            "ready": [],
+            "needs_ingest": [],
+            "needs_link": [],
+            "ol_miss": [],
+        }
+        for entry in entries:
+            label = f"{entry.title}" + (f" — {entry.author}" if entry.author else "")
+            search_title, search_author = search_title_author_for_entry(entry)
+            if entry.book_id is not None:
+                book = await store.get_book_by_id(entry.book_id)
+                if book and catalog_is_enriched(book):
+                    report["ready"].append(label)
+                    if any("custom" in s for s in entry.sources):
+                        report["needs_link"].append(label)
+                    continue
+                if book and book.get("ol_work_key"):
+                    report["needs_ingest"].append(
+                        f"{label} (re-enrich catalog id={entry.book_id})"
+                    )
+                    continue
+            best = await find_local_catalog_match(store, search_title, search_author)
+            if best and catalog_is_enriched(best):
+                report["ready"].append(f"{label} → match id={best['id']}")
+                if entry.book_id is None or entry.book_id != best["id"]:
+                    report["needs_link"].append(f"{label} → id={best['id']}")
+                continue
+            report["needs_ingest"].append(label)
+
     print_report(report, entries)
 
     if args.dry_run and not any(
-        [args.fetch, args.enrich, args.load_db, args.link, args.all]
+        [
+            args.fetch,
+            args.from_goodreads,
+            args.enrich,
+            args.load_db,
+            args.link,
+            args.all,
+        ]
     ):
         return
 
     dry = args.dry_run
 
-    if args.fetch or args.all:
+    if args.from_goodreads:
+        print("=== Seed from local Goodreads (books table) ===")
+        await seed_from_goodreads(entries, store, jsonl_path=jsonl_path, dry_run=dry)
+    elif args.fetch or args.all:
         print("=== Fetch from Open Library ===")
         from app.openlibrary_client import ol_http_proxy
 
@@ -390,7 +561,7 @@ async def run(args: argparse.Namespace) -> None:
             print(
                 "No OL_HTTP_PROXY / TELEGRAM_HTTP_PROXY set — direct connection to openlibrary.org.\n"
                 "If fetch times out, add TELEGRAM_HTTP_PROXY=socks5://127.0.0.1:1097 to .env "
-                "(same VPN as Telegram).\n"
+                "(same VPN as Telegram), or use --from-goodreads instead.\n"
             )
         await fetch_missing_ol_rows(entries, store, jsonl_path=jsonl_path, dry_run=dry)
 
@@ -426,10 +597,25 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=None)
     parser.add_argument("--dry-run", action="store_true", help="Audit only; print planned actions")
     parser.add_argument("--fetch", action="store_true", help="OL fetch missing titles → shelf JSONL")
+    parser.add_argument(
+        "--from-goodreads",
+        action="store_true",
+        help="Seed missing titles from local Goodreads books table (no Open Library)",
+    )
     parser.add_argument("--enrich", action="store_true", help="Ollama enrich shelf JSONL")
     parser.add_argument("--load-db", action="store_true", help="Upsert shelf JSONL into books_ol")
     parser.add_argument("--link", action="store_true", help="Upgrade custom read/want rows to catalog ids")
-    parser.add_argument("--all", action="store_true", help="fetch → enrich → load-db → link")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="seed/fetch → enrich → load-db → link (use --from-goodreads to skip OL)",
+    )
+    parser.add_argument(
+        "--titles",
+        type=str,
+        default=None,
+        help="Comma-separated title substrings to process (e.g. \"Crime and Punishment,Animal Farm\")",
+    )
     parser.add_argument("--concurrency", type=int, default=2)
     parser.add_argument(
         "--model",
@@ -438,7 +624,16 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not any([args.fetch, args.enrich, args.load_db, args.link, args.all]):
+    if not any(
+        [
+            args.fetch,
+            args.from_goodreads,
+            args.enrich,
+            args.load_db,
+            args.link,
+            args.all,
+        ]
+    ):
         args.dry_run = True
 
     asyncio.run(run(args))

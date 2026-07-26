@@ -23,9 +23,27 @@ def looks_like_list_request(user_msg: str) -> bool:
         return False
 
     # Explicit list-display phrasing wins over backlog/rec heuristics that also match "want list".
-    if msg in {"want list", "read list", "my want list", "my read list"}:
+    if msg in {
+        "want list",
+        "read list",
+        "my want list",
+        "my read list",
+        "tbr",
+        "my tbr",
+        "tbrs",
+        "my tbrs",
+        "unread list",
+        "my unread list",
+    }:
         return True
 
+    # list/show my TBR(s), unread, backlog, want/read/saved …
+    if re.search(
+        r"\b(list|show|display)\s+(?:me\s+)?(?:my\s+)?"
+        r"(read|want|saved|tbrs?|unread|backlog|to[\s-]?reads?)\b",
+        msg,
+    ):
+        return True
     if re.search(r"\b(list|show|display)\s+(my\s+)?(read|want|saved)", msg):
         return True
     if re.search(r"\b(?:next|more|continue)\s+(?:read|want)\s+(?:books|list|page)\b", msg):
@@ -51,7 +69,7 @@ def looks_like_list_request(user_msg: str) -> bool:
         return False
 
     if any(w in msg for w in ("remove", "delete", "take off")) and (
-        "want" in msg or "read" in msg
+        "want" in msg or "read" in msg or "tbr" in msg
     ):
         return False
 
@@ -79,9 +97,17 @@ def looks_like_list_request(user_msg: str) -> bool:
         "saved books",
         "books i want",
         "to-read list",
+        "list my tbr",
+        "list my tbrs",
+        "show my tbr",
+        "show my tbrs",
+        "my tbr",
+        "my tbrs",
+        "list my unread",
+        "show my unread",
+        "list my backlog",
+        "show my backlog",
     )
-    if re.search(r"\bunread\s+list\b", msg):
-        return False
 
     if re.search(r"\b(add|save|put|log)\b", msg) and re.search(
         r"\b(want|wants|to-read|to read|saved|tbr|wishlist)\b", msg
@@ -106,7 +132,9 @@ def looks_like_list_request(user_msg: str) -> bool:
         return True
 
     show_verbs = ("show", "display", "tell me my", "what are my")
-    if any(v in msg for v in show_verbs) and ("read" in msg or "want" in msg or "list" in msg):
+    if any(v in msg for v in show_verbs) and (
+        "read" in msg or "want" in msg or "list" in msg or "tbr" in msg or "unread" in msg
+    ):
         return True
 
     # Memory discuss / backlog rec — not a list display (after explicit list phrases).
@@ -127,6 +155,10 @@ def resolve_list_target(user_msg: str, entities: dict) -> str:
         return target
 
     msg = user_msg.lower()
+
+    # TBR / unread / backlog are want-list aliases (check before bare "read" in "unread").
+    if re.search(r"\b(?:tbrs?|unread|backlog|to[\s-]?reads?|wishlist)\b", msg):
+        return "want"
 
     # "want to read" / "want list" must win over bare "read" in the same phrase
     if re.search(r"\bwant\b", msg) and re.search(r"\bto[\s-]?read\b", msg):
@@ -164,8 +196,10 @@ def resolve_list_target(user_msg: str, entities: dict) -> str:
         "saved books",
         "queue",
     )
-    read_hit = any(s in msg for s in read_signals) or (
-        "read" in msg and "want" not in msg and "to read" not in msg and "to-read" not in msg
+    read_hit = any(s in msg for s in read_signals) or bool(
+        re.search(r"\bread\b", msg)
+        and not re.search(r"\b(?:want|unread|tbr)\b", msg)
+        and not re.search(r"\bto[\s-]?read\b", msg)
     )
     want_hit = any(s in msg for s in want_signals)
 

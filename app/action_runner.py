@@ -19,7 +19,7 @@ from app.list_display import (
     resolve_list_page,
 )
 from app.list_utils import resolve_list_target
-from app.llm import discuss_recommendations, discuss_recommendations_stream
+from app.llm import discuss_recommendations_stream
 from app.purchase_links import (
     find_book_enabled,
     links_unavailable_reply,
@@ -571,6 +571,17 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
 
     discuss_intent = classify_discuss_intent(state["user_msg"])
     discuss_submode = classify_discuss_submode(state["user_msg"], discuss_intent)
+
+    if discuss_intent == "reading_profile":
+        from app.read_list_catalog import resolve_catalog_books_for_read_list
+        from app.taste import aggregate_enjoyed_genres, format_genres_enjoyed_reply
+
+        read_books = state.get("read_list") or await store.get_read_list(phone)
+        catalog_books = await resolve_catalog_books_for_read_list(store, read_books)
+        ranked = aggregate_enjoyed_genres(catalog_books)
+        reply = format_genres_enjoyed_reply(ranked, read_count=len(read_books))
+        return _emit(stream, reply), False
+
     last_rec_books = await get_last_recommendation_books(store, phone)
     books = await resolve_discuss_books(
         store,
@@ -623,53 +634,12 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         await record_discuss_focus(store, phone, books, state["user_msg"])
         return _emit(stream, reply), False
 
+    # Plain-text discuss for Telegram + CLI. JSON DiscussOut is brittle with local
+    # Ollama (model often returns prose → "having trouble answering" after retries).
     if stream.enabled:
         stream.status("Thinking about your question…")
         stream.start_reply()
-        parts: list[str] = []
-        read_books = state.get("read_list") or await store.get_read_list(phone)
-        want_rows = await store.get_want_list(phone)
-        from app.memory_retrieve import build_read_context_section_for_discuss
-
-        read_context_section = await build_read_context_section_for_discuss(
-            store,
-            phone,
-            pick=books[0] if books else None,
-            discuss_intent=discuss_intent,
-        )
-        async for token in discuss_recommendations_stream(
-            state["user_msg"],
-            state.get("conversation_context", ""),
-            books,
-            read_books=read_books,
-            read_context_section=read_context_section,
-            discuss_intent=discuss_intent,
-            discuss_submode=discuss_submode,
-        ):
-            stream.write(token)
-            parts.append(token)
-        reply = "".join(parts)
-        stream.end_reply()
-        from app.find_book_context import record_discuss_focus
-
-        await record_discuss_focus(store, phone, books, state["user_msg"])
-        guarded, triggered = apply_discuss_guard(
-            reply, books, read_list=read_books, want_list=want_rows,
-            user_msg=state["user_msg"],
-            discuss_intent=discuss_intent,
-        )
-        if discuss_intent == "memory_query" and discuss_submode in ("why_saved", "memory_synthesis", None):
-            from app.memory_retrieve import (
-                apply_friend_whisper_attribution,
-                enrich_friend_whisper_memory_reply,
-            )
-
-            guarded = apply_friend_whisper_attribution(guarded, books)
-            guarded = enrich_friend_whisper_memory_reply(guarded, books)
-        if triggered:
-            return guarded, True
-        return guarded, False
-
+    parts: list[str] = []
     read_books = state.get("read_list") or await store.get_read_list(phone)
     want_rows = await store.get_want_list(phone)
     from app.memory_retrieve import build_read_context_section_for_discuss
@@ -680,7 +650,7 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         pick=books[0] if books else None,
         discuss_intent=discuss_intent,
     )
-    discuss_out, _ = await discuss_recommendations(
+    async for token in discuss_recommendations_stream(
         state["user_msg"],
         state.get("conversation_context", ""),
         books,
@@ -688,30 +658,39 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         read_context_section=read_context_section,
         discuss_intent=discuss_intent,
         discuss_submode=discuss_submode,
-    )
-    if discuss_out:
-        reply = discuss_out.reply
-        from app.find_book_context import record_discuss_focus
-
-        await record_discuss_focus(store, phone, books, state["user_msg"])
-        guarded, triggered = apply_discuss_guard(
-            reply, books, read_list=read_books, want_list=want_rows,
-            user_msg=state["user_msg"],
-            discuss_intent=discuss_intent,
+    ):
+        if stream.enabled:
+            stream.write(token)
+        parts.append(token)
+    reply = "".join(parts).strip()
+    if stream.enabled:
+        stream.end_reply()
+    if not reply:
+        return (
+            "I'm having trouble answering that. Try asking about a specific title from the list.",
+            False,
         )
-        if discuss_intent == "memory_query" and discuss_submode in ("why_saved", "memory_synthesis", None):
-            from app.memory_retrieve import (
-                apply_friend_whisper_attribution,
-                enrich_friend_whisper_memory_reply,
-            )
+    from app.find_book_context import record_discuss_focus
 
-            guarded = apply_friend_whisper_attribution(guarded, books)
-            guarded = enrich_friend_whisper_memory_reply(guarded, books)
-        return guarded, triggered
-    return (
-        "I'm having trouble answering that. Try asking about a specific title from the list.",
-        False,
+    await record_discuss_focus(store, phone, books, state["user_msg"])
+    guarded, triggered = apply_discuss_guard(
+        reply, books, read_list=read_books, want_list=want_rows,
+        user_msg=state["user_msg"],
+        discuss_intent=discuss_intent,
     )
+    if discuss_intent == "memory_query" and discuss_submode in ("why_saved", "memory_synthesis", None):
+        from app.memory_retrieve import (
+            apply_friend_whisper_attribution,
+            enrich_friend_whisper_memory_reply,
+        )
+
+        guarded = apply_friend_whisper_attribution(guarded, books)
+        guarded = enrich_friend_whisper_memory_reply(guarded, books)
+    if not stream.enabled:
+        return _emit(stream, guarded), triggered
+    if triggered:
+        return guarded, True
+    return guarded, False
 
 
 async def _run_whisper(state: AgentState, store: Store) -> str | None:

@@ -155,6 +155,16 @@ def _looks_like_discuss_read_question(user_msg: str) -> bool:
         return True
     if re.search(r"\b(?:tell me more|what did .+ recommend)\b", lower):
         return True
+    # "Should I read A or B?" / mood choose — discuss/compare, not log_read.
+    if re.search(
+        r"\b(?:should|shall|do|did|can|could|would)\s+i\s+(?:read|pick|choose|start)\b",
+        lower,
+    ):
+        return True
+    from app.memory_retrieve import looks_like_compare_backlog_query
+
+    if looks_like_compare_backlog_query(user_msg):
+        return True
     return False
 
 
@@ -175,7 +185,12 @@ def message_mentions_read_log(user_msg: str) -> bool:
         return True
     if re.search(r"\bfinished(?:\s+reading)?\b", lower):
         return True
-    if re.search(r"(?<![a-z])i(?:'ve|\s+have)?\s+(?:also\s+)?read\b", lower):
+    # Past tense "I read X" — not modal "Should I read X".
+    if re.search(r"(?<![a-z])i(?:'ve|\s+have)\s+(?:also\s+)?read\b", lower):
+        return True
+    if re.search(r"(?<![a-z])i\s+read\b", lower) and not re.search(
+        r"\b(?:should|shall|do|did|can|could|would|may|might)\s+i\s+read\b", lower
+    ):
         return True
     stripped = msg.strip()
     return any(pat.search(stripped) for pat in _READ_LOG_OPENERS)
@@ -268,6 +283,10 @@ def looks_like_chat_single_log_read(user_msg: str) -> bool:
     if looks_like_add_want_request(text):
         return False
     if _looks_like_discuss_read_question(text):
+        return False
+    from app.memory_retrieve import looks_like_compare_backlog_query
+
+    if looks_like_compare_backlog_query(text):
         return False
     if not message_mentions_read_log(text):
         return False

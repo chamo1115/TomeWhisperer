@@ -102,6 +102,20 @@ def looks_like_new_rec_request(user_msg: str) -> bool:
     if looks_like_memory_discuss_query(user_msg):
         return False
 
+    from app.memory_retrieve import (
+        looks_like_compare_backlog_query,
+        looks_like_friend_rec_query,
+        looks_like_reading_profile_query,
+    )
+
+    # "Which books did Elena recommend?" must list friend whispers — not TBR rec.
+    if looks_like_friend_rec_query(user_msg):
+        return False
+    if looks_like_compare_backlog_query(user_msg):
+        return False
+    if looks_like_reading_profile_query(user_msg):
+        return False
+
     from app.discuss_utils import looks_like_saved_book_discuss_query
 
     if looks_like_saved_book_discuss_query(user_msg):
