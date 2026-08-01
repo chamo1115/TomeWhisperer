@@ -15,6 +15,7 @@ EVENT_ABANDONED = "abandoned"
 EVENT_NOTE = "note"
 EVENT_RECOMMENDED_BY_FRIEND = "recommended_by_friend"
 EVENT_DISCUSSION = "discussion"
+EVENT_PHOTO_IMPORT = "photo_import"
 
 
 def event_type_for_read(*, source: ReadSource, rating: int | None) -> str:

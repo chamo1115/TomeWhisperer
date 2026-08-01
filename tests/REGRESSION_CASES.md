@@ -4,6 +4,8 @@ Living catalog of **real** inputs and expected outcomes from beta sessions, CLI 
 
 **Purpose:** Review before releases; drive future golden/e2e tests; track open vs fixed bugs aligned with `docs/PRODUCT_ROADMAP.md`.
 
+**Post-playtest catalog (photo ingest, memory beta, capture family):** see [`POST_PLAYTEST_REGRESSION.md`](./POST_PLAYTEST_REGRESSION.md) (`PP-PHOTO-###`, Telegram fixtures, locked gold pack).
+
 **How to run automated guards today:**
 
 ```bash
@@ -59,6 +61,7 @@ Use this table for end-to-end replays. Each row links to `TW-REG-###` cases belo
 | **M1.7a P3** — Memory-aware discuss | Saved-list Q&A, compare, DNF reflection, discuss guards | 130–139 | **Suite 9** |
 | **M1.696 P4.2** — Friend memory + list footers | Friend rec on redeem, memory queries, routing, list footers | 140–151 | **Suite 10** |
 | **M1.7a P5.1** — Discuss synthesis A/B/C | Rich read context, prompt sub-modes, cross-book fit, rec blurb polish | 152–172 | **Suite 11** |
+| **M1.9+** — Photo / screenshot ingest (post-playtest) | OCR → preview → Telegram confirm; locked gold + Telegram variants | **[POST_PLAYTEST_REGRESSION.md](./POST_PLAYTEST_REGRESSION.md)** (`PP-PHOTO-###`) | **Suite PP-A** |
 | **M1.67** — Oracle deploy | 24/7 Telegram; systemd; VM smoke | — | [M1_67_ORACLE_DEPLOY.md](../docs/M1_67_ORACLE_DEPLOY.md) |
 | **M1.68b** — Goodreads CSV | Deferred convenience import | — | — |
 | **M1.68 gate** — Cross-milestone regression | Must not break after import work | R1–R8 (below) | Suite 4 step 4H–4I; **Suite 7** |

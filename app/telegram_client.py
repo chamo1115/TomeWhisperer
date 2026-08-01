@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from pathlib import Path
 from typing import Any, Awaitable, Callable, TypeVar
 
 import httpx
@@ -194,19 +195,33 @@ async def answer_callback_query(
     text: str | None = None,
     show_alert: bool = False,
 ) -> dict[str, Any]:
+    """Ack a button tap. Expired/invalid queries are logged and ignored (non-fatal).
+
+    Telegram expires callbacks quickly; VPN lag on getUpdates often yields
+    ``query is too old`` — that must not abort the real import/redeem work.
+    """
     payload: dict[str, Any] = {"callback_query_id": callback_query_id}
     if text:
-        payload["text"] = text
+        # Telegram toast max ~200 chars; keep short + ASCII-safe.
+        payload["text"] = text[:180]
     if show_alert:
         payload["show_alert"] = True
 
     async with _http_client(timeout=15.0) as client:
         resp = await client.post(_api_url("answerCallbackQuery"), json=payload)
-        resp.raise_for_status()
-        data = resp.json()
-        if not data.get("ok"):
-            raise RuntimeError(f"Telegram answerCallbackQuery failed: {data}")
-        return data
+        try:
+            data = resp.json()
+        except Exception:
+            data = {"ok": False, "description": (resp.text or "")[:300]}
+        if resp.is_success and isinstance(data, dict) and data.get("ok"):
+            return data
+        desc = ""
+        if isinstance(data, dict):
+            desc = str(data.get("description") or "")
+        if not desc:
+            desc = f"HTTP {resp.status_code}"
+        logger.warning("answerCallbackQuery non-fatal failure: %s", desc)
+        return data if isinstance(data, dict) else {"ok": False, "description": desc}
 
 
 async def send_chat_action(chat_id: int | str, action: str = "typing") -> None:
@@ -293,6 +308,52 @@ async def get_me() -> dict[str, Any]:
         resp = await client.get(_api_url("getMe"))
         resp.raise_for_status()
         return resp.json()
+
+
+async def get_file(file_id: str) -> dict[str, Any]:
+    """Resolve a Telegram file_id to a downloadable file_path (+ size/metadata)."""
+
+    async def _get() -> dict[str, Any]:
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.get(
+                _api_url("getFile"),
+                params={"file_id": file_id},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if not data.get("ok"):
+                raise RuntimeError(f"getFile failed: {data}")
+            return data.get("result") or {}
+
+    return await _with_telegram_retries(_get)
+
+
+def telegram_file_download_url(file_path: str) -> str:
+    return f"{TELEGRAM_API}/file/bot{get_bot_token()}/{file_path.lstrip('/')}"
+
+
+async def download_telegram_file(
+    file_id: str,
+    dest_path: Path | str,
+) -> Path:
+    """Download a Telegram file (photo / document) to a local path via getFile."""
+    dest = Path(dest_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    meta = await get_file(file_id)
+    remote = (meta.get("file_path") or "").strip()
+    if not remote:
+        raise RuntimeError(f"getFile returned no file_path for {file_id!r}")
+
+    url = telegram_file_download_url(remote)
+
+    async def _download() -> Path:
+        async with _http_client(timeout=120.0) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            dest.write_bytes(resp.content)
+        return dest
+
+    return await _with_telegram_retries(_download)
 
 
 async def get_chat(chat_id: int | str) -> dict[str, Any]:

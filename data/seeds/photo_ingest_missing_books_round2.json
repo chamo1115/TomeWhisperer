@@ -1,0 +1,67 @@
+[
+  {
+    "ol_work_key": "/works/OL20022845W",
+    "title": "A Man Called Ove",
+    "author": "Fredrik Backman",
+    "isbn13": "9781476738024",
+    "first_publish_year": 2012,
+    "description": "Ove is a grumpy, routine-driven widower whose quiet life is repeatedly interrupted by his lively new neighbors. As unexpected friendships develop, his hidden compassion and painful past slowly emerge. Both funny and deeply moving, the novel explores loneliness, community, grief, and the unexpected ways people save one another.",
+    "genres": "fiction, contemporary, literary fiction",
+    "subjects": "friendship, grief, neighbors, aging, community",
+    "language_code": "eng",
+    "avg_rating": 4.4,
+    "page_count": 337
+  },
+  {
+    "ol_work_key": "/works/OL17337908W",
+    "title": "Born a Crime",
+    "author": "Trevor Noah",
+    "isbn13": "9780399588174",
+    "first_publish_year": 2016,
+    "description": "Trevor Noah recounts his childhood growing up in apartheid and post-apartheid South Africa, where his very birth was illegal because his parents were of different races. Through a series of humorous and deeply personal stories, he explores identity, poverty, resilience, and the remarkable influence of his mother. The memoir combines sharp social commentary with heartfelt family history.",
+    "genres": "memoir, biography, nonfiction",
+    "subjects": "apartheid, South Africa, family, race, resilience",
+    "language_code": "eng",
+    "avg_rating": 4.5,
+    "page_count": 304
+  },
+  {
+    "ol_work_key": "/works/OL17386217W",
+    "title": "My Own Words",
+    "author": "Ruth Bader Ginsburg",
+    "isbn13": "9781501145247",
+    "first_publish_year": 2016,
+    "description": "This collection brings together decades of Ruth Bader Ginsburg's writings, speeches, interviews, and legal opinions, offering insight into both her public career and personal life. Readers gain a firsthand view of her thinking on equality, justice, constitutional law, and the role of the Supreme Court. The book also includes commentary that places her work within its historical context.",
+    "genres": "biography, politics, law, nonfiction",
+    "subjects": "Supreme Court, constitutional law, feminism, equality, justice",
+    "language_code": "eng",
+    "avg_rating": 4.4,
+    "page_count": 368
+  },
+  {
+    "ol_work_key": "/works/SEED_STRANGERS_IN_THE_LAND",
+    "title": "Strangers in the Land",
+    "author": "Michael Luo",
+    "isbn13": "9780385548526",
+    "first_publish_year": 2025,
+    "description": "Journalist Michael Luo traces the long and often overlooked history of anti-Asian prejudice in the United States, showing how generations of immigrants navigated exclusion, discrimination, and violence while helping shape the nation. Blending historical research with vivid storytelling, the book examines the recurring tensions between immigration, identity, and belonging. It provides a timely perspective on the roots of modern debates surrounding race and citizenship.",
+    "genres": "history, nonfiction, politics",
+    "subjects": "Asian Americans, immigration, racism, United States history, civil rights",
+    "language_code": "eng",
+    "avg_rating": 4.6,
+    "page_count": 544
+  },
+  {
+    "ol_work_key": "/works/OL13850788W",
+    "title": "The Immortal Life of Henrietta Lacks",
+    "author": "Rebecca Skloot",
+    "isbn13": "9781400052189",
+    "first_publish_year": 2010,
+    "description": "Rebecca Skloot tells the remarkable story of Henrietta Lacks, whose cancer cells were taken without her knowledge in 1951 and became one of the most important tools in modern medical research. Interweaving science, biography, and investigative journalism, the book explores the ethical questions surrounding consent, race, and medical innovation. It reveals both the extraordinary impact of the HeLa cell line and the family's long struggle to understand its legacy. ",
+    "genres": "biography, science, history, nonfiction",
+    "subjects": "medical ethics, HeLa cells, cancer research, bioethics, African American history",
+    "language_code": "eng",
+    "avg_rating": 4.2,
+    "page_count": 381
+  }
+]

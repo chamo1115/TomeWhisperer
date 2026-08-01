@@ -7,6 +7,7 @@ data/books_catalog.jsonl
 data/books_catalog_ol.jsonl
 data/tomewhisperer.db
 data/test_tomewhisperer.db
+data/uploads/
 .env
 
 # Python

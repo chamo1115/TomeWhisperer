@@ -1,5 +1,7 @@
 """Shelf ingest helpers for playtest catalog prep."""
 
+import pytest
+
 from app.openlibrary_client import doc_to_shelf_seed_row
 from app.shelf_ingest import (
     ShelfEntry,
@@ -71,6 +73,73 @@ def test_search_title_author_alias_and_spelling():
     assert author == "Fyodor Dostoevsky"
 
 
+def test_search_title_author_ocr_cleanup_and_accents():
+    title, author = search_title_author_for_entry(
+        ShelfEntry("El Amor En Los Tiempos Del Cólera", "Gabbie- Gargie")
+    )
+    assert title == "Love in the Time of Cholera"
+    assert author == "Gabriel Garcia Marquez"
+
+    title, author = search_title_author_for_entry(
+        ShelfEntry("THE LEAN STARTUP ERIC RIES *i", None)
+    )
+    assert title == "The Lean Startup"
+    assert author == "Eric Ries"
+
+    title, author = search_title_author_for_entry(
+        ShelfEntry("Potter The Prisoner Of Azkaban", None)
+    )
+    assert title == "Harry Potter and the Prisoner of Azkaban"
+
+    title, author = search_title_author_for_entry(
+        ShelfEntry("Algorithms to Live By", "Computer")
+    )
+    assert title == "Algorithms to Live By"
+    assert author == "Brian Christian"
+
+    title, author = search_title_author_for_entry(
+        ShelfEntry("Energy And A History", "Vaclay Smil")
+    )
+    assert title == "Energy and Civilization: A History"
+    assert author == "Vaclav Smil"
+
+    title, author = search_title_author_for_entry(
+        ShelfEntry("Leo Tolstoy Anna Karenina", None)
+    )
+    assert title == "Anna Karenina"
+    assert author == "Leo Tolstoy"
+
+    title, author = search_title_author_for_entry(
+        ShelfEntry("Fredrik Backman A Man Called Ove :", None)
+    )
+    assert title == "A Man Called Ove"
+    assert author == "Fredrik Backman"
+
+    title, author = search_title_author_for_entry(
+        ShelfEntry("RUTH BADER GINSBURG My Own Words", None)
+    )
+    assert title == "My Own Words"
+    assert author == "Ruth Bader Ginsburg"
+
+    title, author = search_title_author_for_entry(
+        ShelfEntry("The Brothers Karamazoy", None)
+    )
+    assert title == "The Brothers Karamazov"
+
+
+def test_expand_glued_ocr_candidates_splits_multi_title_line():
+    from app.shelf_ingest import expand_glued_ocr_candidates
+
+    parts = expand_glued_ocr_candidates(
+        "Fyodor Dostoyevsk Y The Brothers Karamazov: El Amor En Los Tiempos Del Cólera Chip War Maoism A Global History",
+        None,
+    )
+    titles = {t for t, _, _ in parts}
+    assert "The Brothers Karamazov" in titles
+    assert "Love in the Time of Cholera" in titles or any("Cholera" in t for t in titles)
+    assert "Chip War" in titles
+    assert any("Maoism" in t for t in titles)
+
 def test_goodreads_row_to_ol_seed_fields():
     row = goodreads_row_to_ol_seed(
         {
@@ -137,3 +206,25 @@ def test_pick_goodreads_subtitle_and_duplicate_editions():
     farm = pick_goodreads_for_shelf("Animal Farm", farms, "George Orwell")
     assert farm is not None
     assert farm["id"] == 10
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_given_name_without_author_does_not_match():
+    from app.shelf_ingest import find_local_catalog_match
+
+    class _Store:
+        async def search_books_by_title_author(self, title, author, limit=12):
+            return [
+                {
+                    "id": 1,
+                    "title": "Michael",
+                    "author": "Tony Bradman",
+                    "avg_rating": 3.5,
+                }
+            ]
+
+    assert await find_local_catalog_match(_Store(), "Michael", None) is None
+    # With author overlap, allow
+    hit = await find_local_catalog_match(_Store(), "Michael", "Tony Bradman")
+    assert hit is not None
+    assert hit["id"] == 1
