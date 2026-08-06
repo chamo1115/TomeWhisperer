@@ -1132,6 +1132,176 @@ class Store:
             await conn.commit()
         return "added"
 
+    async def get_want_note(
+        self,
+        phone: str,
+        *,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+        custom_author: str | None = None,
+    ) -> str | None:
+        """Return existing want_note for a catalog or custom want row."""
+        async with self.connection() as conn:
+            if book_id is not None:
+                cur = await conn.execute(
+                    "SELECT want_note FROM want_list WHERE user_phone = ? AND book_id = ?",
+                    (phone, book_id),
+                )
+                row = await cur.fetchone()
+                if row and row[0]:
+                    return str(row[0]).strip() or None
+            title = (custom_title or "").strip()
+            if title:
+                cur = await conn.execute(
+                    """
+                    SELECT want_note FROM want_list_custom
+                    WHERE user_phone = ? AND lower(title) = lower(?)
+                    """,
+                    (phone, title),
+                )
+                row = await cur.fetchone()
+                if row and row[0]:
+                    return str(row[0]).strip() or None
+        return None
+
+    async def set_want_note(
+        self,
+        phone: str,
+        note: str | None,
+        *,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+    ) -> None:
+        """Overwrite want_note on catalog or custom want (caller merges first)."""
+        cleaned = note.strip() if note and note.strip() else None
+        async with self.connection() as conn:
+            if book_id is not None:
+                await conn.execute(
+                    """
+                    UPDATE want_list SET want_note = ?
+                    WHERE user_phone = ? AND book_id = ?
+                    """,
+                    (cleaned, phone, book_id),
+                )
+            elif custom_title and custom_title.strip():
+                await conn.execute(
+                    """
+                    UPDATE want_list_custom SET want_note = ?
+                    WHERE user_phone = ? AND lower(title) = lower(?)
+                    """,
+                    (cleaned, phone, custom_title.strip()),
+                )
+            await conn.commit()
+
+    async def merge_want_note(
+        self,
+        phone: str,
+        incoming: str | None,
+        *,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+        custom_author: str | None = None,
+    ) -> str | None:
+        """Append incoming reason to existing want_note (never silent overwrite)."""
+        from app.provenance import merge_reason_notes
+
+        existing = await self.get_want_note(
+            phone,
+            book_id=book_id,
+            custom_title=custom_title,
+            custom_author=custom_author,
+        )
+        merged = merge_reason_notes(existing, incoming, append=True)
+        if merged != existing:
+            await self.set_want_note(
+                phone,
+                merged,
+                book_id=book_id,
+                custom_title=custom_title,
+            )
+        return merged
+
+    async def get_read_note(
+        self,
+        phone: str,
+        *,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+    ) -> str | None:
+        async with self.connection() as conn:
+            if book_id is not None:
+                cur = await conn.execute(
+                    "SELECT read_note FROM read_list WHERE user_phone = ? AND book_id = ?",
+                    (phone, book_id),
+                )
+                row = await cur.fetchone()
+                if row and row[0]:
+                    return str(row[0]).strip() or None
+            title = (custom_title or "").strip()
+            if title:
+                cur = await conn.execute(
+                    """
+                    SELECT read_note FROM read_list_custom
+                    WHERE user_phone = ? AND lower(title) = lower(?)
+                    """,
+                    (phone, title),
+                )
+                row = await cur.fetchone()
+                if row and row[0]:
+                    return str(row[0]).strip() or None
+        return None
+
+    async def set_read_note(
+        self,
+        phone: str,
+        note: str | None,
+        *,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+    ) -> None:
+        cleaned = note.strip() if note and note.strip() else None
+        async with self.connection() as conn:
+            if book_id is not None:
+                await conn.execute(
+                    """
+                    UPDATE read_list SET read_note = ?
+                    WHERE user_phone = ? AND book_id = ?
+                    """,
+                    (cleaned, phone, book_id),
+                )
+            elif custom_title and custom_title.strip():
+                await conn.execute(
+                    """
+                    UPDATE read_list_custom SET read_note = ?
+                    WHERE user_phone = ? AND lower(title) = lower(?)
+                    """,
+                    (cleaned, phone, custom_title.strip()),
+                )
+            await conn.commit()
+
+    async def merge_read_note(
+        self,
+        phone: str,
+        incoming: str | None,
+        *,
+        book_id: int | None = None,
+        custom_title: str | None = None,
+    ) -> str | None:
+        from app.provenance import merge_reason_notes
+
+        existing = await self.get_read_note(
+            phone, book_id=book_id, custom_title=custom_title
+        )
+        merged = merge_reason_notes(existing, incoming, append=True)
+        if merged != existing:
+            await self.set_read_note(
+                phone,
+                merged,
+                book_id=book_id,
+                custom_title=custom_title,
+            )
+        return merged
+
     async def append_reading_event(
         self,
         phone: str,

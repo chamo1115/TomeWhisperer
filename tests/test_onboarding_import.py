@@ -354,7 +354,7 @@ async def test_run_import_reads_logs_catalog_books(test_store):
         },
         test_store,
     )
-    assert "Added 3 book(s) to your read list." in reply
+    assert "Added 3 book(s) to Reading Memory (read list)." in reply
     read_list = await test_store.get_read_list(phone)
     assert len(read_list) == 3
 
@@ -470,7 +470,11 @@ async def test_run_import_reads_skips_duplicates(test_store):
         },
         test_store,
     )
-    assert "nothing new added" in reply.lower() or "already on your read list" in reply.lower()
+    assert (
+        "nothing new added" in reply.lower()
+        or "already on your read list" in reply.lower()
+        or "already in reading memory" in reply.lower()
+    )
     assert "Added 1" not in reply
     assert "added 2" not in reply.lower()
 

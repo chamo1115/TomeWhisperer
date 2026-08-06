@@ -112,6 +112,14 @@ async def test_split_paste_chunk2_routes_to_import_wants(test_store):
     assert "Hyperion" in titles or any("Hyperion" in (t or "") for t in titles)
 
 
+def test_annotated_read_one_liner_does_not_expect_want_continuation():
+    msg = "Read:\nBought Circe after hearing Lex Fridman mention it"
+    combined = parse_combined(msg)
+    assert not import_expects_want_continuation(
+        msg, combined, paste_continuation=False
+    )
+
+
 @pytest.mark.asyncio
 async def test_plain_multiline_read_list_does_not_expect_want_continuation(test_store):
     msg = "Dune\nThe Martian\nProject Hail Mary"

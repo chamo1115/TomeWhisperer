@@ -182,16 +182,28 @@ def _format_whisper_welcome(
 
 
 _IMPORT_FOLLOW_UP = """\
+You can paste want or read lists anytime.
+
 **What would you like to do next?**
 • *recommend from my backlog*
 • *why did I save [title]?*
 • *recommend something new*
 • *help me find #1* *(after a pick)*"""
 
+_IMPORT_SPLIT_WANT_NUDGE = (
+    "If you still have a **want-to-read** section, paste it next — "
+    "I'll keep this window open ~90 seconds."
+)
+
 
 def import_confirmation_follow_up() -> str:
     """Shared closing prompt after a successful import (single or combined)."""
     return _IMPORT_FOLLOW_UP
+
+
+def import_split_want_nudge() -> str:
+    """Shown only for true HAVE→WANT split-paste sessions."""
+    return _IMPORT_SPLIT_WANT_NUDGE
 
 
 def _format_book_name_list(titles: list[str], *, max_show: int = 5) -> str:
@@ -254,37 +266,65 @@ def format_import_confirmation(
     if count == 0:
         if skipped_count > 0 and parsed > 0 and skipped_count >= parsed:
             noun = "title" if parsed == 1 else "titles"
-            line = (
-                f"All {parsed} {noun} were already on your {label} — nothing new added"
-            )
-            names = _format_book_name_list(skipped_titles or [])
-            if names:
-                section.append(f"{line} (skipped: {names}).")
+            if notes_count > 0:
+                # D7: note-only updates lead with notes, not "nothing new".
+                note_noun = "book" if notes_count == 1 else "books"
+                line = (
+                    f"All {parsed} {noun} were already in Reading Memory "
+                    f"({label}) — only saved personal notes on {notes_count} {note_noun}"
+                )
+                names = _format_book_name_list(skipped_titles or [])
+                if names:
+                    section.append(f"{line} (skipped: {names}).")
+                else:
+                    section.append(f"{line}.")
             else:
-                section.append(f"{line}.")
+                line = (
+                    f"All {parsed} {noun} were already in Reading Memory "
+                    f"({label}) — nothing new added"
+                )
+                names = _format_book_name_list(skipped_titles or [])
+                if names:
+                    section.append(f"{line} (skipped: {names}).")
+                else:
+                    section.append(f"{line}.")
         elif skipped_count > 0:
             section.append(_format_skip_line(skipped_count, label, skipped_titles))
-            section.append(f"No new books were added to your {label}.")
+            section.append(f"No new books were added to Reading Memory ({label}).")
         else:
-            section.append(f"No new books were added to your {label}.")
+            section.append(f"No new books were added to Reading Memory ({label}).")
     elif parsed_count is not None and parsed_count != count:
-        section.append(f"Parsed {parsed_count} titles — added {count} to your {label}.")
+        section.append(
+            f"Parsed {parsed_count} titles — added {count} to Reading Memory ({label})."
+        )
         if skipped_count > 0:
             section.append(_format_skip_line(skipped_count, label, skipped_titles))
     else:
-        section.append(f"Added {count} book(s) to your {label}.")
+        section.append(f"Added {count} book(s) to Reading Memory ({label}).")
         if skipped_count > 0:
             section.append(_format_skip_line(skipped_count, label, skipped_titles))
 
     if count > 0 and custom_count > 0:
         section.append(_format_custom_catalog_line(custom_count, custom_titles))
 
-    if notes_count > 0:
+    # Note-only path already named notes in the lead line — avoid a second notes sentence.
+    note_already_in_lead = (
+        count == 0
+        and notes_count > 0
+        and skipped_count > 0
+        and parsed > 0
+        and skipped_count >= parsed
+    )
+    if notes_count > 0 and not note_already_in_lead:
         noun = "book" if notes_count == 1 else "books"
         section.append(f"Saved personal notes on {notes_count} {noun}.")
 
     body = "\n".join(section)
-    if count > 0 and include_follow_up:
+    # D5: menu after adds, note-only saves, or "already in memory" confirms.
+    show_follow_up = include_follow_up and (
+        count > 0 or notes_count > 0 or skipped_count > 0
+    )
+    if show_follow_up:
         return f"{body}\n\n{_IMPORT_FOLLOW_UP}" if body else _IMPORT_FOLLOW_UP
     return body
 
@@ -330,6 +370,7 @@ __all__ = [
     "format_import_confirmation",
     "format_uncertain_import_note",
     "import_confirmation_follow_up",
+    "import_split_want_nudge",
     "import_entries_to_dicts",
     "infer_import_target",
     "is_new_user",

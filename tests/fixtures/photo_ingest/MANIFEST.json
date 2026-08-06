@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "updated": "2026-07-31",
+  "description": "Locked photo-ingest gold pack. Every CI/manual gate must keep these green. Do not loosen thresholds to fix a new failure — add a new case instead.",
+  "how_to_add_a_failure": [
+    "1. Save the failing image under tests/fixtures/photo_ingest/ with a stable name (prefer *_telegram.jpg for Telegram-compressed variants).",
+    "2. Write <name>.gold.json as [{title, author}, ...] for books a human clearly sees.",
+    "3. Capture notes.ocr_failure_modes and notes.forbidden_candidates from the bad preview.",
+    "4. Add an entry here + a PP-PHOTO-### case in tests/POST_PLAYTEST_REGRESSION.md.",
+    "5. Re-run: python scripts/verify_photo_ingest_gold.py --locked"
+  ],
+  "quality_rules": {
+    "never_silent_import": true,
+    "no_recommend_on_scan_turn": true,
+    "prefer_pattern_fixes_over_book_specific_repairs": true,
+    "telegram_variant_required_when_fixture_passes_but_tg_fails": true
+  },
+  "locked": [
+    {
+      "id": "PP-PHOTO-001",
+      "image": "cover_01.jpg",
+      "kind": "cover",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "Single cover happy path (Anna Karenina)."
+    },
+    {
+      "id": "PP-PHOTO-010",
+      "image": "screenshot_01.jpg",
+      "kind": "amazon",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "Amazon chrome; The Solitaire Mystery + Gaarder."
+    },
+    {
+      "id": "PP-PHOTO-011",
+      "image": "screenshot_02.jpg",
+      "kind": "instagram",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "IG / BookTok chrome; Rebel Witch."
+    },
+    {
+      "id": "PP-PHOTO-020",
+      "image": "screenshot_06.jpg",
+      "kind": "social_grid",
+      "min_catalog_hit_recall": 1.0,
+      "min_confident_rows": 6,
+      "notes": "High-res 2x3 Goodreads collage (6 titles)."
+    },
+    {
+      "id": "PP-PHOTO-021",
+      "image": "screenshot_06_telegram.jpg",
+      "kind": "social_grid_telegram",
+      "min_catalog_hit_recall": 1.0,
+      "min_confident_rows": 6,
+      "source": "Telegram getFile download 2026-07-31 (compressed)",
+      "ocr_failure_modes_fixed": [
+        "EMILY, HENRY comma author",
+        "Heart / the \\ / Lover split",
+        "MCCO NAGHY surname split",
+        "Theo & Golden typo",
+        "Wild Dark Shore Charlotte glue"
+      ],
+      "forbidden_candidates": [
+        "Theo & Golden",
+        "The Heights",
+        "The Mcconaghy",
+        "Wild Dark Shore Charlotte",
+        "Mcco Naghy"
+      ],
+      "notes": "MUST stay green — this is what users actually send via Telegram."
+    },
+    {
+      "id": "PP-PHOTO-030",
+      "image": "screenshot_11.jpg",
+      "kind": "audible",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "Audible product page; Yesteryear."
+    },
+    {
+      "id": "PP-PHOTO-031",
+      "image": "screenshot_11_telegram.jpg",
+      "kind": "audible_telegram",
+      "min_catalog_hit_recall": 1.0,
+      "min_confident_rows": 1,
+      "source": "Telegram getFile download 2026-07-31 (compressed)",
+      "ocr_failure_modes_fixed": [
+        "Americal Search chrome author",
+        "Guy Kelton Jones I chapter crumb paired as author"
+      ],
+      "forbidden_authors": ["Americal Search", "Guy Kelton Jones", "Rebecca Lowman"],
+      "required_author_substr": "burke",
+      "notes": "MUST stay green — Telegram Audible compression + chapter list."
+    },
+    {
+      "id": "PP-PHOTO-040",
+      "image": "shelf_01.jpg",
+      "kind": "shelf",
+      "min_catalog_hit_recall": 0.5,
+      "notes": "Dense shelf; recall ≥0.5 on gold (glare OK)."
+    }
+  ],
+  "extended": [
+    {
+      "id": "PP-PHOTO-012",
+      "image": "screenshot_03.jpg",
+      "kind": "tiktok_stack",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "The Assistant stacked cover."
+    },
+    {
+      "id": "PP-PHOTO-013",
+      "image": "screenshot_04.jpg",
+      "kind": "tiktok_stack",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "The Hating Game."
+    },
+    {
+      "id": "PP-PHOTO-014",
+      "image": "screenshot_05.jpg",
+      "kind": "social",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "The Bright Years."
+    },
+    {
+      "id": "PP-PHOTO-015",
+      "image": "screenshot_07.png",
+      "kind": "social",
+      "min_catalog_hit_recall": 0.0,
+      "notes": "Lore Olympus — allow custom/alias; structural non-empty OK if catalog miss."
+    },
+    {
+      "id": "PP-PHOTO-016",
+      "image": "screenshot_08.png",
+      "kind": "social",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "A Darker Shade of Magic."
+    },
+    {
+      "id": "PP-PHOTO-017",
+      "image": "screenshot_09.jpg",
+      "kind": "social",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "Blood of Hercules."
+    },
+    {
+      "id": "PP-PHOTO-018",
+      "image": "screenshot_10.jpg",
+      "kind": "audible",
+      "min_catalog_hit_recall": 1.0,
+      "notes": "Whistler (Patchett)."
+    }
+  ],
+  "unit_guards": [
+    "tests/test_photo_screenshot.py",
+    "tests/test_photo_ocr.py",
+    "tests/test_photo_import_preview.py",
+    "tests/test_photo_import_apply.py",
+    "tests/test_photo_import_telegram.py"
+  ]
+}

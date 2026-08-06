@@ -284,7 +284,7 @@ async def _handle_whisper_start(chat_id: int, token: str, message: dict[str, Any
     await store.init_schema()
     await sync_telegram_user_profile(store, phone, message.get("from") or {})
 
-    view = await build_whisper_redeem_view(store, token)
+    view = await build_whisper_redeem_view(store, token, recipient_phone=phone)
     if view is None:
         whisper = await get_book_whisper_by_token(store, token)
         if whisper is None:
@@ -345,9 +345,9 @@ async def _handle_whisper_tbr_callback(callback: dict[str, Any], token: str) -> 
 
     toast = "Added to your want list!"
     if result.status == WhisperRedeemStatus.ALREADY_WANT:
-        toast = "Already on your want list."
+        toast = "Added to Reading Memory."
     elif result.status == WhisperRedeemStatus.ON_READ_LIST:
-        toast = "Already on your read list."
+        toast = "Kept in Reading Memory."
 
     if callback_id:
         await answer_callback_query(callback_id, text=toast)
@@ -367,6 +367,111 @@ async def _handle_whisper_tbr_callback(callback: dict[str, Any], token: str) -> 
         await _send_telegram_formatted(int(chat_id), result.confirmation)
 
 
+async def _handle_whisper_mem_yes_callback(callback: dict[str, Any], token: str) -> None:
+    """PP18: Yes — add friend's perspective (same redeem path as Add to TBR)."""
+    await _handle_whisper_tbr_callback(callback, token)
+
+
+async def _handle_whisper_mem_no_callback(callback: dict[str, Any], token: str) -> None:
+    """PP18: No — mark whisper handled without Reading Memory writes."""
+    from app.whisper_redeem import (
+        WhisperRedeemStatus,
+        decline_whisper,
+        whisper_redeem_error_message,
+    )
+
+    callback_id = str(callback.get("id") or "")
+    message = callback.get("message") or {}
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+    message_id = message.get("message_id")
+    if chat_id is None:
+        return
+
+    phone = user_id_from_chat(int(chat_id))
+    store = Store()
+    await store.init_schema()
+
+    result = await decline_whisper(store, token, recipient_phone=phone)
+
+    if result.status in (
+        WhisperRedeemStatus.INVALID,
+        WhisperRedeemStatus.EXPIRED,
+        WhisperRedeemStatus.ALREADY_REDEEMED,
+    ):
+        if callback_id:
+            await answer_callback_query(
+                callback_id,
+                text="Couldn't update that whisper.",
+                show_alert=True,
+            )
+        await _send_telegram_formatted(
+            int(chat_id),
+            whisper_redeem_error_message(result.status),
+        )
+        return
+
+    if callback_id:
+        await answer_callback_query(callback_id, text="Okay, skipped.")
+
+    if message_id is not None:
+        try:
+            await edit_message_reply_markup(int(chat_id), int(message_id))
+        except Exception:
+            logger.debug(
+                "whisper decline keyboard cleanup failed chat_id=%s message_id=%s",
+                chat_id,
+                message_id,
+                exc_info=True,
+            )
+
+    if result.confirmation:
+        await _send_telegram_formatted(int(chat_id), result.confirmation)
+
+
+async def _handle_photo_import_callback(
+    callback: dict[str, Any],
+    action: str,
+) -> None:
+    from app.photo_import_telegram import apply_pending_photo_import_action
+
+    callback_id = str(callback.get("id") or "")
+    message = callback.get("message") or {}
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+    message_id = message.get("message_id")
+    if chat_id is None:
+        return
+
+    # Answer immediately — Telegram expires callbacks in a few seconds; VPN lag
+    # + DB init before this used to cause 400 "query is too old" and abort import.
+    toast = {
+        "import": "Importing…",
+        "import_all": "Importing all…",
+        "skip": "Skipped",
+    }.get(action, "OK")
+    if callback_id:
+        await answer_callback_query(callback_id, text=toast)
+
+    phone = user_id_from_chat(int(chat_id))
+    store = Store()
+    await store.init_schema()
+
+    if message_id is not None:
+        try:
+            await edit_message_reply_markup(int(chat_id), int(message_id))
+        except Exception:
+            logger.debug(
+                "photo import keyboard cleanup failed chat_id=%s message_id=%s",
+                chat_id,
+                message_id,
+                exc_info=True,
+            )
+
+    reply, _cleared = await apply_pending_photo_import_action(store, phone, action)  # type: ignore[arg-type]
+    await _send_telegram_formatted(int(chat_id), reply)
+
+
 async def _handle_callback_query(callback: dict[str, Any]) -> None:
     callback_id = str(callback.get("id") or "")
     data = str(callback.get("data") or "")
@@ -374,7 +479,24 @@ async def _handle_callback_query(callback: dict[str, Any]) -> None:
     chat = message.get("chat") or {}
     chat_id = chat.get("id")
 
-    from app.whisper_redeem import parse_whisper_tbr_callback
+    from app.photo_import_telegram import parse_photo_import_callback
+    from app.whisper_redeem import (
+        parse_whisper_mem_no_callback,
+        parse_whisper_mem_yes_callback,
+        parse_whisper_tbr_callback,
+    )
+
+    photo_action = parse_photo_import_callback(data)
+    if photo_action:
+        try:
+            await _handle_photo_import_callback(callback, photo_action)
+        except Exception:
+            logger.exception("Telegram photo import callback failed chat_id=%s", chat_id)
+            if callback_id:
+                await answer_callback_query(
+                    callback_id, text="Something went wrong.", show_alert=True
+                )
+        return
 
     token = parse_whisper_tbr_callback(data)
     if token:
@@ -382,6 +504,26 @@ async def _handle_callback_query(callback: dict[str, Any]) -> None:
             await _handle_whisper_tbr_callback(callback, token)
         except Exception:
             logger.exception("Telegram whisper TBR callback failed chat_id=%s", chat_id)
+            if callback_id:
+                await answer_callback_query(callback_id, text="Something went wrong.", show_alert=True)
+        return
+
+    token = parse_whisper_mem_yes_callback(data)
+    if token:
+        try:
+            await _handle_whisper_mem_yes_callback(callback, token)
+        except Exception:
+            logger.exception("Telegram whisper mem-yes callback failed chat_id=%s", chat_id)
+            if callback_id:
+                await answer_callback_query(callback_id, text="Something went wrong.", show_alert=True)
+        return
+
+    token = parse_whisper_mem_no_callback(data)
+    if token:
+        try:
+            await _handle_whisper_mem_no_callback(callback, token)
+        except Exception:
+            logger.exception("Telegram whisper mem-no callback failed chat_id=%s", chat_id)
             if callback_id:
                 await answer_callback_query(callback_id, text="Something went wrong.", show_alert=True)
         return
@@ -421,6 +563,38 @@ async def _enqueue_paste_chunk(chat_id: int, text: str) -> None:
     _paste_flush_tasks[chat_id] = asyncio.create_task(_flush_paste_buffer(chat_id))
 
 
+async def _handle_photo_message(chat_id: int, message: dict[str, Any]) -> None:
+    from app.photo_import_telegram import handle_telegram_photo_message
+
+    phone = user_id_from_chat(chat_id)
+    store = Store()
+    await store.init_schema()
+    await sync_telegram_user_profile(store, phone, message.get("from") or {})
+
+    async def send_progress(text: str) -> None:
+        try:
+            await send_chat_action(chat_id, "typing")
+        except Exception:
+            logger.debug("photo sendChatAction failed chat_id=%s", chat_id, exc_info=True)
+        await _send_telegram_formatted(chat_id, text)
+
+    async def send_preview(
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        await _send_telegram_formatted(chat_id, text, reply_markup=reply_markup)
+
+    await handle_telegram_photo_message(
+        store,
+        phone=phone,
+        chat_id=chat_id,
+        message=message,
+        send_progress=send_progress,
+        send_preview=send_preview,
+    )
+
+
 async def process_telegram_update(update: dict[str, Any]) -> None:
     callback = update.get("callback_query")
     if callback:
@@ -455,6 +629,28 @@ async def process_telegram_update(update: dict[str, Any]) -> None:
             )
         return
 
+    from app.photo_import_telegram import (
+        extract_photo_message,
+        looks_like_photo_import_reply,
+        resolve_photo_import_command,
+        apply_pending_photo_import_action,
+    )
+    from app.pending_photo_import import get_pending_photo_import
+    from app.whisper_redeem import parse_whisper_start_token
+
+    photo_msg = extract_photo_message(update)
+    if photo_msg:
+        chat_id, message = photo_msg
+        try:
+            await _handle_photo_message(chat_id, message)
+        except Exception:
+            logger.exception("Telegram photo import failed chat_id=%s", chat_id)
+            await send_message(
+                chat_id,
+                "Something went wrong reading that photo — please try again in a moment.",
+            )
+        return
+
     parsed = extract_text_message(update)
     if not parsed:
         return
@@ -462,8 +658,6 @@ async def process_telegram_update(update: dict[str, Any]) -> None:
     chat_id, text = parsed
     user_id = user_id_from_chat(chat_id)
     message = update.get("message") or {}
-
-    from app.whisper_redeem import parse_whisper_start_token
 
     whisper_token = parse_whisper_start_token(text)
     if whisper_token:
@@ -487,6 +681,20 @@ async def process_telegram_update(update: dict[str, Any]) -> None:
     await sync_telegram_user_profile(store, user_id, message.get("from") or {})
 
     try:
+        # Pending photo confirm via text (import / 1,4,6 / skip)
+        if looks_like_photo_import_reply(text):
+            pending = await get_pending_photo_import(store, user_id)
+            cmd = resolve_photo_import_command(text)
+            if pending and cmd:
+                reply, _ = await apply_pending_photo_import_action(
+                    store,
+                    user_id,
+                    cmd.action,
+                    row_indices=cmd.row_indices,
+                )
+                await _send_telegram_formatted(chat_id, reply)
+                return
+
         if await _should_debounce_paste(user_id, text, chat_id=chat_id):
             await _enqueue_paste_chunk(chat_id, text)
             return

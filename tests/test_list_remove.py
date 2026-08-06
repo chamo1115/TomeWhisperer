@@ -78,6 +78,12 @@ def test_title_match_rejects_distinct_subtitle_books():
     assert not title_matches_query("Deep Learning", "Understanding Deep Learning")
     assert not title_matches_query("Understanding Deep Learning", "Deep Learning")
     assert not title_matches_query("Dune", "Dune Messiah")
+    assert not title_matches_query(
+        "My Local Zine Title Two", "My Local Zine Title"
+    )
+    assert not title_matches_query(
+        "My Local Zine Title", "My Local Zine Title Two"
+    )
     assert title_matches_query("Foundation", "Foundation by Unknown")
 
 

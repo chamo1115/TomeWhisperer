@@ -442,17 +442,24 @@ def _standalone_sentiment_rating(line: str) -> int | None:
 
 
 def _format_provenance_note(entry: ImportEntry, *, for_want: bool) -> str | None:
-    parts: list[str] = []
-    if entry.recommender:
-        parts.append(f"Recommended by {entry.recommender}")
-    if entry.provenance_source:
-        parts.append(f"via {entry.provenance_source}")
+    """Human note for list storage.
+
+    Prefer the user's/parser free-text note unchanged so discuss can quote it
+    exactly. Structured person/label still travel in metadata via writers.
+    Only synthesize ``Recommended by… / via…`` when there is no free-text note.
+    """
+    from app.provenance import format_reason_note, provenance_from_paste
+
     base = entry.want_note if for_want else entry.read_note
-    if base and base.strip():
-        parts.append(base.strip())
-    if not parts:
-        return None
-    return " — ".join(parts)
+    if base and str(base).strip():
+        return str(base).strip()
+    return format_reason_note(
+        provenance_from_paste(
+            recommender=entry.recommender,
+            provenance_source=entry.provenance_source,
+            note=None,
+        )
+    )
 
 
 def import_entries_to_dicts(
@@ -470,6 +477,7 @@ def import_entries_to_dicts(
                 "want_note": note if for_want else None,
                 "rating": entry.rating,
                 "recommender": entry.recommender,
+                "provenance_source": entry.provenance_source,
             }
         )
     return rows
@@ -665,9 +673,10 @@ def _parse_mixed_sentence(line: str) -> ImportEntry | None:
     if m:
         title_part = m.group(1).strip()
         source = m.group(2).strip()
+        # Keep the user's sentence intact for quote-faithful memory.
         return _entry_from_title_parts(
             title_part,
-            note=f"Heard {source} mention it",
+            note=stripped.rstrip(".!"),
             provenance_source=source,
             status="read",
         )
@@ -1119,14 +1128,55 @@ def looks_like_annotated_paste(user_msg: str) -> bool:
     return any((e.read_note or e.want_note) for e in entries) and len(entries) >= 2
 
 
+def entry_has_capture_context(entry: ImportEntry) -> bool:
+    """True when an import entry carries reason / person / label worth preserving."""
+    if entry.recommender or entry.provenance_source:
+        return True
+    note = (entry.want_note or entry.read_note or "").strip()
+    if not note:
+        return False
+    frag = (entry.fragment or "").strip()
+    if len(frag) < 2:
+        return False
+    # Avoid treating a mistaken section-header fragment as a titled note.
+    if _section_header_kind(frag) is not None:
+        return False
+    return True
+
+
+def looks_like_provenance_one_liner(user_msg: str) -> bool:
+    """Single annotated capture that must use import writers (not bare add_want/log_read).
+
+    Examples:
+    - ``Want:\\nProject Hail Mary because Anna recommended it``
+    - ``Want:\\nMy Local Zine Title — from the bookstore shelf``
+    - ``Read:\\nBought Circe after hearing Lex Fridman mention it``
+    """
+    text = (user_msg or "").strip()
+    if not text:
+        return False
+    combined = parse_combined_import(text)
+    entries = list(combined.read_entries) + list(combined.want_entries)
+    if len(entries) != 1:
+        return False
+    return entry_has_capture_context(entries[0])
+
+
 def looks_like_paste_import(user_msg: str) -> bool:
-    """Multiline title paste, prose memory dump, or 3+ comma-separated titles."""
+    """Multiline title paste, prose memory dump, or 3+ comma-separated titles.
+
+    Also true for a **single** annotated line with person/label/reason (M1.91 C5)
+    so provenance is not dropped by chat ``add_want`` / ``log_read``.
+    """
     from app.find_book_utils import has_link_intent_on_first_line
     from app.read_log import looks_like_chat_single_log_read
 
     text = (user_msg or "").strip()
     if not text or _GREETING_RE.match(text):
         return False
+    # Provenance one-liners beat chat single log_read (e.g. "Bought X after hearing…").
+    if looks_like_provenance_one_liner(text):
+        return True
     if looks_like_chat_single_log_read(text):
         return False
     if looks_like_goodreads_csv(text):

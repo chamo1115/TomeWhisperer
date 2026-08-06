@@ -15,6 +15,7 @@ EVENT_ABANDONED = "abandoned"
 EVENT_NOTE = "note"
 EVENT_RECOMMENDED_BY_FRIEND = "recommended_by_friend"
 EVENT_DISCUSSION = "discussion"
+EVENT_PHOTO_IMPORT = "photo_import"
 
 
 def event_type_for_read(*, source: ReadSource, rating: int | None) -> str:
@@ -69,6 +70,7 @@ async def append_read_event(
     read_note: str | None = None,
     rating: int | None = None,
     import_batch_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> int:
     event_type = event_type_for_read(source=source, rating=rating)
     title, author = await _labels_for_event(
@@ -77,6 +79,9 @@ async def append_read_event(
         custom_title=custom_title,
         custom_author=custom_author,
     )
+    extra = dict(metadata or {})
+    batch = import_batch_id or extra.pop("import_batch_id", None)
+    extra.pop("import_batch_id", None)
     return await store.append_reading_event(
         phone,
         event_type=event_type,
@@ -86,7 +91,8 @@ async def append_read_event(
         event_text=read_note,
         metadata=build_event_metadata(
             rating=rating,
-            import_batch_id=import_batch_id,
+            import_batch_id=batch,
+            **extra,
         ),
     )
 
@@ -101,6 +107,7 @@ async def append_want_event(
     custom_author: str | None = None,
     want_note: str | None = None,
     import_batch_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> int:
     title, author = await _labels_for_event(
         store,
@@ -108,6 +115,9 @@ async def append_want_event(
         custom_title=custom_title,
         custom_author=custom_author,
     )
+    extra = dict(metadata or {})
+    batch = import_batch_id or extra.pop("import_batch_id", None)
+    extra.pop("import_batch_id", None)
     return await store.append_reading_event(
         phone,
         event_type=EVENT_ADDED_TO_TBR,
@@ -115,7 +125,10 @@ async def append_want_event(
         custom_title=title,
         custom_author=author,
         event_text=want_note,
-        metadata=build_event_metadata(import_batch_id=import_batch_id),
+        metadata=build_event_metadata(
+            import_batch_id=batch,
+            **extra,
+        ),
     )
 
 
@@ -129,6 +142,7 @@ async def append_friend_rec_event(
     custom_title: str | None = None,
     custom_author: str | None = None,
     message: str | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> int:
     title, author = await _labels_for_event(
         store,
@@ -136,6 +150,7 @@ async def append_friend_rec_event(
         custom_title=custom_title,
         custom_author=custom_author,
     )
+    extra = dict(metadata or {})
     return await store.append_reading_event(
         phone,
         event_type=EVENT_RECOMMENDED_BY_FRIEND,
@@ -146,5 +161,6 @@ async def append_friend_rec_event(
         metadata=build_event_metadata(
             sender_phone=sender_phone,
             sender_name=sender_name.strip() or None,
+            **extra,
         ),
     )

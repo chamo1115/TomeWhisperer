@@ -102,15 +102,17 @@ def test_default_welcome_includes_playtest_phrases():
     assert "ships soon" not in text
 
 
-def test_returning_welcome_mentions_backlog_phrase():
+def test_returning_welcome_mentions_lists_and_help():
     text = render_welcome("returning")
-    assert "recommend from my backlog" in text
+    assert "list read books" in text or "list want books" in text
+    assert "help" in text.casefold()
 
 
 def test_import_follow_up_includes_playtest_phrases():
     text = format_import_confirmation(count=3, list_type="want", notes_count=2)
     assert "recommend from my backlog" in text
-    assert import_confirmation_follow_up() == text.split("\n\n")[-1]
+    assert "You can paste want or read lists anytime." in text
+    assert import_confirmation_follow_up() in text
 
 
 # --- 3. Discuss vs rec stickiness ---

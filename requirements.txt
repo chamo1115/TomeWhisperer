@@ -13,3 +13,8 @@ pytest>=8.0.0
 pytest-asyncio>=0.24.0
 streamlit>=1.40.0
 prompt_toolkit>=3.0.0
+# M1.9 photo OCR (Slice A) — Apple Vision on macOS
+ocrmac>=1.0.0
+pyobjc-framework-Vision>=10.0
+torchvision>=0.27.0
+einops>=0.8.0

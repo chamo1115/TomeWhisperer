@@ -9,7 +9,11 @@ from dataclasses import dataclass, field
 from app.book_match import parse_title_author, pick_exact_title_match
 from app.shelf_ingest import resolve_import_catalog_match
 from app.intent_utils import looks_like_add_want_request
-from app.reading_events import ReadSource, append_want_event
+from app.provenance import (
+    provenance_event_metadata,
+    provenance_from_paste,
+)
+from app.reading_events import ReadSource, append_read_event, append_want_event
 from app.store import Store
 from app.title_list_parse import (
     split_title_segments,
@@ -102,6 +106,8 @@ def looks_like_batch_add_want(user_msg: str, entities: dict | None = None) -> bo
 class BatchWantEntry:
     fragment: str
     want_note: str | None = None
+    recommender: str | None = None
+    provenance_source: str | None = None
 
 
 @dataclass
@@ -110,8 +116,30 @@ class BatchWantResult:
     logged_custom: list[str] = field(default_factory=list)
     already_on_list: list[str] = field(default_factory=list)
     already_read: list[str] = field(default_factory=list)
+    # Subset of already_read where a user note was merged onto the read row.
+    already_read_notes_kept: list[str] = field(default_factory=list)
     not_found: list[str] = field(default_factory=list)
     notes_saved: int = 0
+
+
+def _want_entry_metadata(
+    item: BatchWantEntry,
+    *,
+    source: ReadSource,
+    import_batch_id: str | None,
+) -> dict | None:
+    """Structured provenance for paste import writers."""
+    if source != "import":
+        return None
+    prov = provenance_from_paste(
+        recommender=item.recommender,
+        provenance_source=item.provenance_source,
+        note=item.want_note,
+    )
+    return provenance_event_metadata(
+        prov,
+        extra={"import_batch_id": import_batch_id} if import_batch_id else None,
+    )
 
 
 async def batch_add_wants(
@@ -144,6 +172,9 @@ async def batch_add_wants(
         want_note = item.want_note
         title, author = parse_title_author(fragment)
         search_title = title or fragment
+        meta = _want_entry_metadata(
+            item, source=source, import_batch_id=import_batch_id
+        )
         book = await resolve_import_catalog_match(store, search_title, author)
         if book is None and prefer_exact_title:
             # Rare: exact-title preference after shelf matcher miss.
@@ -152,11 +183,100 @@ async def batch_add_wants(
             )
             book = pick_exact_title_match(search_title, matches) if matches else None
         if book is None:
-            if await store.has_want_title(phone, search_title, author):
-                result.already_on_list.append(search_title)
+            matched_want = await store.find_want_list_row(
+                phone, search_title, author
+            )
+            if matched_want is not None:
+                display = (matched_want.get("title") or search_title).strip()
+                result.already_on_list.append(display)
+                if meta or (want_note and want_note.strip()):
+                    matched_id = matched_want.get("id")
+                    if matched_id is not None:
+                        await store.merge_want_note(
+                            phone, want_note, book_id=int(matched_id)
+                        )
+                        await append_want_event(
+                            store,
+                            phone,
+                            source=source,
+                            book_id=int(matched_id),
+                            want_note=want_note,
+                            import_batch_id=import_batch_id,
+                            metadata=meta,
+                        )
+                    else:
+                        matched_title = display
+                        matched_author = matched_want.get("author")
+                        if matched_author == "Unknown":
+                            matched_author = author
+                        await store.merge_want_note(
+                            phone,
+                            want_note,
+                            custom_title=matched_title,
+                            custom_author=matched_author,
+                        )
+                        await append_want_event(
+                            store,
+                            phone,
+                            source=source,
+                            custom_title=matched_title,
+                            custom_author=matched_author,
+                            want_note=want_note,
+                            import_batch_id=import_batch_id,
+                            metadata=meta,
+                        )
+                    if want_note and want_note.strip():
+                        result.notes_saved += 1
                 continue
             if any(title_matches_query(search_title, rt) for rt in read_titles):
                 result.already_read.append(search_title)
+                # Want paste with a note on an already-read title: keep the note on read.
+                if want_note and want_note.strip():
+                    matched_read = next(
+                        (
+                            b
+                            for b in read_books
+                            if title_matches_query(search_title, b.get("title") or "")
+                        ),
+                        None,
+                    )
+                    if matched_read and matched_read.get("id") is not None:
+                        await store.merge_read_note(
+                            phone, want_note, book_id=int(matched_read["id"])
+                        )
+                        await append_read_event(
+                            store,
+                            phone,
+                            source=source,
+                            book_id=int(matched_read["id"]),
+                            read_note=want_note,
+                            import_batch_id=import_batch_id,
+                            metadata=meta,
+                        )
+                    else:
+                        matched_title = (
+                            (matched_read.get("title") if matched_read else None)
+                            or search_title
+                        ).strip()
+                        await store.merge_read_note(
+                            phone, want_note, custom_title=matched_title
+                        )
+                        await append_read_event(
+                            store,
+                            phone,
+                            source=source,
+                            custom_title=matched_title,
+                            custom_author=author,
+                            read_note=want_note,
+                            import_batch_id=import_batch_id,
+                            metadata=meta,
+                        )
+                    kept_title = (
+                        (matched_read.get("title") if matched_read else None)
+                        or search_title
+                    ).strip()
+                    result.notes_saved += 1
+                    result.already_read_notes_kept.append(kept_title)
                 continue
             await store.add_custom_want(phone, search_title, author, want_note=want_note)
             result.logged_custom.append(search_title)
@@ -171,14 +291,45 @@ async def batch_add_wants(
                 custom_author=author,
                 want_note=want_note,
                 import_batch_id=import_batch_id,
+                metadata=meta,
             )
             continue
         status = await store.add_to_want_list(phone, book["id"], want_note=want_note)
         if status == "on_read_list":
             result.already_read.append(book["title"])
+            if want_note and want_note.strip():
+                await store.merge_read_note(
+                    phone, want_note, book_id=int(book["id"])
+                )
+                await append_read_event(
+                    store,
+                    phone,
+                    source=source,
+                    book_id=int(book["id"]),
+                    read_note=want_note,
+                    import_batch_id=import_batch_id,
+                    metadata=meta,
+                )
+                result.notes_saved += 1
+                result.already_read_notes_kept.append(book["title"])
             continue
         if status == "already_want":
             result.already_on_list.append(book["title"])
+            if meta or (want_note and want_note.strip()):
+                await store.merge_want_note(
+                    phone, want_note, book_id=int(book["id"])
+                )
+                await append_want_event(
+                    store,
+                    phone,
+                    source=source,
+                    book_id=int(book["id"]),
+                    want_note=want_note,
+                    import_batch_id=import_batch_id,
+                    metadata=meta,
+                )
+                if want_note and want_note.strip():
+                    result.notes_saved += 1
             continue
         result.added.append(book["title"])
         if want_note and want_note.strip():
@@ -190,6 +341,7 @@ async def batch_add_wants(
             book_id=int(book["id"]),
             want_note=want_note,
             import_batch_id=import_batch_id,
+            metadata=meta,
         )
     return result
 
@@ -237,8 +389,44 @@ async def batch_add_wants_by_ordinals(
     return result
 
 
+def format_already_read_on_want_line(
+    title: str,
+    *,
+    note_kept: bool = False,
+) -> str:
+    """User-facing line when a want add hits an already-read title."""
+    if note_kept:
+        return (
+            f"You've already read *{title}* — can't add it to your want list, "
+            "but I kept your note on your read list."
+        )
+    return (
+        f"You've already read *{title}* — can't add it to your want list."
+    )
+
+
+def format_already_read_on_want_lines(
+    titles: list[str],
+    *,
+    notes_kept: list[str] | None = None,
+) -> list[str]:
+    kept = {t.casefold() for t in (notes_kept or []) if t}
+    return [
+        format_already_read_on_want_line(
+            title,
+            note_kept=title.casefold() in kept,
+        )
+        for title in titles
+        if title
+    ]
+
+
 def format_batch_want_reply(result: BatchWantResult, *, input_count: int) -> str:
-    if not result.added and not result.already_on_list:
+    if (
+        not result.added
+        and not result.already_on_list
+        and not result.already_read
+    ):
         if result.not_found:
             return (
                 f"I couldn't find {', '.join(result.not_found)} in my catalog — "
@@ -248,15 +436,19 @@ def format_batch_want_reply(result: BatchWantResult, *, input_count: int) -> str
 
     lines: list[str] = []
     if result.added:
-        if len(result.added) == input_count and not result.already_on_list:
+        if len(result.added) == input_count and not result.already_on_list and not result.already_read:
             lines.append(f"All {len(result.added)} books were added to your want list.")
         else:
             lines.append(f"Added {len(result.added)} book(s) to your want list:")
             for t in result.added:
                 lines.append(f"- *{t}*")
     if result.already_read:
-        skipped = ", ".join(f"*{t}*" for t in result.already_read)
-        lines.append(f"Already on your read list (not added to want): {skipped}.")
+        lines.extend(
+            format_already_read_on_want_lines(
+                result.already_read,
+                notes_kept=result.already_read_notes_kept,
+            )
+        )
     if result.already_on_list:
         skipped = ", ".join(f"*{t}*" for t in result.already_on_list)
         lines.append(f"Already on your want list (skipped): {skipped}.")
@@ -267,8 +459,11 @@ def format_batch_want_reply(result: BatchWantResult, *, input_count: int) -> str
             if all(item.startswith("#") for item in result.not_found)
             else f"Not in catalog: {missing}."
         )
-    if result.notes_saved > 0:
-        noun = "book" if result.notes_saved == 1 else "books"
-        lines.append(f"Saved personal notes on {result.notes_saved} {noun}.")
-    lines.append("Say *list my want list* to see everything saved.")
+    # Notes already called out in already-read lines when kept there.
+    want_only_notes = result.notes_saved - len(result.already_read_notes_kept)
+    if want_only_notes > 0:
+        noun = "book" if want_only_notes == 1 else "books"
+        lines.append(f"Saved personal notes on {want_only_notes} {noun}.")
+    if result.added or result.already_on_list:
+        lines.append("Say *list my want list* to see everything saved.")
     return "\n".join(lines)

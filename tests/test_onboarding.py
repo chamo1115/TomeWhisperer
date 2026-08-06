@@ -92,7 +92,7 @@ def test_after_import_delegates_to_confirmation():
         notes_count=3,
         custom_count=2,
     )
-    assert "Added 5 book(s) to your read list." in text
+    assert "Added 5 book(s) to Reading Memory (read list)." in text
     assert "2 weren't in my catalog" in text
     assert "Saved personal notes on 3 books." in text
     assert "What would you like to do next?" in text
@@ -101,11 +101,12 @@ def test_after_import_delegates_to_confirmation():
 def test_format_import_confirmation_single_newlines_within_list_block():
     text = format_import_confirmation(count=3, list_type="read", notes_count=2)
     assert (
-        "Added 3 book(s) to your read list.\n"
+        "Added 3 book(s) to Reading Memory (read list).\n"
         "Saved personal notes on 2 books.\n\n"
+        "You can paste want or read lists anytime.\n\n"
         "**What would you like to do next?**"
     ) in text
-    assert "read list.\n\nSaved" not in text
+    assert "read list).\n\nSaved" not in text
 
 
 def test_format_import_confirmation_inline_skipped_titles():
@@ -120,7 +121,7 @@ def test_format_import_confirmation_inline_skipped_titles():
         notes_count=4,
         include_follow_up=False,
     )
-    assert "Parsed 10 titles — added 9 to your read list." in text
+    assert "Parsed 10 titles — added 9 to Reading Memory (read list)." in text
     assert "1 title already on your read list (skipped: *Deep Learning*)." in text
     assert "7 weren't in my catalog but I saved them anyway:" in text
     assert "Saved personal notes on 4 books." in text
@@ -143,11 +144,11 @@ def test_format_import_confirmation_combined_read_and_want_blocks():
     )
     combined = f"{read_block}\n\n{want_block}\n\n**What would you like to do next?**"
     assert read_block == (
-        "Added 3 book(s) to your read list.\n"
+        "Added 3 book(s) to Reading Memory (read list).\n"
         "Saved personal notes on 2 books."
     )
     assert want_block == (
-        "Added 2 book(s) to your want list.\n"
+        "Added 2 book(s) to Reading Memory (want list).\n"
         "2 weren't in my catalog but I saved them anyway: *Hyperion*, *Foundation*."
     )
     assert combined.count("\n\n") == 2
@@ -160,12 +161,37 @@ def test_format_import_confirmation_nudge_after_success():
 
 
 def test_format_import_confirmation_no_nudge_when_zero_added():
-    text = format_import_confirmation(count=0, skipped_count=2, parsed_count=2)
+    text = format_import_confirmation(
+        count=0, skipped_count=2, parsed_count=2, include_follow_up=False
+    )
     assert "What would you like to do next?" not in text
+    assert "nothing new added" in text
+
+
+def test_format_import_confirmation_already_saved_still_shows_menu():
+    text = format_import_confirmation(count=0, skipped_count=2, parsed_count=2)
+    assert "nothing new added" in text
+    assert "What would you like to do next?" in text
+
+
+def test_format_import_confirmation_note_only_leads_with_notes():
+    text = format_import_confirmation(
+        count=0,
+        skipped_count=2,
+        parsed_count=2,
+        notes_count=2,
+        skipped_titles=["The Martian", "Atomic Habits"],
+        list_type="want",
+    )
+    assert "only saved personal notes on 2 books" in text
+    assert "nothing new added" not in text
+    assert "What would you like to do next?" in text
+    assert "You can paste want or read lists anytime." in text
 
 
 def test_format_import_confirmation_want_list():
     text = format_import_confirmation(count=4, list_type="want")
+    assert "Reading Memory" in text
     assert "want list" in text
 
 

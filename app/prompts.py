@@ -366,6 +366,12 @@ Rules:
 MEMORY_WHY_SAVED_ADDENDUM = """
 WHY-SAVED MODE: The user asks why they saved a book on their want/read list.
 - Anchor with their note or friend whisper in the first sentence (attribute friends correctly).
+- When you quote a user note (or friend whisper note), the quoted text MUST match the stored
+  note EXACTLY — character-for-character inside the quotation marks. Never paraphrase,
+  compress, or join multiple notes inside one quoted string. You may synthesize around the
+  quote, but not inside it.
+- If multiple distinct notes/events exist, cite them as separate quotes or clearly separate
+  lines — do not mash them into one invented quote.
 - Then confirm what the book *is* from the Catalog block in confident statements (tone, subject, vibe) —
   not hedges like "if", "might", "could", or "may still resonate".
 - When a Catalog block exists: minimum 3 sentences (note + 2+ catalog facts).
