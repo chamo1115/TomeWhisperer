@@ -90,6 +90,8 @@ class PhotoImportPreview:
     truncated: bool = False
     elapsed_ms: float = 0.0
     error: str | None = None
+    # M1.91 — "none" for shelf/cover; amazon/tiktok/… when UI chrome detected.
+    screenshot_kind: str = "none"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -98,6 +100,7 @@ class PhotoImportPreview:
             "truncated": self.truncated,
             "elapsed_ms": self.elapsed_ms,
             "error": self.error,
+            "screenshot_kind": self.screenshot_kind,
             "rows": [r.to_dict() for r in self.rows],
         }
 
@@ -116,6 +119,7 @@ class PhotoImportPreview:
             truncated=bool(data.get("truncated")),
             elapsed_ms=float(data.get("elapsed_ms") or 0.0),
             error=(str(data["error"]) if data.get("error") else None),
+            screenshot_kind=str(data.get("screenshot_kind") or "none"),
         )
 
 
@@ -661,12 +665,16 @@ async def build_photo_import_preview(
 
     t0 = time.perf_counter()
     cleaner = cleaner or IdentityCleaner()
+    from app.photo_screenshot import detect_screenshot_kind
+
+    screenshot_kind = detect_screenshot_kind(ocr.raw_text or "")
     if ocr.error:
         return PhotoImportPreview(
             image_path=ocr.image_path,
             cleaner_name=cleaner.name,
             error=ocr.error,
             elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+            screenshot_kind=screenshot_kind,
         )
 
     cleaned = await cleaner.clean(ocr.candidates, raw_text=ocr.raw_text or "")
@@ -740,6 +748,7 @@ async def build_photo_import_preview(
         cleaner_name=cleaner.name,
         truncated=truncated,
         elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+        screenshot_kind=screenshot_kind,
     )
 
 

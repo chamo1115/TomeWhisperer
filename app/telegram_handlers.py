@@ -284,7 +284,7 @@ async def _handle_whisper_start(chat_id: int, token: str, message: dict[str, Any
     await store.init_schema()
     await sync_telegram_user_profile(store, phone, message.get("from") or {})
 
-    view = await build_whisper_redeem_view(store, token)
+    view = await build_whisper_redeem_view(store, token, recipient_phone=phone)
     if view is None:
         whisper = await get_book_whisper_by_token(store, token)
         if whisper is None:
@@ -345,9 +345,9 @@ async def _handle_whisper_tbr_callback(callback: dict[str, Any], token: str) -> 
 
     toast = "Added to your want list!"
     if result.status == WhisperRedeemStatus.ALREADY_WANT:
-        toast = "Already on your want list."
+        toast = "Added to Reading Memory."
     elif result.status == WhisperRedeemStatus.ON_READ_LIST:
-        toast = "Already on your read list."
+        toast = "Kept in Reading Memory."
 
     if callback_id:
         await answer_callback_query(callback_id, text=toast)
@@ -358,6 +358,68 @@ async def _handle_whisper_tbr_callback(callback: dict[str, Any], token: str) -> 
         except Exception:
             logger.debug(
                 "whisper redeem keyboard cleanup failed chat_id=%s message_id=%s",
+                chat_id,
+                message_id,
+                exc_info=True,
+            )
+
+    if result.confirmation:
+        await _send_telegram_formatted(int(chat_id), result.confirmation)
+
+
+async def _handle_whisper_mem_yes_callback(callback: dict[str, Any], token: str) -> None:
+    """PP18: Yes — add friend's perspective (same redeem path as Add to TBR)."""
+    await _handle_whisper_tbr_callback(callback, token)
+
+
+async def _handle_whisper_mem_no_callback(callback: dict[str, Any], token: str) -> None:
+    """PP18: No — mark whisper handled without Reading Memory writes."""
+    from app.whisper_redeem import (
+        WhisperRedeemStatus,
+        decline_whisper,
+        whisper_redeem_error_message,
+    )
+
+    callback_id = str(callback.get("id") or "")
+    message = callback.get("message") or {}
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+    message_id = message.get("message_id")
+    if chat_id is None:
+        return
+
+    phone = user_id_from_chat(int(chat_id))
+    store = Store()
+    await store.init_schema()
+
+    result = await decline_whisper(store, token, recipient_phone=phone)
+
+    if result.status in (
+        WhisperRedeemStatus.INVALID,
+        WhisperRedeemStatus.EXPIRED,
+        WhisperRedeemStatus.ALREADY_REDEEMED,
+    ):
+        if callback_id:
+            await answer_callback_query(
+                callback_id,
+                text="Couldn't update that whisper.",
+                show_alert=True,
+            )
+        await _send_telegram_formatted(
+            int(chat_id),
+            whisper_redeem_error_message(result.status),
+        )
+        return
+
+    if callback_id:
+        await answer_callback_query(callback_id, text="Okay, skipped.")
+
+    if message_id is not None:
+        try:
+            await edit_message_reply_markup(int(chat_id), int(message_id))
+        except Exception:
+            logger.debug(
+                "whisper decline keyboard cleanup failed chat_id=%s message_id=%s",
                 chat_id,
                 message_id,
                 exc_info=True,
@@ -418,7 +480,11 @@ async def _handle_callback_query(callback: dict[str, Any]) -> None:
     chat_id = chat.get("id")
 
     from app.photo_import_telegram import parse_photo_import_callback
-    from app.whisper_redeem import parse_whisper_tbr_callback
+    from app.whisper_redeem import (
+        parse_whisper_mem_no_callback,
+        parse_whisper_mem_yes_callback,
+        parse_whisper_tbr_callback,
+    )
 
     photo_action = parse_photo_import_callback(data)
     if photo_action:
@@ -438,6 +504,26 @@ async def _handle_callback_query(callback: dict[str, Any]) -> None:
             await _handle_whisper_tbr_callback(callback, token)
         except Exception:
             logger.exception("Telegram whisper TBR callback failed chat_id=%s", chat_id)
+            if callback_id:
+                await answer_callback_query(callback_id, text="Something went wrong.", show_alert=True)
+        return
+
+    token = parse_whisper_mem_yes_callback(data)
+    if token:
+        try:
+            await _handle_whisper_mem_yes_callback(callback, token)
+        except Exception:
+            logger.exception("Telegram whisper mem-yes callback failed chat_id=%s", chat_id)
+            if callback_id:
+                await answer_callback_query(callback_id, text="Something went wrong.", show_alert=True)
+        return
+
+    token = parse_whisper_mem_no_callback(data)
+    if token:
+        try:
+            await _handle_whisper_mem_no_callback(callback, token)
+        except Exception:
+            logger.exception("Telegram whisper mem-no callback failed chat_id=%s", chat_id)
             if callback_id:
                 await answer_callback_query(callback_id, text="Something went wrong.", show_alert=True)
         return

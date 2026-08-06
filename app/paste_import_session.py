@@ -163,6 +163,7 @@ def import_expects_want_continuation(
         _looks_like_prose_intro,
         _section_header_kind,
         looks_like_paste_chunk_start,
+        looks_like_provenance_one_liner,
     )
 
     if paste_continuation or not isinstance(combined, CombinedImportResult):
@@ -173,6 +174,9 @@ def import_expects_want_continuation(
         return False
     text = (user_msg or "").strip()
     if not text:
+        return False
+    # Annotated single captures are complete — do not open a 90s want window.
+    if looks_like_provenance_one_liner(text):
         return False
     if looks_like_paste_chunk_start(text):
         return True

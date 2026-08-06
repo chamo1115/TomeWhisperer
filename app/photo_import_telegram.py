@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from app.onboarding import format_import_confirmation
+from app.onboarding import import_confirmation_follow_up
 from app.pending_photo_import import (
     clear_pending_photo_import,
     get_pending_photo_import,
@@ -313,6 +313,7 @@ def format_photo_import_preview_message(preview: PhotoImportPreview) -> str:
 
 
 def format_photo_import_apply_reply(result: Any) -> str:
+    """Confirm photo import in Reading Memory language (M1.91 Phase B)."""
     if getattr(result, "error", None) and result.error not in {None, "confirm_required"}:
         return (
             "Something went wrong saving those books — please try sending the photo again."
@@ -323,18 +324,52 @@ def format_photo_import_apply_reply(result: Any) -> str:
     added = list(getattr(result, "added", None) or [])
     custom = list(getattr(result, "custom_added", None) or [])
     target = getattr(result, "target", "want") or "want"
-
+    reason_note = (getattr(result, "reason_note", None) or "").strip() or None
     skipped_titles = already + already_read
-    return format_import_confirmation(
-        count=len(added),
-        list_type=target,
-        parsed_count=getattr(result, "selected_count", None),
-        skipped_count=len(skipped_titles),
-        custom_count=len(custom),
-        custom_titles=custom[:5],
-        skipped_titles=skipped_titles[:8],
-        include_follow_up=True,
-    ) + (
+    bucket = "want list" if target == "want" else "read list"
+
+    lines: list[str] = []
+    if added:
+        noun = "book" if len(added) == 1 else "books"
+        lines.append(f"Added {len(added)} {noun} to Reading Memory ({bucket}).")
+        if custom:
+            c_noun = "title" if len(custom) == 1 else "titles"
+            sample = ", ".join(custom[:5])
+            lines.append(
+                f"Saved {len(custom)} custom {c_noun} not in the catalog"
+                + (f" ({sample})." if sample else ".")
+            )
+        if reason_note:
+            lines.append(f"Why: {reason_note}")
+    elif skipped_titles:
+        noun = "title" if len(skipped_titles) == 1 else "titles"
+        names = ", ".join(skipped_titles[:8])
+        if reason_note:
+            # D7-aligned: already-saved photo re-confirm with a reason.
+            lines.append(
+                f"All selected {noun} were already in Reading Memory"
+                + (f" (skipped: {names})." if names else ".")
+            )
+            lines.append(f"Only saved personal notes — Why: {reason_note}")
+        else:
+            lines.append(
+                f"All selected {noun} were already in Reading Memory"
+                + (f" (skipped: {names})." if names else ".")
+            )
+    else:
+        lines.append("No new books were added to Reading Memory.")
+
+    if skipped_titles and added:
+        names = ", ".join(skipped_titles[:8])
+        lines.append(
+            f"Skipped {len(skipped_titles)} already saved"
+            + (f" ({names})." if names else ".")
+        )
+
+    body = "\n".join(lines)
+    show_menu = bool(added) or bool(reason_note)
+    follow = f"\n\n{import_confirmation_follow_up()}" if show_menu else ""
+    unsure = (
         f"\n\n_(Left {len(skipped)} unsure title(s) out — reply with numbers "
         f"like `1, 4` or tap Import all if you want those too.)_"
         if skipped and added
@@ -344,6 +379,7 @@ def format_photo_import_apply_reply(result: Any) -> str:
             else ""
         )
     )
+    return body + follow + unsure
 
 
 async def download_message_image(

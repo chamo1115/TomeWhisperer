@@ -13,10 +13,12 @@ from app.pending_photo_import import (
     set_pending_photo_import,
 )
 from app.photo_import_preview import PhotoImportPreview, PhotoImportPreviewRow
+from app.photo_import_apply import PhotoImportApplyResult
 from app.photo_import_telegram import (
     apply_pending_photo_import_action,
     extract_image_file_id,
     extract_photo_message,
+    format_photo_import_apply_reply,
     format_photo_import_preview_message,
     looks_like_photo_import_reply,
     parse_photo_import_callback,
@@ -151,6 +153,20 @@ def test_preview_copy_and_keyboard():
     assert photo_import_callback_data("skip") in flat
 
 
+def test_apply_reply_uses_reading_memory_language():
+    result = PhotoImportApplyResult(
+        confirmed=True,
+        target="want",
+        added=["The Martian"],
+        selected_count=1,
+        reason_note="via BookTok — loved the vibe",
+        source_type="screenshot",
+    )
+    text = format_photo_import_apply_reply(result)
+    assert "Added 1 book to Reading Memory" in text
+    assert "Why: via BookTok" in text
+
+
 @pytest.mark.asyncio
 async def test_pick_specific_row_indices(test_store, tmp_path: Path):
     phone = "tg:pick1"
@@ -180,7 +196,7 @@ async def test_pick_specific_row_indices(test_store, tmp_path: Path):
     assert "The Martian" in titles
     assert "Dune" in titles
     assert not any("Junk" in t for t in titles)
-    assert "Added" in reply or "want" in reply.lower()
+    assert "Reading Memory" in reply
 
 
 @pytest.mark.asyncio
@@ -222,7 +238,7 @@ async def test_confirm_import_writes_want(test_store, tmp_path: Path):
         test_store, phone, "import", uploads_root=tmp_path / "uploads"
     )
     assert cleared is True
-    assert "Added" in reply or "want" in reply.lower()
+    assert "Reading Memory" in reply
     wants = await test_store.get_want_list(phone)
     assert any(w["title"] == "The Martian" for w in wants)
     events = await test_store.get_reading_events(phone)

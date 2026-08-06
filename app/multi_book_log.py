@@ -21,6 +21,7 @@ from app.read_log import (
 )
 from app.list_sync import BatchReadOutcome
 from app.list_match_utils import title_matches_query
+from app.provenance import provenance_event_metadata, provenance_from_paste
 from app.reading_events import ReadSource, append_read_event
 from app.store import Store
 from app.title_list_parse import clean_title_fragment, split_title_segments, looks_like_read_sentiment_fragment
@@ -154,6 +155,8 @@ class BatchReadEntry:
     fragment: str
     read_note: str | None = None
     rating: int | None = None
+    recommender: str | None = None
+    provenance_source: str | None = None
 
 
 @dataclass
@@ -172,6 +175,25 @@ class BatchLogResult:
             removed_from_want=self.removed_from_want,
             already_on_read=self.already_on_list,
         )
+
+
+def _read_entry_metadata(
+    item: BatchReadEntry,
+    *,
+    source: ReadSource,
+    import_batch_id: str | None,
+) -> dict[str, Any] | None:
+    if source != "import":
+        return None
+    prov = provenance_from_paste(
+        recommender=item.recommender,
+        provenance_source=item.provenance_source,
+        note=item.read_note,
+    )
+    return provenance_event_metadata(
+        prov,
+        extra={"import_batch_id": import_batch_id} if import_batch_id else None,
+    )
 
 
 async def batch_log_reads(
@@ -216,13 +238,90 @@ async def batch_log_reads(
         rating = item.rating if item.rating is not None else default_rating
         title, author = parse_title_author(fragment)
         search_title = title or fragment
+        meta = _read_entry_metadata(
+            item, source=source, import_batch_id=import_batch_id
+        )
         if _already_on_read(search_title):
-            _mark_already(search_title)
+            matched_read = next(
+                (
+                    b
+                    for b in read_books
+                    if title_matches_query(search_title, b.get("title") or "")
+                ),
+                None,
+            )
+            display = (
+                (matched_read.get("title") if matched_read else None) or search_title
+            ).strip()
+            _mark_already(display)
+            if meta or (read_note and read_note.strip()):
+                # Prefer the matched list row so notes land on the real title.
+                matched_id = matched_read.get("id") if matched_read else None
+                if matched_id is not None:
+                    await store.merge_read_note(
+                        phone, read_note, book_id=int(matched_id)
+                    )
+                    await append_read_event(
+                        store,
+                        phone,
+                        source=source,
+                        book_id=int(matched_id),
+                        read_note=read_note,
+                        rating=rating,
+                        import_batch_id=import_batch_id,
+                        metadata=meta,
+                    )
+                else:
+                    matched_title = display
+                    await store.merge_read_note(
+                        phone, read_note, custom_title=matched_title
+                    )
+                    await append_read_event(
+                        store,
+                        phone,
+                        source=source,
+                        custom_title=matched_title,
+                        custom_author=author
+                        or (matched_read.get("author") if matched_read else None),
+                        read_note=read_note,
+                        rating=rating,
+                        import_batch_id=import_batch_id,
+                        metadata=meta,
+                    )
+                if read_note and read_note.strip():
+                    result.notes_saved += 1
             continue
         book = await resolve_import_catalog_match(store, search_title, author)
         if book is None:
             if await store.has_read_title(phone, search_title):
-                _mark_already(search_title)
+                matched_custom = await store.find_matching_custom_read(
+                    phone, search_title
+                )
+                matched_title = (
+                    (matched_custom.get("title") if matched_custom else None)
+                    or search_title
+                ).strip()
+                _mark_already(matched_title)
+                if meta or (read_note and read_note.strip()):
+                    await store.merge_read_note(
+                        phone, read_note, custom_title=matched_title
+                    )
+                    await append_read_event(
+                        store,
+                        phone,
+                        source=source,
+                        custom_title=matched_title,
+                        custom_author=author
+                        or (
+                            matched_custom.get("author") if matched_custom else None
+                        ),
+                        read_note=read_note,
+                        rating=rating,
+                        import_batch_id=import_batch_id,
+                        metadata=meta,
+                    )
+                    if read_note and read_note.strip():
+                        result.notes_saved += 1
                 continue
             added_new = await store.add_custom_read(
                 phone, search_title, author, read_note=read_note, rating=rating
@@ -243,11 +342,28 @@ async def batch_log_reads(
                 read_note=read_note,
                 rating=rating,
                 import_batch_id=import_batch_id,
+                metadata=meta,
             )
             continue
 
         if await store.is_on_read_list(phone, book["id"]):
             result.already_on_list.append(book["title"])
+            if meta or (read_note and read_note.strip()):
+                await store.merge_read_note(
+                    phone, read_note, book_id=int(book["id"])
+                )
+                await append_read_event(
+                    store,
+                    phone,
+                    source=source,
+                    book_id=int(book["id"]),
+                    read_note=read_note,
+                    rating=rating,
+                    import_batch_id=import_batch_id,
+                    metadata=meta,
+                )
+                if read_note and read_note.strip():
+                    result.notes_saved += 1
             continue
         _added, removed_want = await store.add_to_read_list(
             phone, book["id"], rating=rating, read_note=read_note
@@ -266,6 +382,7 @@ async def batch_log_reads(
             read_note=read_note,
             rating=rating,
             import_batch_id=import_batch_id,
+            metadata=meta,
         )
     return result
 

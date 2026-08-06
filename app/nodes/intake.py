@@ -280,6 +280,36 @@ async def intake_node(state: AgentState) -> AgentState:
             "book_ids_recommended": [],
         }
 
+    # Explicit "add X to my want list" must beat LLM rec/backlog misfires (E2).
+    if looks_like_add_want_request(user_msg):
+        ordinals = parse_add_want_ordinals(user_msg)
+        titles = extract_want_titles_from_message(user_msg)
+        entities: dict[str, Any] = {}
+        if len(ordinals) >= 1:
+            entities["ordinals"] = ordinals
+            if len(ordinals) >= 2:
+                entities["multiple_books"] = True
+        elif len(titles) >= 2:
+            entities["book_titles"] = titles
+            entities["multiple_books"] = True
+        elif len(titles) == 1:
+            entities["title"] = titles[0]
+        if entities:
+            read_list = await store.get_read_list(phone)
+            want_list = await store.get_want_list_ids(phone)
+            return {
+                **state,
+                "action_plan": ["add_want"],
+                "intent": "add_want",
+                "entities": entities,
+                "read_list": read_list,
+                "want_list": want_list,
+                "candidate_books": [],
+                "llm_out": None,
+                "parse_fail": False,
+                "book_ids_recommended": [],
+            }
+
     from app.intent_utils import looks_like_add_read_request
     from app.read_log import extract_add_read_title
 

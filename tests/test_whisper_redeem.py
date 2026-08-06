@@ -9,11 +9,17 @@ import pytest
 
 from app.book_whispers import create_book_whisper, get_book_whisper_by_token
 from app.whisper_redeem import (
+    WhisperCardKind,
     WhisperRedeemStatus,
     build_whisper_redeem_view,
+    decline_whisper,
+    parse_whisper_mem_no_callback,
+    parse_whisper_mem_yes_callback,
     parse_whisper_start_token,
     parse_whisper_tbr_callback,
     redeem_whisper,
+    whisper_mem_no_callback_data,
+    whisper_mem_yes_callback_data,
     whisper_redeem_error_message,
     whisper_tbr_callback_data,
 )
@@ -35,6 +41,18 @@ def test_whisper_tbr_callback_roundtrip():
     assert parse_whisper_tbr_callback(data) == token
 
 
+def test_whisper_mem_callback_roundtrip():
+    token = "xyz789token"
+    yes = whisper_mem_yes_callback_data(token)
+    no = whisper_mem_no_callback_data(token)
+    assert yes == "whisper_mem_yes:xyz789token"
+    assert no == "whisper_mem_no:xyz789token"
+    assert parse_whisper_mem_yes_callback(yes) == token
+    assert parse_whisper_mem_no_callback(no) == token
+    assert parse_whisper_mem_yes_callback(no) is None
+    assert parse_whisper_tbr_callback(yes) is None
+
+
 @pytest.mark.asyncio
 async def test_build_whisper_redeem_view(test_store):
     row = await create_book_whisper(
@@ -48,12 +66,106 @@ async def test_build_whisper_redeem_view(test_store):
     )
     view = await build_whisper_redeem_view(test_store, row["whisper_token"])
     assert view is not None
+    assert view.card_kind == WhisperCardKind.ADD_TBR
     assert "Aurelio" in view.card_text
     assert "Hyperion" in view.card_text
     assert "Add to TBR" in view.card_text
     btn = view.reply_markup["inline_keyboard"][0][0]
     assert btn["text"] == "Add to TBR"
     assert btn["callback_data"] == whisper_tbr_callback_data(row["whisper_token"])
+
+
+@pytest.mark.asyncio
+async def test_build_whisper_redeem_view_already_on_want_perspective(test_store):
+    """E1: already on TBR → Yes/No perspective confirm, not Add to TBR."""
+    recipient = "tg:e1_want"
+    await test_store.add_custom_want(recipient, "E1 Perspective Book")
+    row = await create_book_whisper(
+        test_store,
+        sender_user_id="tg:friend-b",
+        sender_display_name="Person B",
+        sender_note="the ending wrecked me in the best way",
+        source="want_list",
+        custom_title="E1 Perspective Book",
+    )
+    view = await build_whisper_redeem_view(
+        test_store, row["whisper_token"], recipient_phone=recipient
+    )
+    assert view is not None
+    assert view.card_kind == WhisperCardKind.ADD_PERSPECTIVE
+    assert "already on your TBR" in view.card_text
+    assert "Person B" in view.card_text
+    assert "Reading Memory" in view.card_text
+    assert "Add to TBR" not in view.card_text
+    row_btns = view.reply_markup["inline_keyboard"][0]
+    assert {b["text"] for b in row_btns} == {"Yes", "No"}
+    assert any(
+        b["callback_data"] == whisper_mem_yes_callback_data(row["whisper_token"])
+        for b in row_btns
+    )
+    assert any(
+        b["callback_data"] == whisper_mem_no_callback_data(row["whisper_token"])
+        for b in row_btns
+    )
+
+
+@pytest.mark.asyncio
+async def test_decline_whisper_no_memory_writes(test_store):
+    """E1 No: mark redeemed without friend row / want changes."""
+    recipient = "tg:e1_no"
+    await test_store.add_custom_want(recipient, "E1 Decline Book")
+    row = await create_book_whisper(
+        test_store,
+        sender_user_id="tg:friend-c",
+        sender_display_name="Person C",
+        sender_note="skip this one if you already have it",
+        source="want_list",
+        custom_title="E1 Decline Book",
+    )
+    before_friends = await test_store.list_friend_recommendations(recipient)
+    result = await decline_whisper(
+        test_store, row["whisper_token"], recipient_phone=recipient
+    )
+    assert result.status == WhisperRedeemStatus.DECLINED
+    assert "won't add" in result.confirmation.lower()
+
+    loaded = await get_book_whisper_by_token(test_store, row["whisper_token"])
+    assert loaded is not None
+    assert loaded["redeemed_at"] is not None
+
+    after_friends = await test_store.list_friend_recommendations(recipient)
+    assert len(after_friends) == len(before_friends)
+
+    note = await test_store.get_want_note(
+        recipient, custom_title="E1 Decline Book"
+    )
+    assert not note
+
+
+@pytest.mark.asyncio
+async def test_redeem_yes_on_already_want_appends_friend(test_store):
+    """E1 Yes: second friend appends friend_recommendations."""
+    recipient = "tg:e1_yes"
+    await test_store.add_custom_want(recipient, "E1 Yes Book", want_note="my own note")
+    row = await create_book_whisper(
+        test_store,
+        sender_user_id="tg:friend-d",
+        sender_display_name="Person D",
+        sender_note="start with the audiobook version",
+        source="want_list",
+        custom_title="E1 Yes Book",
+    )
+    result = await redeem_whisper(
+        test_store, row["whisper_token"], recipient_phone=recipient
+    )
+    assert result.status == WhisperRedeemStatus.ALREADY_WANT
+    friends = await test_store.list_friend_recommendations(recipient)
+    assert any(
+        "start with the audiobook" in str(f.get("message") or "") for f in friends
+    )
+    note = await test_store.get_want_note(recipient, custom_title="E1 Yes Book")
+    assert note and "my own note" in note
+    assert "start with the audiobook" in note
 
 
 @pytest.mark.asyncio
@@ -77,7 +189,8 @@ async def test_redeem_whisper_adds_custom_want(test_store):
 
     assert result.status == WhisperRedeemStatus.ADDED
     assert "Hyperion" in result.confirmation
-    assert "strategize your next reads" in result.confirmation
+    assert "What would you like to do next?" in result.confirmation
+    assert "recommend from my backlog" in result.confirmation
     assert not result.welcome
     assert "Aurelio thinks" not in result.confirmation
 
@@ -122,7 +235,7 @@ async def test_redeem_whisper_already_want(test_store):
 
     result = await redeem_whisper(test_store, row["whisper_token"], recipient_phone=recipient)
     assert result.status == WhisperRedeemStatus.ALREADY_WANT
-    assert "already on your want list" in result.confirmation.lower()
+    assert "reading memory" in result.confirmation.lower()
 
 
 @pytest.mark.asyncio
@@ -216,9 +329,85 @@ async def test_telegram_whisper_tbr_callback(test_store):
     assert mock_send.call_count == 1
     bodies = [call.args[1] for call in mock_send.call_args_list]
     assert any("Foundation" in body for body in bodies)
-    assert any("strategize your next reads" in body for body in bodies)
+    assert any("What would you like to do next?" in body for body in bodies)
     assert not any("Aurelio thinks" in body for body in bodies)
 
     loaded = await get_book_whisper_by_token(test_store, row["whisper_token"])
     assert loaded is not None
     assert loaded["redeemed_by_user_id"] == recipient
+
+
+@pytest.mark.asyncio
+async def test_telegram_whisper_already_want_shows_yes_no(test_store):
+    from app.telegram_handlers import process_telegram_update
+
+    recipient_chat = 4242
+    recipient = f"tg:{recipient_chat}"
+    await test_store.add_custom_want(recipient, "Already Wanted Title")
+    row = await create_book_whisper(
+        test_store,
+        sender_user_id="tg:222",
+        sender_display_name="Sam",
+        sender_note="slow burn then pays off hard",
+        source="want_list",
+        custom_title="Already Wanted Title",
+    )
+
+    update = {
+        "update_id": 3,
+        "message": {
+            "chat": {"id": recipient_chat},
+            "from": {"id": recipient_chat, "first_name": "You"},
+            "text": f"/start whisper_{row['whisper_token']}",
+        },
+    }
+
+    with patch("app.telegram_handlers.Store", return_value=test_store):
+        with patch("app.telegram_handlers.send_message", new_callable=AsyncMock) as mock_send:
+            await process_telegram_update(update)
+
+    body = mock_send.call_args.args[1]
+    assert "already on your TBR" in body
+    assert "Sam" in body
+    markup = mock_send.call_args.kwargs["reply_markup"]["inline_keyboard"][0]
+    assert {b["text"] for b in markup} == {"Yes", "No"}
+
+
+@pytest.mark.asyncio
+async def test_telegram_whisper_mem_no_callback(test_store):
+    from app.telegram_handlers import process_telegram_update
+
+    recipient_chat = 4343
+    recipient = f"tg:{recipient_chat}"
+    await test_store.add_custom_want(recipient, "Skip Perspective Title")
+    row = await create_book_whisper(
+        test_store,
+        sender_user_id="tg:333",
+        sender_display_name="Alex",
+        sender_note="optional take you can ignore",
+        source="want_list",
+        custom_title="Skip Perspective Title",
+    )
+
+    update = {
+        "update_id": 4,
+        "callback_query": {
+            "id": "cb_no",
+            "data": whisper_mem_no_callback_data(row["whisper_token"]),
+            "message": {"chat": {"id": recipient_chat}, "message_id": 101},
+        },
+    }
+
+    with patch("app.telegram_handlers.Store", return_value=test_store):
+        with patch("app.telegram_handlers.answer_callback_query", new_callable=AsyncMock):
+            with patch("app.telegram_handlers.edit_message_reply_markup", new_callable=AsyncMock):
+                with patch(
+                    "app.telegram_handlers.send_message", new_callable=AsyncMock
+                ) as mock_send:
+                    await process_telegram_update(update)
+
+    assert any("won't add" in call.args[1].lower() for call in mock_send.call_args_list)
+    friends = await test_store.list_friend_recommendations(recipient)
+    assert not friends
+    loaded = await get_book_whisper_by_token(test_store, row["whisper_token"])
+    assert loaded is not None and loaded["redeemed_at"] is not None

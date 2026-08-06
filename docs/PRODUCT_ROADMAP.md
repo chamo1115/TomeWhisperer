@@ -5,7 +5,7 @@ Living plan for **pre-playtest / Phase 1 memory retention** work. **English.** N
 > **Post-playtest (active):** Capture friction + distribution — see **[POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md)**.  
 > Moved there: **M1.9** · **M1.68b** · **M1.7c** · **M1.7b** · **M1.7d** · **M1.696 v0.2** · **M2.6** (+ URL/screenshot/web/Chrome/iOS/WhatsApp). This file remains the archive for shipped core + frozen catalog/taste work.
 
-**Last updated:** 2026-07-26 — Playtest + survey retention signal positive. Active execution → [POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md) (**M1.9 photo ingest next**). Prior checkpoint: M1.696 4.2 ✅ · M1.7a 5.1 A+B+C ✅.
+**Last updated:** 2026-08-06 — Active execution → [POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md) (**M1.91 ✅** · **next M1.73** why-saved). Prior: M1.9 photo ✅ · M1.696 4.2 ✅ · M1.7a 5.1 ✅.
 
 ---
 

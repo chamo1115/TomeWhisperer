@@ -209,6 +209,8 @@ async def _run_import_reads(state: AgentState, store: Store) -> str | None:
                 fragment=str(row.get("fragment") or ""),
                 read_note=row.get("read_note") or row.get("want_note"),
                 rating=row.get("rating"),
+                recommender=row.get("recommender"),
+                provenance_source=row.get("provenance_source"),
             )
             for row in raw_entries
             if row.get("fragment")
@@ -238,13 +240,14 @@ async def _run_import_reads(state: AgentState, store: Store) -> str | None:
         custom_titles=result.logged_custom,
         truncated=truncated and added > 0,
         skipped_titles=result.already_on_list or None,
-        include_follow_up=not expects_want,
+        # D5: always share the same menu family (want + read).
+        include_follow_up=True,
     )
     if expects_want:
-        text += (
-            "\n\nPaste your **want-to-read** section when ready — "
-            "I'll add those next (within ~90 seconds)."
-        )
+        # D6: keep 90s link only for true split sessions; menu already attached.
+        from app.onboarding import import_split_want_nudge
+
+        text += "\n\n" + import_split_want_nudge()
     text += _import_uncertain_suffix(entities)
     await _persist_uncertain_imports(store, state["phone"], entities)
     if expects_want:
@@ -275,6 +278,8 @@ async def _run_import_wants(state: AgentState, store: Store) -> str | None:
             BatchWantEntry(
                 fragment=str(row.get("fragment") or ""),
                 want_note=row.get("want_note") or row.get("read_note"),
+                recommender=row.get("recommender"),
+                provenance_source=row.get("provenance_source"),
             )
             for row in raw_entries
             if row.get("fragment")
@@ -290,20 +295,37 @@ async def _run_import_wants(state: AgentState, store: Store) -> str | None:
     )
     added = len(result.added)
     parsed_count = len(entries) if entries else len(titles)
-    skipped_count = len(result.already_on_list) + len(result.already_read)
-    skipped_titles = result.already_on_list + result.already_read
-    text = render_welcome(
-        "after_import",
-        count=added,
-        list_type="want",
-        parsed_count=parsed_count,
-        skipped_count=skipped_count,
-        notes_count=result.notes_saved,
-        custom_count=len(result.logged_custom) if added > 0 else 0,
-        custom_titles=result.logged_custom if added > 0 else None,
-        truncated=truncated and added > 0,
-        skipped_titles=skipped_titles or None,
-    )
+    # Already-read titles get their own explicit lines (not "want list skipped").
+    skipped_count = len(result.already_on_list)
+    already_lines: list[str] = []
+    if result.already_read:
+        from app.want_list_log import format_already_read_on_want_lines
+
+        already_lines = format_already_read_on_want_lines(
+            result.already_read,
+            notes_kept=result.already_read_notes_kept,
+        )
+
+    if added == 0 and skipped_count == 0 and already_lines:
+        text = "\n".join(already_lines)
+        text += "\n\n" + import_confirmation_follow_up()
+    else:
+        text = render_welcome(
+            "after_import",
+            count=added,
+            list_type="want",
+            parsed_count=parsed_count,
+            skipped_count=skipped_count,
+            notes_count=max(
+                0, int(result.notes_saved or 0) - len(result.already_read_notes_kept)
+            ),
+            custom_count=len(result.logged_custom) if added > 0 else 0,
+            custom_titles=result.logged_custom if added > 0 else None,
+            truncated=truncated and added > 0,
+            skipped_titles=result.already_on_list or None,
+        )
+        if already_lines:
+            text = f"{text}\n" + "\n".join(already_lines) if text else "\n".join(already_lines)
     text += _import_uncertain_suffix(entities)
     await _persist_uncertain_imports(store, state["phone"], entities)
     await clear_pending_import_continuation(store, state["phone"])
@@ -333,6 +355,8 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
             fragment=str(row.get("fragment") or ""),
             read_note=row.get("read_note") or row.get("want_note"),
             rating=row.get("rating"),
+            recommender=row.get("recommender"),
+            provenance_source=row.get("provenance_source"),
         )
         for row in read_raw
         if row.get("fragment")
@@ -341,6 +365,8 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
         BatchWantEntry(
             fragment=str(row.get("fragment") or ""),
             want_note=row.get("want_note") or row.get("read_note"),
+            recommender=row.get("recommender"),
+            provenance_source=row.get("provenance_source"),
         )
         for row in want_raw
         if row.get("fragment")
@@ -349,6 +375,7 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
     parts: list[str] = []
     read_added = 0
     want_added = 0
+    notes_saved = 0
 
     if read_entries:
         read_result = await batch_log_reads(
@@ -359,6 +386,7 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
             source="import",
         )
         read_added = len(read_result.logged_catalog) + len(read_result.logged_custom)
+        notes_saved += int(read_result.notes_saved or 0)
         if read_added > 0 or read_result.already_on_list:
             read_text = render_welcome(
                 "after_import",
@@ -384,28 +412,47 @@ async def _run_import_both(state: AgentState, store: Store) -> str | None:
             source="import",
         )
         want_added = len(want_result.added)
+        notes_saved += int(want_result.notes_saved or 0)
         if want_added > 0 or want_result.already_on_list or want_result.already_read:
-            skipped_titles = want_result.already_on_list + want_result.already_read
+            want_notes = max(
+                0,
+                int(want_result.notes_saved or 0)
+                - len(want_result.already_read_notes_kept),
+            )
             want_text = render_welcome(
                 "after_import",
                 count=want_added,
                 list_type="want",
                 parsed_count=len(want_entries),
-                skipped_count=len(want_result.already_on_list) + len(want_result.already_read),
-                notes_count=want_result.notes_saved,
+                skipped_count=len(want_result.already_on_list),
+                notes_count=want_notes,
                 custom_count=len(want_result.logged_custom) if want_added > 0 else 0,
                 custom_titles=want_result.logged_custom if want_added > 0 else None,
                 truncated=truncated and want_added > 0,
-                skipped_titles=skipped_titles or None,
+                skipped_titles=want_result.already_on_list or None,
                 include_follow_up=False,
             )
+            if want_result.already_read:
+                from app.want_list_log import format_already_read_on_want_lines
+
+                already_lines = format_already_read_on_want_lines(
+                    want_result.already_read,
+                    notes_kept=want_result.already_read_notes_kept,
+                )
+                if already_lines:
+                    want_text = (
+                        f"{want_text}\n" + "\n".join(already_lines)
+                        if want_text
+                        else "\n".join(already_lines)
+                    )
             parts.append(want_text)
 
     if not parts:
         return _emit(_stream(state), "Those books are already on your lists.")
 
     reply = "\n\n".join(parts)
-    if read_added > 0 or want_added > 0:
+    # D5/D7: shared menu after adds or note-only saves.
+    if read_added > 0 or want_added > 0 or notes_saved > 0:
         reply += "\n\n" + import_confirmation_follow_up()
     reply += _import_uncertain_suffix(entities)
     await _persist_uncertain_imports(store, state["phone"], entities)
@@ -928,11 +975,16 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
                     f"*{title}* is already on your want list.",
                 )
             if result.already_read:
+                from app.want_list_log import format_already_read_on_want_line
+
                 title = result.already_read[0]
+                note_kept = title in result.already_read_notes_kept or any(
+                    t.casefold() == title.casefold()
+                    for t in result.already_read_notes_kept
+                )
                 return _emit(
                     _stream(state),
-                    f"*{title}* is already on your read list — "
-                    "no need to save it to your want list.",
+                    format_already_read_on_want_line(title, note_kept=note_kept),
                 )
 
     ordinal = entities.get("ordinal")
@@ -999,6 +1051,13 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
         elif matches and len(matches) == 1:
             book_id = matches[0]["id"]
         elif title:
+            if await store.has_read_title(phone, title):
+                from app.want_list_log import format_already_read_on_want_line
+
+                return _emit(
+                    _stream(state),
+                    format_already_read_on_want_line(str(title), note_kept=False),
+                )
             if await store.has_want_title(phone, title):
                 return _emit(
                     _stream(state),
@@ -1019,10 +1078,11 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
         if book:
             status = await store.add_to_want_list(phone, book["id"])
             if status == "on_read_list":
+                from app.want_list_log import format_already_read_on_want_line
+
                 return _emit(
                     _stream(state),
-                    f"*{book['title']}* is already on your read list — "
-                    "no need to save it to your want list.",
+                    format_already_read_on_want_line(book["title"], note_kept=False),
                 )
             if status == "already_want":
                 return _emit(

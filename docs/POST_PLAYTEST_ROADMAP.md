@@ -2,7 +2,7 @@
 
 Living plan for **after M1.7 playtest + survey round 2+ (~40 responses)**. Companion to [PRODUCT_ROADMAP.md](./PRODUCT_ROADMAP.md) (pre-playtest / Phase 1 memory retention). **English.**
 
-**Last updated:** 2026-07-31 — Resequenced around **open moments** (Capture → Why → People → Finish → Read Next → Find → Import). **M1.9 photo/screenshot ingest ✅** (Telegram path + locked gold pack). Next: **unified provenance + Why is this here?**
+**Last updated:** 2026-08-06 — **M1.9 ✅**. **M1.91 ✅** (A–E; B4 deferred). **Next: M1.73** (multi-source why-saved).
 
 **Moved from pre-playtest roadmap:** M1.9 · M1.68b · M1.7c · M1.7b · M1.7d · M1.696 v0.2 · M2.6 (and related capture/UI ideas). Specs below are authoritative; old doc keeps stubs only.
 
@@ -95,6 +95,9 @@ Don’t think in feature checklists. Think in **moments when someone reaches for
 | PP13 | **WhatsApp last among chat surfaces** | Link → web first; Business API later. |
 | PP14 | **Sequence: provenance → query → finish → Read Next → import/distribution** | Do not build CSV/web/Chrome before Why / Read Next are trustworthy. |
 | PP15 | **Photo quality via locked gold pack** | Hi-res + **Telegram-compressed** fixtures; never loosen old thresholds to pass new cases. |
+| PP16 | **Provenance contract** | `source_person` optional (`null` = self/unknown — **never** fake `"myself"`). `source_label` for BookTok/Lex/bookstore. Same book + new recommender → **append** event / friend row, never overwrite. Multi-source / “everyone recommends” queries = **M1.72 / M1.73**, not M1.91 UI. |
+| PP17 | **Capture time ≠ reading session** | `captured_at` / `added_at` = when saved to memory. **Started / finished / currently reading** = **M1.71** (sessions). Mid-read quotes/thoughts = later “while reading” layer — not M1.91. |
+| PP18 | **Whisper already-on-TBR = confirm perspective, not re-Add to TBR** | **Option B (locked 2026-08-05):** On redeem, if the book is already on the recipient’s want list, do **not** pitch “Add to TBR”. Show Person + note + copy that the title is already on TBR, and ask to add **this friend’s perspective** to Reading Memory (**Yes / No**). Writes still go to separate `friend_recommendations` + `reading_events` (source of truth for “Person A/B said…”). Do **not** silent-auto-write on link open (Option A rejected for v1). Spec → **M1.91.E1**. Multi-source *answers* remain **M1.73**. |
 
 ### Explicitly do **not** build yet (beta)
 
@@ -130,8 +133,8 @@ Don’t think in feature checklists. Think in **moments when someone reaches for
 ✅ M1.68 paste · ✅ M1.7a memory-first · ✅ M1.696 whisper · ✅ M1.69 find_book
 ✅ M1.7 playtest/surveys · ✅ M1.9 photo + screenshot ingest (+ Telegram gold pack)
 
-→ M1.91  Unified capture provenance              ← **NEXT**
-→ M1.73  Why is this here? (memory query harden)
+→ M1.91  Unified capture provenance              ← **✅ DONE** (A–E; B4 deferred → later)
+→ M1.73  Why is this here? (memory query harden) ← **NEXT**
 → M1.74  Telegram book detail card
 → M1.72  Friend & source recall                  (pulled earlier)
 → M1.71  Post-finish reflection (+ light sessions)
@@ -167,7 +170,7 @@ Don’t think in feature checklists. Think in **moments when someone reaches for
 | Milestone | Status | Build vs modify | User sees | Exit criteria |
 |-----------|--------|-----------------|-----------|---------------|
 | **M1.9 — Photo + screenshot ingest** | ✅ **Done** | Have | Scan shelf / cover / screenshot → confirm → want | Locked gold pack green; confirm; no auto-rec |
-| **M1.91 — Unified provenance** | **Next** | **Modify** writers | Every add stores why / who / source / when | Photo, paste, whisper same shape; WHY answerable |
+| **M1.91 — Unified provenance** | ✅ **Done** (B4 deferred) | **Modify** writers | Every add stores why / who / source / when | A–E + E3 Anathem playtest; photo Why-prompt = B4 later |
 | **M1.73 — Why is this here?** | Planned | **Modify** discuss/memory_query | `why did I save…?` cites memory | Fail closed if no evidence when data exists |
 | **M1.74 — Book detail (Telegram)** | Planned | **Build** thin | One book: status, WHY, notes, find | No full web app required |
 | **M1.72 — Friend & source recall** | Planned | **Modify** (+ light Build for source_label) | Everything Peter / Lex / BookTok recommended | Lists only stored provenance |
@@ -206,20 +209,20 @@ Don’t think in feature checklists. Think in **moments when someone reaches for
 | — | Photo ingest (shelf / cover / rec photo) | M1.9 Phase 1 | [x] |
 | — | Screenshot ingest (same pipeline) | M1.9 Phase 2 | [x] |
 | — | Telegram confirm + number-pick + gold pack | M1.9 D/E | [x] |
-| **1** | **Unified provenance on all captures** | **M1.91** | [ ] |
-| **2** | **Why / who / what-I-thought query harden** | **M1.73** | [ ] |
-| **3** | Telegram book detail card | M1.74 | [ ] |
-| **4** | Friend & source recall | M1.72 | [ ] |
-| **5** | Post-finish reflection default | M1.71 | [ ] |
-| **6** | Read Next + citation hard requirement | M1.8 | [ ] |
-| **7** | Find links on detail / after pick | M1.69b | [ ] |
-| 8 | Goodreads CSV | M1.68b | [ ] |
-| 9 | URL ingest | M1.92 | [ ] |
-| 10 | Web capture + group notes | M1.93 | [ ] |
-| 11 | Lazy catalog enrichment | M1.7c | [ ] |
+| **1** | **Why / who / what-I-thought query harden** | **M1.73** | [ ] |
+| **2** | Telegram book detail card | M1.74 | [ ] |
+| **3** | Friend & source recall | M1.72 | [ ] |
+| **4** | Post-finish reflection default | M1.71 | [ ] |
+| **5** | Read Next + citation hard requirement | M1.8 | [ ] |
+| **6** | Find links on detail / after pick | M1.69b | [ ] |
+| 7 | Goodreads CSV | M1.68b | [ ] |
+| 8 | URL ingest | M1.92 | [ ] |
+| 9 | Web capture + group notes (+ optional photo B4) | M1.93 | [ ] |
+| 10 | Lazy catalog enrichment | M1.7c | [ ] |
 | — | Chrome / iOS / dashboard / timeline / nudges / WhatsApp | Later | [ ] |
+| — | ~~Unified provenance on all captures~~ | ~~M1.91~~ | [x] |
 
-**Rule:** Do not start **M1.68b / M1.92 / M1.93** until M1.91 + M1.73 (+ ideally M1.8) work on a demo user. Do not start Chrome/iOS until web capture API exists and people use capture weekly.
+**Rule:** Do not start **M1.68b / M1.92 / M1.93** until **M1.73** (+ ideally M1.8) work on a demo user. Do not start Chrome/iOS until web capture API exists and people use capture weekly.
 
 ---
 
@@ -230,7 +233,12 @@ Don’t think in feature checklists. Think in **moments when someone reaches for
 - [x] **M1.9 Phase 1** — Photo ingest API + Telegram photo handler
 - [x] **M1.9 Phase 2** — Screenshot ingest (chrome / grid / Audible polish)
 - [x] **M1.9** — Locked gold pack (`verify_photo_ingest_gold.py --locked`) incl. Telegram twins
-- [ ] **M1.91** — Unified provenance (`source_type`, person, label, reason, `captured_at`) on photo / paste / whisper
+- [x] **M1.91** — Unified provenance (`source_type`, person, label, reason, `captured_at`) on photo / paste / whisper  
+  - [x] Phase A — shared contract (`app/provenance.py` + `tests/test_provenance.py`)  
+  - [x] Phase B — photo writer + “Reading Memory” confirm (**B4** Why-prompt deferred)  
+  - [x] Phase C — paste + whisper alignment + append-on-re-save (+ C5 annotated one-liners)  
+  - [x] Phase D — demo + regression + confirm UX (D5–D9) + human TG sign-off  
+  - [x] Phase E — already-on-TBR Yes/No perspective confirm (**PP18**) + E3 Anathem playtest  
 
 ### Phase B — Memory becomes useful (beta core)
 
@@ -316,43 +324,170 @@ User sends photo / screenshot
 - [x] Telegram path live (confirm + number-pick)
 - [x] Locked gold pack including `screenshot_06_telegram` / `screenshot_11_telegram`
 - [x] No automatic catalog recommendation in same turn
-- [ ] Provenance richness on photo import → **M1.91**
+- [x] Provenance richness on photo import (writer) → **M1.91 Phase B** (paste/whisper still Phase C)
 
 ---
 
-## M1.91 — Unified capture provenance ⚡ **NEXT**
+## M1.91 — Unified capture provenance ✅ **DONE** (B4 deferred)
 
-**Build vs modify:** **Modify** existing writers (photo apply, paste import, whisper redeem, `reading_events`, want/read notes).
+> ### ✅ Closed 2026-08-06
+>
+> **Phases A–E complete.** E3 Anathem multi-friend playtest passed (Maya/Jordan/Priya).  
+> **Deferred:** photo post-import “Why save?” (**B4**).  
+> **Next milestone:** **M1.73** — multi-source why-saved / cite every friend.
+>
+> Regression: [POST_PLAYTEST_REGRESSION.md](../tests/POST_PLAYTEST_REGRESSION.md) (PP-CAP / PP-PROV / PP-WHISPER / Suite PP-C).
 
-**Problem:** Capture exists, but photo/paste often omit **who / source / reason / when** in a consistent shape — so WHY queries cannot be magical.
+**Build vs modify:** **Modify** existing writers (photo apply, paste import, whisper redeem, `reading_events`, want/read notes). Prefer **no new list columns in v1** — put structured keys on `reading_events.metadata_json` + keep human `want_note` / `read_note` for discuss.
 
-**Goal:** Every capture path writes the same memory object:
+**User moment facilitated**
 
-| Field | Examples |
-|-------|----------|
-| `source_type` | photo · screenshot · paste · whisper · url · csv |
-| `source_person` | Ryan, Peter, … |
-| `source_label` | BookTok, Lex Fridman, podcast name, bookstore |
-| `reason` / note | “Said it changed how he thinks about startups” |
-| `captured_at` | event timestamp |
+> **“I found something worth remembering — and I don’t want to lose *why*.”**  
+> Capture (photo / paste / whisper) stops being “title landed in a list” and becomes “this is in my Reading Memory *because…*”.
 
-**Stories:** 1 (found a book), 2 (whisper), 5–8 (why / who / context).
+**Biggest UX addition**
+
+> After import / redeem, the bot confirms in **memory language** and (when known) shows the reason line — so the user *feels* the memory was kept, not just a catalog row. This is the write-side foundation for M1.73 “Why is this here?” (read-side).
+
+**Status in code (2026-08-02)**
+
+| Path | What persists | Gap |
+|------|---------------|-----|
+| Photo | ✅ Notes when reason/label/person supplied; per-title + batch events carry `source_type=photo\|screenshot`; TG copy = Reading Memory; re-save with note appends | No TG “Why save these?” prompt yet (B4) |
+| Paste | ✅ Multiline + structured person/label; re-import merges; **C5** annotated one-liners → import writers | Confirm-copy polish → Phase D |
+| Whisper | ✅ `source_type=whisper`; Reading Memory; already-want appends; **E1** already-on-TBR → Yes/No perspective confirm | Multi-source *answers* → **M1.73**; photo reason UI → **B4** |
+
+**Goal:** Every capture path writes the same logical memory object:
+
+| Field | Examples | v1 storage |
+|-------|----------|------------|
+| `source_type` | photo · screenshot · paste · whisper · url · csv | event `metadata_json` |
+| `source_person` | Ryan, Peter, … — **optional; `null` = self/unknown** | metadata (+ `friend_recommendations` for whispers) |
+| `source_label` | BookTok, Lex, podcast, bookstore | metadata |
+| `reason` | “Said it changed how he thinks about startups” | `want_note` / `read_note` / `event_text` |
+| `captured_at` | when **saved to memory** (not started/finished reading) | `added_at` / event `created_at` (already exist) |
+
+**Locked contract (2026-08-01)**
+
+| Rule | Detail |
+|------|--------|
+| No `"myself"` | Self-discovery → `source_person=null` + `source_label` (e.g. BookTok). Implied self. |
+| One book, many sources | One want/read row; each new person/label → **append** `reading_events` (+ friend row if whisper). Never clobber prior reason. |
+| “Everyone recommends X” | **Query** over distinct people/labels (M1.72 / Read Next signal) — M1.91 only ensures append-only writes. |
+| Roll-up note | Optional later: `want_note` one-liner (“Ryan, Anna, + BookTok”); v1 may keep latest or first human reason + full history in events. |
+| Friend voices | **Source of truth** = `friend_recommendations` + `recommended_by_friend` events (one row/event per person). Merged `want_note` is denormalized convenience only — **M1.73** synthesizes “Person A said…, Person B said…” from the separate store, not by parsing the blob. |
+
+**Stories:** 1 (found a book), 2 (whisper), foundation for 5–8 (why / who / context).
+
+### Implementation phases (quality gates)
+
+Execute in order. Do not start M1.73 until **Phase E (E1)** ships (so second+ whispers are capturable with the right CTA) and Phase D human sign-off is acceptable.
+
+#### Phase A — Shared provenance contract
 
 | Sub | Item | Status |
 |-----|------|--------|
-| M1.91.1 | Define canonical provenance helpers (shared module) | [ ] |
-| M1.91.2 | Photo import: attach source_type + optional note/person | [ ] |
-| M1.91.3 | Paste import: map friend/via lines → provenance | [ ] |
-| M1.91.4 | Whisper redeem: already strong — align field names | [ ] |
-| M1.91.5 | Confirm UX copy: “Added to Reading Memory” (+ why line when present) | [ ] |
-| M1.91.6 | Regression: PP-MEM / capture cases in post-playtest catalog | [ ] |
+| M1.91.A1 | Add `app/provenance.py`: normalize → `{source_type, source_person\|null, source_label, reason}` | [x] |
+| M1.91.A2 | Helpers: `format_reason_note(...)` + `provenance_event_metadata(...)`; reject / normalize fake `"myself"` → null | [x] |
+| M1.91.A3 | Unit tests: self+BookTok (null person); whisper person; paste recommender; **second source appends** (`tests/test_provenance.py`) | [x] |
+
+**Exit A:** ✅ Pure functions + tests; no writer wiring yet. → **Phase B** next.
+
+#### Phase B — Photo writer (largest gap)
+
+| Sub | Item | Status |
+|-----|------|--------|
+| M1.91.B1 | `photo_import_apply`: pass note into `add_to_want_list` / `add_custom_want` / read equivalents when provided | [x] |
+| M1.91.B2 | Per-title events: `source_type=photo\|screenshot`, image path / batch id in metadata (not only batch event) | [x] |
+| M1.91.B3 | Telegram confirm copy: “Added to Reading Memory” (optional group-note later) | [x] |
+| M1.91.B4 | Optional v1: after import, ask one line “Why save these?” → same note on selected rows (thin; full group-note UI stays M1.93) | [ ] deferred — apply accepts `reason=` today; Telegram prompt UI later |
+
+**Exit B (code):** ✅ Photo import writes notes when reason/label/person supplied; per-title + batch events carry `source_type`.  
+**Exit B (human):** ⏸ **Test / sign-off pending** (see Resume box above) → then **Phase C**.
+
+**Key files (Phase B):** `app/provenance.py` · `app/photo_import_apply.py` · `app/photo_import_telegram.py` · `app/photo_import_preview.py` (`screenshot_kind`) · `app/reading_events.py` · `tests/test_photo_import_apply.py` · `tests/test_photo_import_telegram.py` · `scripts/smoke_photo_import_apply.py`
+
+#### Phase C — Paste + whisper alignment
+
+| Sub | Item | Status |
+|-----|------|--------|
+| M1.91.C1 | Paste: keep flattened note for humans; also write `source_person` / `source_label` / `source_type=paste` into event metadata (stop dropping structured fields) | [x] |
+| M1.91.C2 | Whisper redeem: set `source_type=whisper` on events; keep `friend_recommendations` as multi-person store (already append-friendly) | [x] |
+| M1.91.C3 | Confirm / redeem copy uses same “Reading Memory” language | [x] |
+| M1.91.C4 | Re-save / second whisper for same title: **append** provenance event (and friend row); do not wipe prior `want_note` without merging | [x] |
+| M1.91.C5 | Annotated **one-liners** (`Want: X because Y…`, `Title — note`, `Bought X after hearing…`) route through import/provenance writers — not bare `add_want` / `log_read` | [x] |
+
+**Exit C (code):** ✅ Same metadata keys on photo / paste / whisper; append + note merge on re-save (multiline **and** annotated one-liners).  
+**Exit C (human):** ⏸ **Telegram retest C5** (6/11/12) → then **Phase D**.
+
+**Key files (Phase C):** `app/want_list_log.py` · `app/multi_book_log.py` · `app/paste_import.py` · `app/whisper_redeem.py` · `app/onboarding.py` · `app/store.py` (merge notes) · `tests/test_provenance_phase_c.py`
+
+#### Phase D — Demo + regression + confirm UX (quality)
+
+Playtest 2026-08-04 locked these **confirm-copy** items here (not M1.73). Writers may already be correct; Phase D makes the **user-visible** confirm path consistent. Web/detail UI later (**M1.74** / **M1.93**) helps edit notes, but does **not** replace Telegram confirm standardization.
+
+**Playtest UX lock (cases 2 / 3 / 12 — do not drop):**
+
+| Case | User pain | Phase D fix |
+|------|-----------|-------------|
+| 2 | Read paste ends with “Paste want within ~90s” instead of the want-list menu | **D5–D6** — one shared closer for want **and** read |
+| 3 | “nothing new added” hides that notes were the intent | **D7** — lead with notes-saved copy |
+| 6/11/12 | Different one-line confirms (`already on your list` / `I've saved…`) + dropped notes | **C5** writers first; **D5 + D8** confirm family + regression |
+| 12 | Too many confirm routes → high cognitive load | **D5 + D9** — standardize capture confirms; document intentional short chat paths |
+
+| Sub | Item | Status |
+|-----|------|--------|
+| M1.91.D1 | Seeded demo: photo (+ note) · paste (Recommended by X) · whisper → inspect DB notes/events | [x] `scripts/smoke_m191_provenance_demo.py` |
+| M1.91.D2 | Manual: each path answerable by raw SQL / discuss with *existing* why-saved (even before M1.73 harden) | [x] demo inspect + D2 ask in script footer |
+| M1.91.D3 | Add `PP-MEM` / capture cases to [POST_PLAYTEST_REGRESSION.md](../tests/POST_PLAYTEST_REGRESSION.md) | [x] |
+| M1.91.D4 | Photo gold pack still green (`verify_photo_ingest_gold.py --locked`) — no OCR regressions | [x] 8/8 (2026-08-04) |
+| M1.91.D5 | **Confirm UX — one family:** want + read (+ photo) use the same **Reading Memory** closer + **shared next-steps menu** (same list after both; no separate “read-only” closer) | [x] |
+| M1.91.D6 | **Drop / soften 90s nudge:** when user is **not** mid split-paste (`import_expects_want_continuation` false / stale), replace “Paste your want-to-read section within ~90 seconds” with a light anytime line (e.g. “You can paste want or read lists anytime”) **and** still show the shared menu from D5. Keep the 90s prompt only for true HAVE→WANT split sessions | [x] |
+| M1.91.D7 | **Note-only updates:** when titles already in memory and notes were saved, **lead with notes** — target copy shape: “All N titles were already in Reading Memory (want/read list) — only saved personal notes on N books”. Do **not** headline with “nothing new added (skipped…)” | [x] |
+| M1.91.D8 | Regression: annotated one-liners (C5 shapes: Circe+Lex, PHM+Anna merge, Zine+shelf) never leave bare title / null note when user supplied reason/person/label; confirms use Reading Memory family | [x] `tests/test_provenance_phase_{c,d}.py` |
+| M1.91.D9 | Spot-check: short chat `add_want` / `log_read` confirms for *unannotated* single titles stay intentional (e.g. “I've saved *X*…”); document triggers vs import family in regression pack so we don’t re-fragment | [x] |
+
+**Exit D (milestone done):**
+
+- [x] Demo: photo + whisper + paste each leave reason and/or structured provenance when context was supplied
+- [x] No capture path writes a bare title with zero provenance when user/friend supplied context (includes annotated one-liners)
+- [x] Confirm UX says **Reading Memory** with one shared menu pattern after want **and** read (D5–D6)
+- [x] Note-only re-saves are affirmatively confirmed (D7)
+- [x] Annotated one-liner regression green (D8); unannotated short-chat path documented (D9)
+- [x] **Human Telegram sign-off** (playtest matrix) — accepted 2026-08-06 for capture/confirm paths exercised; Circe mangled-note residual + photo B4 deferred (not D blockers)
+
+**Parked after M1.91 (do not pull into D):**
+
+| Item | Milestone |
+|------|-----------|
+| Why-saved cites **all** sources (friend + paste people/labels) — e.g. PHM shows Simon **and** Ryan/Anna | **M1.73** |
+| Bot says “Recommended by X / via BookTok” instead of only “personal notes” | **M1.73** (copy + retrieve) |
+| Edit note on a book in a card/text box | **M1.74** / **M1.93** |
+| Photo post-import “Why save these?” prompt (B4) | Deferred → thin later or **M1.93** |
+| Why-saved lists every friend’s quote | **M1.73** (E1 only ensures second+ whispers are *captured* with the right CTA) |
+
+#### Phase E — Whisper already-on-TBR confirm (**PP18**) + hand-off
+
+Lowest-friction place for Option B: same redeem path as **C2/C4** (`whisper_redeem` + Telegram handlers). No new tables; no M1.73 retrieve work. Do this **before** multi-whisper playtest and before relying on M1.73 demos.
+
+| Sub | Item | Status |
+|-----|------|--------|
+| M1.91.E1 | **Already-on-TBR whisper card (Option B):** On `/start whisper_*`, if title already on recipient want list → card copy: “*Title* is already on your TBR. *Person* thinks you should read it because *Y*. Add this to your Reading Memory?” Inline **Yes** / **No** (not “Add to TBR”). Yes → same append path as today’s `already_want` (friend row + events + note merge). No → no write; mark token handled / dismiss without memory. First-time (not on want) keeps **Add to TBR**. Already-read path: keep distinct copy (do not confuse with TBR). | [x] `whisper_redeem.py` + `telegram_handlers.py` (2026-08-05) |
+| M1.91.E2 | Tests: not-on-want → Add to TBR; on-want → perspective confirm; Yes appends second friend; No leaves DB unchanged (`tests/test_provenance_phase_c.py` or new `test_whisper_already_want_confirm.py`) | [x] `tests/test_whisper_redeem.py` |
+| M1.91.E3 | Manual: two deep links, same book, different senders → first Add to TBR, second Yes → inspect two `friend_recommendations` + two friend events | [x] 2026-08-06 Anathem: Maya/Jordan/Priya — 3 friend rows + 3 friend events |
+
+**Exit E:** Second+ whisper on an existing TBR title never depends on the user re-interpreting “Add to TBR”; perspective confirm works; writers still append-only.
+
+**Then hand off (out of M1.91 scope):**
+
+| Item | Notes |
+|------|-------|
+| Harden `memory_query` / prompts; **multi-source WHY** (“Person A said…, Person B said…”, “3 people agreed…”) | **M1.73** |
+| Book detail “Why is this here?” card | **M1.74** |
+
+**Out of scope for M1.91:** new recommend engine; web group-note UI; CSV/URL writers (call the helper later); new list columns; **started/finished reading** (→ M1.71); **while-reading quotes/thoughts** (→ M1.71 Phase 2 / later); “everyone recommends” UI (→ M1.72); silent auto-append on whisper link open (Option A — rejected for v1, **PP18**).
 
 **Depends on:** M1.9 ✅ · M1.68 ✅ · M1.696 ✅  
-
-**Exit criteria:**
-
-- [ ] Demo: photo + whisper + paste each answerable by “why did I save X?”
-- [ ] No capture path writes a bare title with zero provenance when user/friend supplied context
 
 ---
 
@@ -368,17 +503,20 @@ User sends photo / screenshot
 - Who recommended Thinking Fast and Slow?
 - What did I think about Dune?
 
+When **multiple** provenance events exist, list **all** (person + label + date + reason) — not only the latest note.
+
 | Sub | Item | Status |
 |-----|------|--------|
 | M1.73.1 | Harden intent routing for why / who / what-I-thought | [ ] |
 | M1.73.2 | Prompt: cite only stored provenance; fail closed | [ ] |
-| M1.73.3 | Prefer read_note / want_note / whisper reason over blurb | [ ] |
-| M1.73.4 | Onboarding / help examples for these three asks | [ ] |
-| M1.73.5 | Automated + Suite PP-B cases | [ ] |
+| M1.73.3 | Prefer read_note / want_note / whisper reason / event meta over blurb | [ ] |
+| M1.73.4 | Multi-source WHY: aggregate friend rows + provenance events | [ ] |
+| M1.73.5 | Onboarding / help examples for these three asks | [ ] |
+| M1.73.6 | Automated + Suite PP-B cases | [ ] |
 
 **Depends on:** M1.91 (provenance writers).  
 
-**Exit criteria:** Seeded demo user always gets evidence-backed answers when data exists; never invents a friend.
+**Exit criteria:** Seeded demo user always gets evidence-backed answers when data exists; never invents a friend; multi-whisper book cites every friend.
 
 ---
 
@@ -417,41 +555,73 @@ User sends photo / screenshot
 
 - Everything Peter recommended
 - Everything I saved from Lex / BookTok / that podcast
+- **Books many people/sources recommended to me** (“what is everyone recommending?”) — count distinct `source_person` / labels per title
 - (Later) friend trust % → post-beta
 
 | Sub | Item | Status |
 |-----|------|--------|
 | M1.72.1 | Harden “what did [friend] recommend?” routing + empty states | [ ] |
-| M1.72.2 | Source-label queries (BookTok, Lex, podcast) | [ ] |
-| M1.72.3 | Optional: chain display when A→B→you exists | [ ] |
-| M1.72.4 | Friend trust % / alignment | **Deferred post-beta** |
+| M1.72.2 | Source-label queries (BookTok, Lex, podcast) — person may be null | [ ] |
+| M1.72.3 | Multi-source popularity: titles with ≥2 distinct recommenders/labels | [ ] |
+| M1.72.4 | Optional: chain display when A→B→you exists | [ ] |
+| M1.72.5 | Friend trust % / alignment | **Deferred post-beta** |
 
-**Depends on:** M1.696 ✅ · M1.91  
+**Depends on:** M1.696 ✅ · M1.91 append-only provenance  
 
 **Out of scope:** Follow graph, public profiles, feed, trust %.
 
 ---
 
-## M1.71 — Post-finish reflection (+ light sessions)
+## M1.71 — Reading sessions + finish reflection
 
-**Build vs modify:** **Modify** `log_read` / note capture so reflection is the **default** after finish (not a buried optional path).
+**Build vs modify:** **Modify** `log_read` / list status / events. Distinct from M1.91 `captured_at` (when saved).
 
-**Problem:** Closing a book and forgetting kills future WHY / Read Next quality.
+**Problem:** Closing a book and forgetting kills future WHY / Read Next quality. Users also need **started / currently reading / finished** so we stop pushing a book they’re already mid-read, and can later attach mid-read memories.
 
-**Goal:** “I finished Project Hail Mary” → “What stood out?” → note stored → memory grows.
+**User moments:** “I finished X” · “I started X” · (later) “I loved this quote while reading”
+
+### Locked product decision — journey notes stay intact (2026-08-04)
+
+Surveys prioritized **reflective reading memory**. Do **not** collapse stages by copying `want_note` → `read_note` and dropping the want note.
+
+| Stage | What we keep | Query example |
+|-------|----------------|---------------|
+| **Pre-read / want** | Why I saved it (`want_note` + capture events) | “What did I expect before I read X?” |
+| **During** | While-reading quotes/thoughts (Phase 2) | “What did I note while reading X?” |
+| **Post** | Finish reflection (`read_note` / finish event) | “What stood out after I finished X?” |
+
+Status may move (want → currently reading → read), but **each stage’s notes remain queryable forever** (list fields and/or append-only `reading_events`). Book detail / M1.73 must be able to show the full arc — not a single overwritten blob.
+
+**Anti-pattern (today’s shortcut — retire in M1.71):** `promote_want_row_to_read` copying `want_note` into `read_note` then deleting the want row’s memory.
+
+### Phase 1 — Beta (do after M1.91 / with M1.8)
 
 | Sub | Item | Status |
 |-----|------|--------|
-| M1.71.1 | After `log_read` finish: always prompt for short reflection | [ ] |
-| M1.71.2 | Persist to `read_note` + `reading_events` | [ ] |
-| M1.71.3 | Light session fields (`started_at` / DNF) if cheap | [ ] |
-| M1.71.4 | Voice capture of reflection | **Deferred** (same field later) |
+| M1.71.0 | **Preserve journey notes:** status transitions must not destroy pre-read / during / post notes; dual-write events; stop want→read note overwrite as the permanent model | [ ] |
+| M1.71.1 | After finish: always prompt “What stood out?” → **post** `read_note` + event (does not erase want/during) | [ ] |
+| M1.71.2 | `started_at` / **currently reading** status (move off want or flag in-progress) | [ ] |
+| M1.71.3 | `finished_at` already partial — unify UX with start/DNF | [ ] |
+| M1.71.4 | **Read Next must exclude** currently-reading titles (and prefer not re-push them) | [ ] |
+| M1.71.5 | Voice capture of reflection | **Deferred** (same field later) |
 
-**Out of scope:** Streaks, gamification, review network.
+**Exit Phase 1:** Finish without a note is the exception; started books leave the “what should I read?” pool; reflections feed WHY / Read Next; **pre-read notes still retrievable after finish**.
 
-**Depends on:** Notes schema ✅ · feeds M1.73 / M1.8  
+### Phase 2 — While-reading memories *(later — align with memory OS, not M1.91)*
 
-**Exit criteria:** Finish without a note is the exception; reflections appear in WHY / Read Next citations.
+Mid-read capture: favorite quotes, ideas, thoughts, events tied to a **currently reading** book.
+
+| Sub | Item | Status |
+|-----|------|--------|
+| M1.71.W1 | Event type or note stream: `while_reading` / quote / thought | [ ] |
+| M1.71.W2 | Chat: “note on [title I’m reading]: …” | [ ] |
+| M1.71.W3 | Surface in WHY / refresh-me / book detail **alongside** want + post notes | [ ] |
+
+**Trigger:** After Phase 1 sessions work and users actually mark “started.” Do **not** block M1.91 or beta WHY loop.
+
+**Out of scope (all of M1.71):** Streaks, gamification, review network, Year in Review.
+
+**Depends on:** Notes schema ✅ · feeds M1.73 / M1.8 / M1.74  
 
 ---
 
@@ -469,7 +639,9 @@ User sends photo / screenshot
 | M1.8.2 | Prompt + post-check: backlog blurbs cite evidence | [ ] |
 | M1.8.3 | Sequence / mood constraints when signals exist | [ ] |
 | M1.8.4 | Surprise-me: old wants with strong WHY, low recent attention | [ ] |
-| M1.8.5 | Regression: golden “because Gina…” / forgotten want cases | [ ] |
+| M1.8.5 | Prefer / cite multi-source wants (“Ryan + Anna recommended”) when M1.91 data exists | [ ] |
+| M1.8.6 | Exclude currently-reading (M1.71) from Read Next pool | [ ] |
+| M1.8.7 | Regression: golden “because Gina…” / forgotten want cases | [ ] |
 
 **Out of scope:** New hybrid retrieve; taste pillars (M2); ranking model rewrites.
 
@@ -711,13 +883,17 @@ Discovery not the wedge. Pull only if “not in catalog” hurts discovery asks 
 
 ## Next step (start here)
 
-**Immediate: M1.91 — Unified capture provenance**
+### ▶ Direct next step (2026-08-06) — **M1.73 Why is this here?**
 
-1. Canonical provenance helper used by photo apply, paste import, whisper redeem.
-2. Confirm copy: “Added to Reading Memory.”
-3. Seed a demo user → prove M1.73 WHY answers.
-4. Then M1.73 → M1.74 → M1.72 → M1.71 → M1.8 → M1.69b.
-5. Only then CSV / URL / web.
+**M1.91 closed** (A–E; B4 deferred). Writers append multi-friend provenance; chat answers still often cite one source — harden query/retrieve/prompts in **M1.73**.
+
+**Order**
+
+1. ~~M1.9 photo~~ ✅  
+2. ~~M1.91 provenance A–E~~ ✅  
+3. **M1.73** — multi-source WHY / who / what-I-thought ← **now**  
+4. M1.74 → M1.72 → M1.71 → M1.8 → M1.69b  
+5. Then CSV / URL / web; photo B4 with richer capture UI if still needed  
 
 **Do not start next:** Chrome, iOS, WhatsApp, weekly insights, dashboard-as-home, catalog golden-query polish, Supabase migration.
 
@@ -727,13 +903,15 @@ Discovery not the wedge. Pull only if “not in catalog” hurts discovery asks 
 
 ## Handoff for new chat
 
-> **Where we are (2026-07-31):** Memory retention validated. **M1.9 photo/screenshot ingest shipped** (Telegram + locked gold pack). Active bet = **provenance → queryable memory → Read Next**, then import/distribution.
+> **Where we are (2026-08-06):** **M1.9 ✅**. **M1.91 ✅** (A–E; PP18 already-on-TBR Yes/No; E3 Anathem 3 friends stored). Photo **B4** deferred. Friend rows/events = source of truth for multi-person notes.
 >
-> **You are here:** [POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md) — **M1.91 Unified provenance** → **M1.73 Why is this here?**
+> **▶ Direct next step:** **M1.73** — Why is this here? (cite all provenance / every friend).
 >
-> **Regression:** [tests/POST_PLAYTEST_REGRESSION.md](../tests/POST_PLAYTEST_REGRESSION.md)
+> **You are here:** [POST_PLAYTEST_ROADMAP.md](./POST_PLAYTEST_ROADMAP.md) — **M1.73**
 >
-> **Reuse:** `photo_import_*`, `paste_import`, whisper redeem, `discuss_utils` memory_query, M1.7a backlog recommend, M1.69 find_book, `reading_events` / notes.
+> **Regression:** [tests/POST_PLAYTEST_REGRESSION.md](../tests/POST_PLAYTEST_REGRESSION.md) · Suite PP-C ✅
+>
+> **Reuse:** `app/provenance.py`, `whisper_redeem.py`, `friend_recommendations`, `reading_events`, `discuss_utils` / `memory_retrieve`, prompts why-saved.
 >
 > **Stack rule:** SQLite + Ollama stay.
 >
