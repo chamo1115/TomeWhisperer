@@ -2,7 +2,13 @@
 
 A conversational reading-memory agent that remembers what you read, why you saved it, and recommendations from friends.
 
-**[▶ 1:45 Product Demo](./TomeWhisperer_Iteration1.mov)**
+### Product Demo (1:45)
+
+<video src="https://github.com/user-attachments/assets/d50523fe-fb6d-463a-b033-3c35c71aa3ca" controls width="360">
+  <a href="https://github.com/user-attachments/assets/d50523fe-fb6d-463a-b033-3c35c71aa3ca">▶ Watch the product demo</a>
+</video>
+
+Also on the [demo-v1 release](https://github.com/chamo1115/TomeWhisperer/releases/tag/demo-v1).
 
 > Personal reading memory that helps you decide what to read next — recommendations are the *payoff* of memory, not the product.
 
