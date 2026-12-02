@@ -48,6 +48,7 @@ build/
 research/cache/
 research/results/*.json
 research/results/*.csv
+research/scenarios/**/private/
 # Markdown snapshots optional to commit; compare reports are regenerable
 research/results/*.compare.md
 problem_discovery_questions.xlsx
