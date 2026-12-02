@@ -387,12 +387,47 @@ def _discuss_books_prompt(
     discuss_intent: str | None = None,
     discuss_submode: str | None = None,
 ) -> str:
-    books_text = "\n".join(
-        f"- id={b['id']}: {b['title']} by {b['author']}\n"
-        f"  Genres: {b.get('genres', '') or 'unknown'}\n"
-        f"  Description: {_sanitize_discuss_book_description(b.get('description') or '', pick_title=str(b.get('title') or ''))}"
-        for b in recommended_books
-    )
+    def _format_book_block(b: dict[str, Any]) -> str:
+        raw_desc = b.get("description") or ""
+        title = str(b.get("title") or "")
+        # Keep Raw memory vs Catalog as separate prompt fields for memory queries.
+        if discuss_intent in ("memory_query", "compare_backlog") and (
+            "## Raw memory" in raw_desc or "## Catalog" in raw_desc
+        ):
+            memory_part = raw_desc
+            catalog_part = ""
+            if "## Catalog" in raw_desc:
+                memory_part, catalog_part = raw_desc.split("## Catalog", 1)
+                catalog_part = "## Catalog" + catalog_part
+            memory_part = _sanitize_discuss_book_description(
+                memory_part.strip(), pick_title=title
+            )
+            catalog_part = (
+                _sanitize_discuss_book_description(catalog_part.strip(), pick_title=title)
+                if catalog_part.strip()
+                else "(No catalog entry on file.)"
+            )
+            # Why/Who: omit Genres — models lecture mythology/historical-fiction
+            # from metadata into Synthesis even when evidence is only a capture note.
+            if discuss_submode in ("why_saved", "who_recommended"):
+                return (
+                    f"- id={b['id']}: {b['title']} by {b['author']}\n"
+                    f"  {memory_part}\n"
+                    f"  {catalog_part}"
+                )
+            return (
+                f"- id={b['id']}: {b['title']} by {b['author']}\n"
+                f"  Genres: {b.get('genres', '') or 'unknown'}\n"
+                f"  {memory_part}\n"
+                f"  {catalog_part}"
+            )
+        return (
+            f"- id={b['id']}: {b['title']} by {b['author']}\n"
+            f"  Genres: {b.get('genres', '') or 'unknown'}\n"
+            f"  Description: {_sanitize_discuss_book_description(raw_desc, pick_title=title)}"
+        )
+
+    books_text = "\n".join(_format_book_block(b) for b in recommended_books)
     # Last-rec / Simon list history often re-injects "Martian energy" into Recent conversation.
     conversation_context = re.sub(
         r"(?i)\b(?:very\s+)?martian\s+energy\b",
@@ -412,8 +447,21 @@ def _discuss_books_prompt(
     if discuss_intent in ("memory_query", "compare_backlog", "friend_rec_query"):
         if discuss_submode == "why_saved":
             memory_section = (
-                "\n\nWHY-SAVED: Anchor with the note/friend whisper, then confirm what the book is from Catalog "
-                "in confident statements (no if/might hedges). Minimum 3 sentences when catalog exists."
+                "\n\nWHY-SAVED (PP19): Write **Synthesis** then **About** only (no Memory section). "
+                "Recover why this title matters to this person — anchor on their note, friend angles, "
+                "status/provenance if present. No catalog in Synthesis; no N-friends-only filler; "
+                "never label whisper text as the user's note; not a 'read now' pitch."
+            )
+        elif discuss_submode == "who_recommended":
+            memory_section = (
+                "\n\nWHO-RECOMMENDED (PP19): Write **Synthesis** then **About** only (no Memory section). "
+                "Name EVERY friend with angles when notes differ; no vacuous N-friends / "
+                "'each provided their own reason' filler; no catalog in Synthesis."
+            )
+        elif discuss_submode == "what_i_thought":
+            memory_section = (
+                "\n\nWHAT-I-THOUGHT: Sections — Synthesis → About → Memory (raw). "
+                "Lead with the user's own note."
             )
         elif discuss_submode == "why_should_read":
             memory_section = (
@@ -446,23 +494,24 @@ def _discuss_books_prompt(
             )
         else:
             memory_section = (
-                "\n\nMEMORY SYNTHESIS (tell me more): Lead with catalog substance, then note. "
-                "Minimum 4 sentences when note + catalog exist. Not a why-should-I-read pitch."
+                "\n\nMEMORY SYNTHESIS (tell me more): Sections — Synthesis → About → Memory (raw)."
             )
     has_friend_whisper = any(
-        "Friend recommendation from" in (b.get("description") or "")
+        "Friend recommendation" in (b.get("description") or "")
+        or "(whisper):" in (b.get("description") or "")
         for b in recommended_books
     )
     if has_friend_whisper and discuss_intent == "memory_query" and discuss_submode != "dnf_reflect":
         memory_section += (
-            "\nRequired: Expand beyond the friend's note — catalog vibe + optional read-history link. "
-            "Minimum three sentences total when catalog exists."
+            "\nRequired: List EVERY friend in Memory (raw). Put catalog plot ONLY under About this book. "
+            "Never label a friend whisper as the user's note. Minimum three sentences total when catalog exists."
         )
     if discuss_intent == "justify_prior":
         memory_section = (
             "\n\nJUSTIFY MODE: Answer about the ONE recommended pick only. "
-            "Prefer Preferred fit anchors; each cite needs a concrete theme/tone/pacing trait. "
-            "If anchors are empty/weak, skip read cites. Exact pick title."
+            "Use DecisionProfile + Preferred fit anchors; each cite needs a concrete trait. "
+            "If DecisionProfile lists Honest non-fit, acknowledge it — do not oversell length/stack. "
+            "If anchors are empty/weak, skip read cites. Exact pick title. 2 short paragraphs max."
         )
     if discuss_intent == "last_rec" and discuss_submode == "pick_synthesis":
         memory_section = (
@@ -978,7 +1027,14 @@ async def decompose_rec_query(
         return None
 
 
-def _format_backlog_candidate_block(candidate: dict[str, Any]) -> str:
+def _format_backlog_candidate_block(
+    candidate: dict[str, Any],
+    *,
+    read_rows: list[dict[str, Any]] | None = None,
+    used_anchor_titles: set[str] | None = None,
+) -> str:
+    from app.recommend_notes import fit_anchor_titles_for_book
+
     lines = [
         f"key={candidate['key']} | *{candidate['title']}* by {candidate.get('author') or 'Unknown'}",
     ]
@@ -998,6 +1054,31 @@ def _format_backlog_candidate_block(candidate: dict[str, Any]) -> str:
             )
         else:
             lines.append(f"  - catalog: {blurb[:500]}")
+    rank_reasons = candidate.get("rank_reasons") or []
+    if rank_reasons:
+        lines.append(f"  - rank signals: {'; '.join(rank_reasons[:4])}")
+    if read_rows is not None:
+        pick = {
+            "title": candidate.get("title"),
+            "author": candidate.get("author"),
+            "description": candidate.get("catalog_blurb") or "",
+            "genres": (candidate.get("genres") or ""),
+        }
+        anchors = fit_anchor_titles_for_book(
+            pick, read_rows, used_titles=used_anchor_titles, limit=1
+        )
+        if anchors:
+            if used_anchor_titles is not None:
+                used_anchor_titles.update(anchors)
+            lines.append(
+                "  - preferred fit anchor: "
+                + "; ".join(f"*{t}*" for t in anchors)
+                + " — cite only with a concrete shared trait for THIS pick"
+            )
+        else:
+            lines.append(
+                "  - preferred fit anchor: (none — do NOT force a read-list analogy)"
+            )
     return "\n".join(lines)
 
 
@@ -1008,8 +1089,15 @@ def _build_backlog_user_prompt(
     *,
     pick_min: int = 1,
     pick_max: int = 3,
+    reader_state: dict[str, Any] | None = None,
 ) -> str:
-    candidate_text = "\n\n".join(_format_backlog_candidate_block(c) for c in candidates)
+    used_anchors: set[str] = set()
+    candidate_text = "\n\n".join(
+        _format_backlog_candidate_block(
+            c, read_rows=read_memory, used_anchor_titles=used_anchors
+        )
+        for c in candidates
+    )
     read_lines: list[str] = []
     for row in read_memory[:10]:
         title = row.get("title") or "Unknown"
@@ -1021,13 +1109,56 @@ def _build_backlog_user_prompt(
             extra += f" (rating={rating})"
         read_lines.append(f"- *{title}* by {author}{extra}")
     read_block = "\n".join(read_lines) if read_lines else "(none logged yet)"
+    want_total = (reader_state or {}).get("want_count") or len(candidates)
+    state_lines: list[str] = []
+    if reader_state:
+        traj = reader_state.get("trajectory") or {}
+        persona = reader_state.get("persona") or {}
+        state_lines.append("READER STATE (use for framing; do not invent mood beyond this):")
+        state_lines.extend(persona.get("summary_lines") or [])
+        if traj.get("palate_cleanser_suggested"):
+            state_lines.append(
+                "Recent heavy finish — reader may prefer shorter/lighter TBR picks "
+                f"(last finish ~{traj.get('last_finish_pages')} pp)."
+            )
+        in_prog = (reader_state.get("currently_reading") or []) or traj.get(
+            "in_progress_titles"
+        )
+        if in_prog:
+            titles = (
+                [r.get("title") for r in reader_state.get("currently_reading") or []]
+                if isinstance(in_prog, list) and in_prog and isinstance(in_prog[0], dict)
+                else list(traj.get("in_progress_titles") or [])
+            )
+            if titles:
+                state_lines.append(
+                    "Currently reading (excluded from picks): "
+                    + ", ".join(f"*{t}*" for t in titles[:4])
+                )
+        if traj.get("in_progress_heavy_doorstop"):
+            state_lines.append(
+                "In progress: a long doorstop — avoid pushing another massive TBR "
+                "unless the user asks for epic length."
+            )
+    state_block = ("\n".join(state_lines) + "\n\n") if state_lines else ""
+    from app.telegram_routes import is_what_next_pinned_message
+
+    pinned_note = ""
+    if is_what_next_pinned_message(user_msg):
+        pinned_note = (
+            "PINNED What next?: intro must stay neutral — cite backlog size / notes / "
+            "reader state only; do NOT invent today's mood.\n"
+        )
     return "\n".join(
         [
             f"User message (today's criteria): {user_msg}",
+            pinned_note,
             f"Pick between {pick_min} and {pick_max} books from BACKLOG ONLY.",
-            f"Backlog size: {len(candidates)} saved titles.",
+            f"pick_keys MUST be chosen ONLY from the candidate keys below (pre-ranked pool).",
+            f"Backlog size: {want_total} saved titles; showing top-ranked {len(candidates)}.",
             "",
-            "BACKLOG CANDIDATES:",
+            state_block,
+            "BACKLOG CANDIDATES (pre-ranked for fit):",
             candidate_text,
             "",
             "RECENT READS (contrast only — do not recommend these as new picks):",
@@ -1042,7 +1173,8 @@ async def recommend_backlog_books(
     read_memory: list[dict[str, Any]],
     *,
     pick_min: int = 1,
-    pick_max: int = 3,
+    pick_max: int = 5,
+    reader_state: dict[str, Any] | None = None,
 ) -> tuple[BacklogRecommendOut | None, bool]:
     if not candidates:
         return None, True
@@ -1053,6 +1185,7 @@ async def recommend_backlog_books(
         read_memory,
         pick_min=pick_min,
         pick_max=pick_max,
+        reader_state=reader_state,
     )
 
     def validate_keys(out: BacklogRecommendOut) -> BacklogRecommendOut:
@@ -1060,26 +1193,36 @@ async def recommend_backlog_books(
             raise ValueError(f"need at least {pick_min} picks")
         if len(out.pick_keys) > pick_max:
             raise ValueError(f"at most {pick_max} picks")
+        from app.backlog_postprocess import align_pick_notes_to_keys, constrain_backlog_pick_keys
+
+        out.pick_keys = constrain_backlog_pick_keys(
+            out.pick_keys, candidates, pick_min=pick_min, pick_max=pick_max
+        )
+        out = align_pick_notes_to_keys(out)
         bad = [k for k in out.pick_keys if k not in valid_keys]
         if bad:
-            raise ValueError(f"invalid pick_keys: {bad}")
-        note_keys = {n.candidate_key for n in out.pick_notes}
-        missing = [k for k in out.pick_keys if k not in note_keys]
-        if missing:
-            raise ValueError(f"pick_notes missing for: {missing}")
+            raise ValueError(f"invalid pick_keys after constrain: {bad}")
         if not out.intro:
             raise ValueError("intro is required")
         if not out.follow_up:
             raise ValueError("follow_up is required")
-        from app.recommend_notes import normalize_title_markup, sanitize_recommendation_intro
+        from app.recommend_notes import normalize_title_markup
 
-        fallback_intro = (
-            f"Here are {len(out.pick_keys)} picks from your want list that fit today:"
-        )
-        out.intro = sanitize_recommendation_intro(out.intro, fallback=fallback_intro)
         for note in out.pick_notes:
             note.blurb = normalize_title_markup(note.blurb)
-        return out
+        from app.backlog_postprocess import postprocess_backlog_recommend_out
+
+        want_total = (reader_state or {}).get("want_count") or len(candidates)
+        return postprocess_backlog_recommend_out(
+            out,
+            candidates,
+            read_memory,
+            user_msg=user_msg,
+            reader_state=reader_state,
+            backlog_size=want_total,
+            pick_min=pick_min,
+            pick_max=pick_max,
+        )
 
     system = get_backlog_recommend_system()
     last_error: Exception | None = None
@@ -1105,6 +1248,7 @@ async def recommend_backlog_books_stream(
     *,
     pick_min: int = 1,
     pick_max: int = 3,
+    reader_state: dict[str, Any] | None = None,
 ) -> AsyncIterator[str]:
     user_prompt = _build_backlog_user_prompt(
         user_msg,
@@ -1112,6 +1256,7 @@ async def recommend_backlog_books_stream(
         read_memory,
         pick_min=pick_min,
         pick_max=pick_max,
+        reader_state=reader_state,
     )
     async for token in stream_ollama_tokens(
         get_backlog_recommend_stream_system(),
@@ -1150,9 +1295,11 @@ def build_backlog_fallback_out(
         len(picks),
         backlog_size=backlog_size if backlog_size is not None else len(candidates),
     )
+    from app.backlog_postprocess import default_backlog_follow_up
+
     return BacklogRecommendOut(
         intro=intro,
         pick_keys=[c["key"] for c in picks],
         pick_notes=notes,
-        follow_up="Want me to tell you more about either pick?",
+        follow_up=default_backlog_follow_up(len(picks)),
     )

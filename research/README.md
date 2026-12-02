@@ -7,7 +7,9 @@ This folder holds **thesis research** artifacts — separate from product milest
 | [Progress_Report_June2026.tex](./Progress_Report_June2026.tex) | **LaTeX progress report** for advisor / Overleaf |
 | [Research_Progress.md](./Research_Progress.md) | Progress report for advisor |
 | [Experiment_Roadmap.md](./Experiment_Roadmap.md) | Full experiment plan |
-| [RESEARCH_GATES.md](./RESEARCH_GATES.md) | **When to run scripts vs product phases** |
+| [RESEARCH_GATES.md](./RESEARCH_GATES.md) | **When to run scripts vs product phases** (+ **2026-08-17 checkpoint / resume list**) |
+
+**Now (2026-08-17):** Research evals paused until product **M1.74.8** golden Will I like quality. Product polish slice landed — see [POST_PLAYTEST_ROADMAP.md](../docs/POST_PLAYTEST_ROADMAP.md) § Session checkpoint. Resume order locked in [RESEARCH_GATES.md](./RESEARCH_GATES.md) § Checkpoint.
 
 ## Output artifacts
 

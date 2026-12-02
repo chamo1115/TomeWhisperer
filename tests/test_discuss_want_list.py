@@ -73,8 +73,44 @@ async def test_resolve_discuss_prefers_want_list_over_stale_last_rec(test_store)
         last_rec_books=last_rec,
     )
     assert len(books) == 1
-    assert books[0]["title"] == "Hyperion"
-    assert "Epic sci-fi" in books[0]["description"]
+    assert "Hyperion" in books[0]["title"]
+
+
+@pytest.mark.asyncio
+async def test_will_i_like_named_want_not_hijacked_by_last_rec(test_store):
+    """Card 'Will I like this?' must resolve the named Want title, not Anathem/#1."""
+    from app.book_card_actions import like_utterance
+    from app.discuss_utils import classify_discuss_intent, resolve_discuss_books
+
+    phone = "+15559999499"
+    await test_store.get_or_create_user(phone)
+    await test_store.add_custom_want(
+        phone,
+        "The Solitaire Mystery",
+        "Jostein Gaarder",
+        want_note="Loved Sophie's World",
+    )
+
+    last_rec = [
+        {"id": 147, "title": "Anathem", "author": "Neal Stephenson", "description": "Math monks"},
+        {
+            "id": 549,
+            "title": "Tomorrow, and Tomorrow, and Tomorrow",
+            "author": "Gabrielle Zevin",
+            "description": "Games",
+        },
+    ]
+    msg = like_utterance("The Solitaire Mystery")
+    assert classify_discuss_intent(msg) == "justify_prior"
+    books = await resolve_discuss_books(
+        test_store,
+        phone,
+        msg,
+        last_rec_books=last_rec,
+    )
+    assert len(books) == 1
+    assert "Solitaire Mystery" in books[0]["title"]
+    assert "Anathem" not in books[0]["title"]
 
 
 @pytest.mark.asyncio

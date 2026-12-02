@@ -337,6 +337,22 @@ def _tier_for_match(
         if score >= MIN_CONFIDENT_MATCH_SCORE:
             return "low", True, score
         return "custom", True, score
+    # "The Immortal" alone often false-locks onto a short unrelated catalog title
+    # when OCR wrapped a longer spine ("… Life of Henrietta Lacks"). Never high.
+    catalog_tokens = [
+        t for t in normalize_title_key(str(book.get("title") or "")).split() if t
+    ]
+    short_article_exact = (
+        len(q_tokens) == 2
+        and q_tokens[0] == "the"
+        and len(catalog_tokens) <= 3
+        and normalize_title_key(query_title) == normalize_title_key(str(book.get("title") or ""))
+        and not (query_author and str(query_author).strip())
+    )
+    if short_article_exact:
+        if score >= MIN_CONFIDENT_MATCH_SCORE:
+            return "low", True, score
+        return "custom", True, score
     # High: confident matcher score + decent OCR signal + not ambiguous short
     if (
         not ambiguous_short

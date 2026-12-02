@@ -150,6 +150,20 @@ def test_tier_demotes_short_title_without_author():
     assert needs2 is False
 
 
+def test_tier_demotes_short_the_x_exact_false_lock():
+    """'The Immortal' alone must not Import-confident match a short unrelated catalog title."""
+    from app.photo_import_preview import _tier_for_match
+
+    tier, needs, _ = _tier_for_match(
+        book={"id": 1906, "title": "The immortal", "author": "Christopher Pike"},
+        query_title="The Immortal",
+        query_author=None,
+        ocr_confidence=0.95,
+    )
+    assert tier == "low"
+    assert needs is True
+
+
 @pytest.mark.asyncio
 async def test_michael_fragment_not_confident_catalog_hit():
     """OCR crumb 'Michael' must not Import-confident match Tony Bradman's Michael."""

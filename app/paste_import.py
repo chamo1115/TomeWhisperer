@@ -147,7 +147,9 @@ _IMPORT_EXCLUDE_RE = re.compile(
     r"\b(?:"
     r"recommend|suggest|discuss|tell me more|what should i read|what can i read|"
     r"read next|help me find|where can i get|find book|"
-    r"remove|delete|finished reading|just finished|i finished|i read|i've read"
+    r"remove|delete|finished reading|just finished|i finished|i read|i've read|"
+    r"make a case|why do you think(?:\s+i(?:'ll| will)?\s+like)?|persuade me|"
+    r"from my reading history|why will i like|why would i like"
     r")\b",
     re.I,
 )

@@ -58,7 +58,13 @@ async def _with_telegram_retries(
     for attempt in range(attempts):
         try:
             return await fn()
-        except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout, httpx.RemoteProtocolError) as exc:
+        except (
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            httpx.ReadTimeout,
+            httpx.WriteTimeout,
+            httpx.RemoteProtocolError,
+        ) as exc:
             last_exc = exc
             if attempt + 1 >= attempts:
                 break
@@ -97,6 +103,39 @@ def split_message(text: str, limit: int = MAX_MESSAGE_LEN) -> list[str]:
     return chunks
 
 
+async def send_photo(
+    chat_id: int | str,
+    photo: str,
+    *,
+    caption: str | None = None,
+    parse_mode: str | None = None,
+    reply_markup: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Send a photo by HTTPS URL or Telegram file_id (M1.74 book cards)."""
+
+    async def _send() -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "photo": photo,
+        }
+        if caption:
+            # Telegram photo caption limit is 1024 characters.
+            payload["caption"] = caption[:1024]
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.post(_api_url("sendPhoto"), json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            if not data.get("ok"):
+                raise RuntimeError(f"Telegram sendPhoto failed: {data}")
+            return data.get("result") or {}
+
+    return await _with_telegram_retries(_send)
+
+
 async def send_message(
     chat_id: int | str,
     text: str,
@@ -133,6 +172,70 @@ async def send_message(
     return await _with_telegram_retries(_send)
 
 
+async def delete_message(chat_id: int | str, message_id: int) -> bool:
+    """Delete a chat message. Returns False when Telegram rejects (already gone, etc.)."""
+
+    async def _delete() -> bool:
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.post(
+                _api_url("deleteMessage"),
+                json={"chat_id": chat_id, "message_id": message_id},
+            )
+            # 400 "message to delete not found" is fine — treat as success-ish.
+            if resp.status_code == 400:
+                return False
+            resp.raise_for_status()
+            data = resp.json()
+            return bool(data.get("ok"))
+
+    return await _with_telegram_retries(_delete)
+
+
+async def pin_chat_message(
+    chat_id: int | str,
+    message_id: int,
+    *,
+    disable_notification: bool = True,
+) -> bool:
+    """Pin a message in a private chat (whisper inbox launcher)."""
+
+    async def _pin() -> bool:
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.post(
+                _api_url("pinChatMessage"),
+                json={
+                    "chat_id": chat_id,
+                    "message_id": message_id,
+                    "disable_notification": disable_notification,
+                },
+            )
+            if resp.status_code == 400:
+                return False
+            resp.raise_for_status()
+            data = resp.json()
+            return bool(data.get("ok"))
+
+    return await _with_telegram_retries(_pin)
+
+
+async def unpin_chat_message(chat_id: int | str, message_id: int) -> bool:
+    """Unpin a specific message."""
+
+    async def _unpin() -> bool:
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.post(
+                _api_url("unpinChatMessage"),
+                json={"chat_id": chat_id, "message_id": message_id},
+            )
+            if resp.status_code == 400:
+                return False
+            resp.raise_for_status()
+            data = resp.json()
+            return bool(data.get("ok"))
+
+    return await _with_telegram_retries(_unpin)
+
+
 async def edit_message_text(
     chat_id: int | str,
     message_id: int,
@@ -155,11 +258,55 @@ async def edit_message_text(
     async def _edit() -> dict[str, Any]:
         async with _http_client(timeout=60.0) as client:
             resp = await client.post(_api_url("editMessageText"), json=payload)
+            try:
+                data = resp.json()
+            except Exception:
+                data = {}
+            if data.get("ok"):
+                return data.get("result") or {}
+            # Same content/markup — treat as success so callers don't re-send.
+            desc = str(data.get("description") or "")
+            if "message is not modified" in desc.casefold():
+                return {}
             resp.raise_for_status()
-            data = resp.json()
-            if not data.get("ok"):
-                raise RuntimeError(f"Telegram editMessageText failed: {data}")
-            return data.get("result") or {}
+            raise RuntimeError(f"Telegram editMessageText failed: {data}")
+
+    return await _with_telegram_retries(_edit)
+
+
+async def edit_message_caption(
+    chat_id: int | str,
+    message_id: int,
+    caption: str,
+    *,
+    parse_mode: str | None = None,
+    reply_markup: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Edit caption on a photo/media message (book cards with covers)."""
+    payload: dict[str, Any] = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "caption": caption,
+    }
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+
+    async def _edit() -> dict[str, Any]:
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.post(_api_url("editMessageCaption"), json=payload)
+            try:
+                data = resp.json()
+            except Exception:
+                data = {}
+            if data.get("ok"):
+                return data.get("result") or {}
+            desc = str(data.get("description") or "")
+            if "message is not modified" in desc.casefold():
+                return {}
+            resp.raise_for_status()
+            raise RuntimeError(f"Telegram editMessageCaption failed: {data}")
 
     return await _with_telegram_retries(_edit)
 
@@ -250,6 +397,80 @@ async def set_my_description(description: str) -> dict[str, Any]:
     return await _with_telegram_retries(_set)
 
 
+async def set_my_commands(commands: list[dict[str, str]]) -> dict[str, Any]:
+    """Register bot commands (powers left Menu + ``/`` suggestions when set)."""
+
+    async def _set() -> dict[str, Any]:
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.post(
+                _api_url("setMyCommands"),
+                json={"commands": commands},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if not data.get("ok"):
+                raise RuntimeError(f"setMyCommands failed: {data}")
+            return data
+
+    return await _with_telegram_retries(_set)
+
+
+async def delete_my_commands() -> dict[str, Any]:
+    """Clear registered bot commands — required to hide Telegram's left Menu button.
+
+    Telegram always shows the blue Menu when commands are registered; there is no
+    API to keep ``/`` suggestions while hiding Menu. Bottom reply keyboard remains
+    the durable What next? / My books / Add books entry.
+    """
+
+    async def _delete() -> dict[str, Any]:
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.post(_api_url("deleteMyCommands"), json={})
+            resp.raise_for_status()
+            data = resp.json()
+            if not data.get("ok"):
+                raise RuntimeError(f"deleteMyCommands failed: {data}")
+            return data
+
+    return await _with_telegram_retries(_delete)
+
+
+async def set_chat_menu_button_commands() -> dict[str, Any]:
+    """Show the commands menu button left of the message field (default chats)."""
+
+    async def _set() -> dict[str, Any]:
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.post(
+                _api_url("setChatMenuButton"),
+                json={"menu_button": {"type": "commands"}},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if not data.get("ok"):
+                raise RuntimeError(f"setChatMenuButton failed: {data}")
+            return data
+
+    return await _with_telegram_retries(_set)
+
+
+async def set_chat_menu_button_default() -> dict[str, Any]:
+    """Clear the left Menu button — slash commands still work via ``/`` / sticker row."""
+
+    async def _set() -> dict[str, Any]:
+        async with _http_client(timeout=60.0) as client:
+            resp = await client.post(
+                _api_url("setChatMenuButton"),
+                json={"menu_button": {"type": "default"}},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if not data.get("ok"):
+                raise RuntimeError(f"setChatMenuButton(default) failed: {data}")
+            return data
+
+    return await _with_telegram_retries(_set)
+
+
 async def set_webhook(url: str, secret_token: str | None = None) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "url": url,
@@ -274,9 +495,17 @@ async def get_webhook_info() -> dict[str, Any]:
         return resp.json()
 
 
-async def delete_webhook() -> dict[str, Any]:
+async def delete_webhook(*, drop_pending_updates: bool = False) -> dict[str, Any]:
+    """Disable webhook so getUpdates can run.
+
+    Default keeps queued updates — dropping them on every poller restart
+    silently eats taps made during model warmup.
+    """
     async with _http_client(timeout=60.0) as client:
-        resp = await client.post(_api_url("deleteWebhook"), json={"drop_pending_updates": True})
+        resp = await client.post(
+            _api_url("deleteWebhook"),
+            json={"drop_pending_updates": drop_pending_updates},
+        )
         resp.raise_for_status()
         return resp.json()
 

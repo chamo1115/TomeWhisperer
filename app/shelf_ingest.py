@@ -685,9 +685,14 @@ async def resolve_import_catalog_match(
     Applies shelf aliases + author typo fixes, then the same looser local
     matcher used by shelf ingest (subtitle editions, title-only fallback).
     """
+    from app.ingest_title import normalize_title_author_input, title_for_catalog_search
+
+    title, author = normalize_title_author_input(title, author)
+    title = title_for_catalog_search(title)
     search_title, search_author = search_title_author_for_entry(
         ShelfEntry(title=title, author=author)
     )
+    search_title = title_for_catalog_search(search_title)
     return await find_local_catalog_match(store, search_title, search_author)
 
 

@@ -68,7 +68,13 @@ HELP_TEXT = """I'm TomeWhisperer — I remember what you've read and help you de
 
 **Capture memory**
 • Paste a messy list from Notes (read, want, ratings, friend recs) — one message
+• Send a **photo or screenshot** of a shelf, cover, or reading app — I'll propose titles to confirm
 • "I finished [book]" or "I loved [book] because …" — I'll log it and save your note
+
+**Ask your memory** *(the signature loop)*
+• "why did I save [title]?" — your note + every friend who recommended it
+• "who recommended [title]?" — who pointed you to that book (not "what did Maya recommend?")
+• "what did I think about [title]?" — your saved thoughts / rating first
 
 **Decide & discover**
 • "what should I read next?" — picks from your history and backlog
@@ -329,6 +335,27 @@ async def _run_import_wants(state: AgentState, store: Store) -> str | None:
     text += _import_uncertain_suffix(entities)
     await _persist_uncertain_imports(store, state["phone"], entities)
     await clear_pending_import_continuation(store, state["phone"])
+    if added == 1 and result.added:
+        from app.book_card_access import open_card_keyboard_for_row
+
+        row = await store.find_want_list_row(state["phone"], result.added[0])
+        if row:
+            state["reply_markup"] = open_card_keyboard_for_row(row)
+    # Offer to log finished titles named inside imported want notes.
+    note = None
+    if entries:
+        note = next(
+            (e.want_note for e in entries if e.want_note and str(e.want_note).strip()),
+            None,
+        )
+    text = await _maybe_append_note_mention_offer(
+        state,
+        store,
+        state["phone"],
+        text,
+        note=note,
+        exclude_title=result.added[0] if result.added else None,
+    )
     return _emit(_stream(state), text)
 
 
@@ -604,6 +631,14 @@ async def _stream_lines_paced(
     return stream.full_reply if hasattr(stream, "full_reply") else text
 
 
+async def _run_start_reading(state: AgentState, store: Store) -> str | None:
+    from app.reading_start import apply_started_reading
+
+    stream = _stream(state)
+    reply = await apply_started_reading(store, state["phone"], state["user_msg"])
+    return _emit(stream, reply or "I couldn't match that to a book on your want list.")
+
+
 async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, bool]:
     stream = _stream(state)
     from app.purchase_links import is_purchase_link_primary_request
@@ -696,6 +731,7 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         phone,
         pick=books[0] if books else None,
         discuss_intent=discuss_intent,
+        user_msg=state.get("user_msg") or "",
     )
     async for token in discuss_recommendations_stream(
         state["user_msg"],
@@ -717,6 +753,13 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
             "I'm having trouble answering that. Try asking about a specific title from the list.",
             False,
         )
+    from app.discuss_postprocess import strip_memory_template_headers
+
+    reply = strip_memory_template_headers(
+        reply,
+        discuss_intent=discuss_intent,
+        discuss_submode=discuss_submode,
+    )
     from app.find_book_context import record_discuss_focus
 
     await record_discuss_focus(store, phone, books, state["user_msg"])
@@ -725,14 +768,21 @@ async def _run_discuss(state: AgentState, store: Store) -> tuple[str | None, boo
         user_msg=state["user_msg"],
         discuss_intent=discuss_intent,
     )
-    if discuss_intent == "memory_query" and discuss_submode in ("why_saved", "memory_synthesis", None):
-        from app.memory_retrieve import (
-            apply_friend_whisper_attribution,
-            enrich_friend_whisper_memory_reply,
-        )
+    if discuss_intent == "memory_query" and discuss_submode in (
+        "why_saved",
+        "who_recommended",
+        "what_i_thought",
+        "memory_synthesis",
+        None,
+    ):
+        from app.memory_retrieve import ensure_memory_raw_section
 
-        guarded = apply_friend_whisper_attribution(guarded, books)
-        guarded = enrich_friend_whisper_memory_reply(guarded, books)
+        # Section assembly already fixes friend-vs-user attribution. Do not run
+        # apply_friend_whisper_attribution here — it rewrote the whole message and
+        # could wipe **Synthesis** / **About** headers.
+        guarded = ensure_memory_raw_section(
+            guarded, books, discuss_submode=discuss_submode
+        )
     if not stream.enabled:
         return _emit(stream, guarded), triggered
     if triggered:
@@ -930,6 +980,28 @@ async def _run_list(state: AgentState, store: Store) -> str | None:
     return _emit(_stream(state), text)
 
 
+async def _maybe_append_note_mention_offer(
+    state: AgentState,
+    store: Store,
+    phone: str,
+    text: str,
+    *,
+    note: str | None,
+    exclude_title: str | None = None,
+) -> str:
+    """After a want save, offer to log finished titles named inside the note."""
+    from app.note_mentioned_reads import offer_for_note
+
+    footer, kb, _book = await offer_for_note(
+        store, phone, note, exclude_title=exclude_title
+    )
+    if not footer:
+        return text
+    if kb is not None:
+        state["reply_markup"] = kb
+    return f"{text.rstrip()}\n\n{footer}"
+
+
 async def _run_add_want(state: AgentState, store: Store) -> str | None:
     phone = state["phone"]
     entities = state.get("entities", {})
@@ -960,20 +1032,38 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
             )
             if result.added:
                 if len(result.added) == 1:
-                    return _emit(
-                        _stream(state),
-                        f"I've saved *{result.added[0]}* to your want list.",
-                    )
-                return _emit(
-                    _stream(state),
-                    format_batch_want_reply(result, input_count=len(entries)),
+                    text = f"I've saved *{result.added[0]}* to your want list."
+                else:
+                    text = format_batch_want_reply(result, input_count=len(entries))
+                note = next(
+                    (e.want_note for e in entries if e.want_note and str(e.want_note).strip()),
+                    None,
                 )
+                text = await _maybe_append_note_mention_offer(
+                    state,
+                    store,
+                    phone,
+                    text,
+                    note=note,
+                    exclude_title=result.added[0] if result.added else None,
+                )
+                return _emit(_stream(state), text)
             if result.already_on_list:
                 title = result.already_on_list[0]
-                return _emit(
-                    _stream(state),
-                    f"*{title}* is already on your want list.",
+                note = next(
+                    (e.want_note for e in entries if e.want_note and str(e.want_note).strip()),
+                    None,
                 )
+                text = f"*{title}* is already on your want list."
+                text = await _maybe_append_note_mention_offer(
+                    state,
+                    store,
+                    phone,
+                    text,
+                    note=note,
+                    exclude_title=title,
+                )
+                return _emit(_stream(state), text)
             if result.already_read:
                 from app.want_list_log import format_already_read_on_want_line
 
@@ -1039,44 +1129,132 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
                 "I don't have a recent recommendation at that position. Ask for recs first.",
             )
 
-    if not book_id and (title := entities.get("title")):
-        matches = await store.search_books_by_title_author(
-            title, entities.get("author"), limit=8
-        )
-        best = pick_exact_title_match(title, matches) if matches else None
-        if best is None and matches:
-            best = pick_best_match(title, matches, entities.get("author"))
-        if best:
-            book_id = best["id"]
-        elif matches and len(matches) == 1:
-            book_id = matches[0]["id"]
-        elif title:
-            if await store.has_read_title(phone, title):
-                from app.want_list_log import format_already_read_on_want_line
+    if not book_id and (entities.get("title") or entities.get("author")):
+        from app.ingest_title import sanitize_title_author_entities
+        from app.note_mentioned_reads import extract_want_note_from_add_message
+        from app.shelf_ingest import resolve_import_catalog_match
 
-                return _emit(
-                    _stream(state),
-                    format_already_read_on_want_line(str(title), note_kept=False),
-                )
-            if await store.has_want_title(phone, title):
-                return _emit(
-                    _stream(state),
-                    f"*{title}* is already on your want list.",
-                )
-            await store.add_custom_want(phone, title, entities.get("author"))
-            await append_want_event(
-                store,
-                phone,
-                source="chat",
-                custom_title=str(title),
-                custom_author=entities.get("author"),
+        entities = sanitize_title_author_entities(entities)
+        state["entities"] = entities
+        title = (entities.get("title") or "").strip() or None
+        author = (entities.get("author") or "").strip() or None
+        want_note = entities.get("want_note") or entities.get("read_note")
+        if isinstance(want_note, str):
+            want_note = want_note.strip() or None
+        else:
+            want_note = None
+        if not want_note and title:
+            want_note = extract_want_note_from_add_message(
+                state["user_msg"], title=str(title)
             )
-            return _emit(_stream(state), f"I've saved *{title}* to your want list.")
+        if title:
+            book = await resolve_import_catalog_match(store, title, author)
+            if book:
+                book_id = book["id"]
+            else:
+                matches = await store.search_books_by_title_author(title, author, limit=8)
+                best = pick_exact_title_match(title, matches) if matches else None
+                if best is None and matches:
+                    best = pick_best_match(title, matches, author)
+                if best:
+                    book_id = best["id"]
+                elif matches and len(matches) == 1:
+                    book_id = matches[0]["id"]
+                else:
+                    if await store.has_read_title(phone, title):
+                        from app.want_list_log import format_already_read_on_want_line
+
+                        return _emit(
+                            _stream(state),
+                            format_already_read_on_want_line(str(title), note_kept=False),
+                        )
+                    if await store.has_want_title(phone, title):
+                        text = f"*{title}* is already on your want list."
+                        if want_note:
+                            row = await store.find_want_list_row(phone, title, author)
+                            if row and row.get("id") is not None:
+                                await store.merge_want_note(
+                                    phone, want_note, book_id=int(row["id"])
+                                )
+                            text = await _maybe_append_note_mention_offer(
+                                state,
+                                store,
+                                phone,
+                                text,
+                                note=want_note,
+                                exclude_title=str(title),
+                            )
+                        return _emit(_stream(state), text)
+                    # add_custom_want re-parses/folds and prefers catalog again
+                    await store.add_custom_want(
+                        phone, title, author, want_note=want_note
+                    )
+                    row = await store.find_want_list_row(phone, title, author)
+                    if row and row.get("id") is not None:
+                        await append_want_event(
+                            store,
+                            phone,
+                            source="chat",
+                            book_id=int(row["id"]),
+                            want_note=want_note,
+                        )
+                        from app.book_card_access import open_card_keyboard_for_book_id
+
+                        state["reply_markup"] = open_card_keyboard_for_book_id(
+                            int(row["id"])
+                        )
+                        display = (row.get("title") or title).strip()
+                        text = f"I've saved *{display}* to your want list."
+                        text = await _maybe_append_note_mention_offer(
+                            state,
+                            store,
+                            phone,
+                            text,
+                            note=want_note,
+                            exclude_title=display,
+                        )
+                        return _emit(_stream(state), text)
+                    await append_want_event(
+                        store,
+                        phone,
+                        source="chat",
+                        custom_title=str(title),
+                        custom_author=author,
+                        want_note=want_note,
+                    )
+                    from app.book_card_access import open_card_keyboard_for_row
+
+                    row = await store.find_want_list_row(phone, str(title), author)
+                    if row:
+                        state["reply_markup"] = open_card_keyboard_for_row(row)
+                    text = f"I've saved *{title}* to your want list."
+                    text = await _maybe_append_note_mention_offer(
+                        state,
+                        store,
+                        phone,
+                        text,
+                        note=want_note,
+                        exclude_title=str(title),
+                    )
+                    return _emit(_stream(state), text)
 
     if book_id:
         book = await store.get_book_by_id(int(book_id))
         if book:
-            status = await store.add_to_want_list(phone, book["id"])
+            from app.note_mentioned_reads import extract_want_note_from_add_message
+
+            want_note = entities.get("want_note") or entities.get("read_note")
+            if isinstance(want_note, str):
+                want_note = want_note.strip() or None
+            else:
+                want_note = None
+            if not want_note:
+                want_note = extract_want_note_from_add_message(
+                    state["user_msg"], title=str(book.get("title") or "")
+                )
+            status = await store.add_to_want_list(
+                phone, book["id"], want_note=want_note
+            )
             if status == "on_read_list":
                 from app.want_list_log import format_already_read_on_want_line
 
@@ -1085,17 +1263,40 @@ async def _run_add_want(state: AgentState, store: Store) -> str | None:
                     format_already_read_on_want_line(book["title"], note_kept=False),
                 )
             if status == "already_want":
-                return _emit(
-                    _stream(state),
-                    f"*{book['title']}* is already on your want list.",
+                text = f"*{book['title']}* is already on your want list."
+                if want_note:
+                    await store.merge_want_note(
+                        phone, want_note, book_id=int(book["id"])
+                    )
+                text = await _maybe_append_note_mention_offer(
+                    state,
+                    store,
+                    phone,
+                    text,
+                    note=want_note,
+                    exclude_title=book["title"],
                 )
+                return _emit(_stream(state), text)
             await append_want_event(
                 store,
                 phone,
                 source="chat",
                 book_id=int(book["id"]),
+                want_note=want_note,
             )
-            return _emit(_stream(state), f"I've saved *{book['title']}* to your want list.")
+            from app.book_card_access import open_card_keyboard_for_book_id
+
+            state["reply_markup"] = open_card_keyboard_for_book_id(int(book["id"]))
+            text = f"I've saved *{book['title']}* to your want list."
+            text = await _maybe_append_note_mention_offer(
+                state,
+                store,
+                phone,
+                text,
+                note=want_note,
+                exclude_title=book["title"],
+            )
+            return _emit(_stream(state), text)
         return _emit(_stream(state), "That book ID isn't in my library.")
 
     return _emit(
@@ -1611,6 +1812,7 @@ async def run_action_plan(state: AgentState, store: Store) -> tuple[str, dict[st
         handler = {
             "recommend": _run_recommend,
             "discuss": _run_discuss,
+            "start_reading": _run_start_reading,
             "find_book": _run_find_book,
             "whisper": _run_whisper,
             "list": _run_list,

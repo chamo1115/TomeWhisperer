@@ -194,9 +194,10 @@ async def test_build_memory_context_attributes_friend_whisper_note(test_store):
     want = await test_store.get_want_list(recipient)
     kite = next(r for r in want if "Kite" in (r.get("title") or ""))
     context = await build_memory_context_for_book(test_store, recipient, kite)
-    assert "Friend recommendation from Simon" in context
-    assert "Your note:" not in context
-    assert "attribute this to Simon" in context
+    assert "Simon" in context
+    assert "(whisper)" in context
+    assert "Your note" not in context
+    assert "heavy but beautiful" in context
 
 
 @pytest.mark.asyncio
@@ -207,7 +208,7 @@ async def test_build_memory_context_user_note_when_no_whisper(test_store):
     await test_store.add_custom_want(phone, "Dune", "Frank Herbert", want_note="for the spice lore")
     want = await test_store.get_want_list(phone)
     context = await build_memory_context_for_book(test_store, phone, want[0])
-    assert "Your note: for the spice lore" in context
+    assert 'Your note (the user wrote this): "for the spice lore"' in context
     assert "Friend recommendation" not in context
 
 

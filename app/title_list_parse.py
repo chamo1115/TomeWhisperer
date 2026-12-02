@@ -102,6 +102,9 @@ _PHRASE_TITLE_PAIRS = frozenset(
         ("day", "night"),
         ("heaven", "hell"),
         ("time", "place"),
+        ("mice", "men"),
+        ("master", "margarita"),
+        ("romeo", "juliet"),
     }
 )
 
@@ -154,18 +157,46 @@ def _split_on_and_between_books(segment: str) -> list[str]:
 
     if len(parts) == 2:
         left, right = parts
-        right_title = _title_part_before_author(right).strip().lower().rstrip("?.")
+        left_title = _title_part_before_author(left).strip().rstrip("?.")
+        right_title = _title_part_before_author(right).strip().rstrip("?.")
+        left_l = left_title.lower()
+        right_l = right_title.lower()
+        right_words = right_l.split()
+        left_words = left_l.split()
+
         # "Klara and the Sun", "Life and the Universe" — one title, not two books.
-        if right_title.startswith("the ") and len(right_title.split()) <= 5:
+        if right_l.startswith("the ") and len(right_words) <= 5:
             return [segment]
-        if _looks_like_phrase_title_pair(
-            _title_part_before_author(left),
-            _title_part_before_author(right),
+        if _looks_like_phrase_title_pair(left_title, right_title):
+            return [segment]
+
+        # Literary "The X and Y" / "A X and Y" (X,Y single tokens): The Master and Margarita.
+        # Prefer commas for true two-book lists ("The Martian, Dune").
+        if (
+            re.fullmatch(r"(the|a|an)\s+\S+", left_l)
+            and len(right_words) == 1
+            and not re.search(r"#\s*\d+", right_l)
         ):
             return [segment]
-        # "The Martian and Harry Potter" — at least one side is multi-word
-        if len(left.split()) >= 2 or len(right.split()) >= 2:
+
+        # "Of Mice and Men by Steinbeck" — author on the right, right title is one word.
+        if (
+            re.search(r"\s+by\s+.+$", segment, flags=re.I)
+            and len(right_words) == 1
+            and not re.search(r"#\s*\d+", right_l)
+        ):
+            return [segment]
+
+        # Clear two-book lists: both sides are multi-word titles
+        # ("The Martian and Harry Potter", "Project Hail Mary and The Martian").
+        if len(left_words) >= 2 and len(right_words) >= 2:
             return parts
+
+        # One multi-word side without the compound patterns above → two books
+        # ("Harry Potter and Dune", "The Martian and Siddhartha" when left isn't The+one).
+        if len(left_words) >= 2 or len(right_words) >= 2:
+            return parts
+
         # Two single-word proper titles: "Dune and Siddhartha"
         return parts
 

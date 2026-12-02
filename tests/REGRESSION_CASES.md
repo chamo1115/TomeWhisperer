@@ -2232,6 +2232,32 @@ python scripts/verify_discuss_synthesis.py
 
 ---
 
+## Category M1.73b — Meaning-recovery Synthesis (2026-08-07)
+
+Full TC table + gold shapes: **Suite PP-D** in [POST_PLAYTEST_REGRESSION.md](./POST_PLAYTEST_REGRESSION.md).
+
+### Suite 12 — M1.73b Phase 4 replay
+
+**Setup:** Anathem (note + Maya/Jordan/Priya); Klara (Elena only); Circe (Lex note); Educated (empty). Restart polling.
+
+| Step | User says | Pass criteria |
+|------|-----------|---------------|
+| 12A | `Why did I save Anathem?` | Denseness + all 3 friends; no N-friends filler |
+| 12B | `Who recommended Anathem?` | All 3 friends + **user note** acknowledgment |
+| 12C | `Why did I save Klara and the Sun?` | Rich 2-sentence Synthesis naming Elena (not dry template) |
+| 12D | `Why did I save Circe?` | Lex / slow-gorgeous; **no** mythology-as-reason in Synthesis |
+| 12E | `Why did I save Educated?` | Honest empty; no invented diary |
+| 12F | `Why should I read Anathem now?` | Job 2 pitch — not Why Memory/Synthesis layout |
+
+```bash
+./tomewhisperer/bin/python -m pytest \
+  tests/test_m173b_phase1_prompts.py \
+  tests/test_m173b_phase2_facts.py \
+  tests/test_m173b_phase3_postprocess.py -q
+```
+
+---
+
 ### TW-REG-152 — Rich read context in discuss prompts (Phase A)
 
 | Field | Value |

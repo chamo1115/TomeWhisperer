@@ -162,6 +162,111 @@ def test_apply_discuss_guard_replaces():
     assert "library" in out.lower()
 
 
+def test_tell_me_more_ordinal_not_replaced_by_want_stub():
+    from app.observability import apply_discuss_guard
+
+    reply = (
+        "Since you tore through *The Da Vinci Code*, *Never Let Me Go* offers "
+        "quieter emotional devastation instead of puzzle-chasing."
+    )
+    out, triggered = apply_discuss_guard(
+        reply,
+        allowed_books=[{"title": "Never Let Me Go", "author": "Kazuo Ishiguro"}],
+        read_list=[{"title": "The Da Vinci Code"}],
+        want_list=[
+            {"title": "The Lost Symbol"},
+            {"title": "Never Let Me Go"},
+        ],
+        user_msg="Tell me more about #3",
+        discuss_intent="last_rec",
+    )
+    assert triggered is False
+    assert "still on your want list" not in out.lower()
+    assert "Never Let Me Go" in out
+
+
+def test_justify_prior_allows_note_anchor_not_on_read_list():
+    """Will I like must not be replaced when LLM cites a note-mentioned title not logged as read."""
+    from app.observability import apply_discuss_guard
+
+    reply = (
+        "You'll like *Sand and Foam* for its aphoristic rhythm — your note nods to "
+        "*Deception Point*, and this is lighter but still idea-dense."
+    )
+    out, triggered = apply_discuss_guard(
+        reply,
+        allowed_books=[{"title": "Sand and Foam"}],
+        read_list=[{"title": "The Martian"}],
+        want_list=[{"title": "Sand and Foam", "want_note": "I loved Deception Point"}],
+        user_msg="Why do you think I'll like Sand and Foam?",
+        discuss_intent="justify_prior",
+    )
+    assert triggered is False
+    assert "finished-read list" not in out.lower()
+
+
+def test_will_i_like_want_title_not_treated_as_finished_read():
+    """Will I like on TBR must keep the fit pitch (past cues about finished reads OK)."""
+    from app.observability import apply_discuss_guard
+
+    # Real failure mode: LLM cites "you loved Sophie's World" while naming the Want title.
+    reply = (
+        "You'll like *The Solitaire Mystery* because you loved *Sophie's World* — "
+        "the same philosophical puzzle energy, father-son quest, and wonder.\n\n"
+        "**About this book**\n"
+        "A boy receives a mysterious deck of cards and sets out to find his father."
+    )
+    out, triggered = apply_discuss_guard(
+        reply,
+        allowed_books=[{"title": "The Solitaire Mystery", "author": "Jostein Gaarder"}],
+        read_list=[{"title": "Sophie's World"}],
+        want_list=[{"title": "The Solitaire Mystery", "author": "Jostein Gaarder"}],
+        user_msg="Why do you think I'll like The Solitaire Mystery?",
+        discuss_intent="justify_prior",
+    )
+    assert triggered is False
+    assert "still on your want list" not in out.lower()
+    assert "finished-read list" not in out
+    assert "Solitaire Mystery" in out
+
+
+def test_about_this_book_heading_not_unlogged_title():
+    """Regression: **About this book** must never fire the unlogged-read guard."""
+    from app.observability import (
+        apply_discuss_guard,
+        discuss_reply_cites_unlogged_as_finished,
+        extract_mentioned_titles,
+    )
+
+    reply = (
+        "You'll like *Project Hail Mary* because you loved *The Martian*'s "
+        "problem-solving energy.\n\n"
+        "**About this book**\n"
+        "A stranded astronaut solves problems with science."
+    )
+    titles = extract_mentioned_titles(reply)
+    assert "About this book" not in titles
+    assert "Project Hail Mary" in titles or "The Martian" in titles
+
+    unlogged = discuss_reply_cites_unlogged_as_finished(
+        reply,
+        read_list=[{"title": "The Martian", "rating": 5}, {"title": "Dune"}],
+        allowed_books=[{"title": "Project Hail Mary"}],
+    )
+    assert unlogged is None
+
+    out, triggered = apply_discuss_guard(
+        reply,
+        [{"id": 1, "title": "Project Hail Mary", "author": "Andy Weir"}],
+        read_list=[{"title": "The Martian", "rating": 5}],
+        user_msg="Why do you think I'll like number 3?",
+        discuss_intent="justify_prior",
+    )
+    assert triggered is False
+    assert "About this book" not in out or "finished-read list" not in out
+    assert "Project Hail Mary" in out or "Martian" in out
+
+
 def test_energy_followup_routes_recommend():
     msg = (
         "hmm not super interesting. Are there any books that talk about "

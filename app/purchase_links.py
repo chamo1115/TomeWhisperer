@@ -30,7 +30,11 @@ async def recommendation_footer_lines_for_user(
     extras = await recommendation_find_book_footer_extras(
         store, phone, pick_count=pick_count
     )
-    return recommendation_footer_lines(extras=extras or None, from_want_list=from_want_list)
+    return recommendation_footer_lines(
+        extras=extras or None,
+        from_want_list=from_want_list,
+        pick_count=pick_count,
+    )
 
 
 def find_book_enabled() -> bool:
@@ -53,11 +57,21 @@ def recommendation_footer_lines(
     *,
     extras: list[str] | None = None,
     from_want_list: bool = False,
+    pick_count: int = 0,
 ) -> list[str]:
     if from_want_list:
+        if pick_count <= 1:
+            discuss = "say which pick you'd like to discuss."
+        elif pick_count == 2:
+            discuss = (
+                "say which number you'd like to discuss, or ask me to compare the two picks."
+            )
+        else:
+            discuss = (
+                "say which number you'd like to discuss, or ask me to compare two picks."
+            )
         lines = [
-            "These are already on your want list — say which number you'd like to discuss, "
-            "or ask me to compare two picks.",
+            f"These are already on your want list — {discuss}",
         ]
     else:
         lines = [

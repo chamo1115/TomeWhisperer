@@ -277,3 +277,74 @@ async def test_provenance_person_on_shelf_photo(test_store, tmp_path: Path):
     imported = next(e for e in events if e["event_type"] == EVENT_IMPORTED)
     assert _meta(imported).get("source_person") == "Ryan"
     assert _meta(imported).get("source_type") == "photo"
+
+
+@pytest.mark.asyncio
+async def test_want_photo_appends_note_when_already_read(test_store, tmp_path: Path):
+    """M1.91b.5 — photo Why still grows memory on already-read titles."""
+    img = tmp_path / "cover.jpg"
+    img.write_bytes(b"anna")
+    phone = "test:photo_already_read"
+    await test_store.add_to_read_list(
+        phone, 1, read_note="also incredible"
+    )
+    preview = _preview(
+        _row("The Martian", book_id=1, author="Andy Weir", catalog_title="The Martian"),
+        image_path=str(img),
+    )
+    result = await apply_photo_import_preview(
+        test_store,
+        phone,
+        preview,
+        target="want",
+        confirm=True,
+        uploads_root=tmp_path / "uploads",
+        reason="airport bookstore haul — denseness weekend",
+    )
+    assert result.added == []
+    assert result.already_read == ["The Martian"]
+    assert result.already_read_notes_kept == ["The Martian"]
+    assert result.notes_saved == 1
+
+    reads = await test_store.get_read_list(phone)
+    row = next(r for r in reads if "Martian" in (r.get("title") or ""))
+    note = row.get("read_note") or ""
+    assert "also incredible" in note
+    assert "airport bookstore haul" in note
+
+    wants = await test_store.get_want_list(phone)
+    assert not any("Martian" in (w.get("title") or "") for w in wants)
+
+    from app.photo_import_telegram import format_photo_import_apply_reply
+
+    reply = format_photo_import_apply_reply(result)
+    assert "kept your note" in reply.casefold()
+    assert "airport bookstore haul" in reply
+    assert "couldn't save that why" not in reply.casefold()
+
+
+@pytest.mark.asyncio
+async def test_read_target_appends_note_when_already_on_read(test_store, tmp_path: Path):
+    img = tmp_path / "cover.jpg"
+    img.write_bytes(b"r")
+    phone = "test:photo_reread_note"
+    await test_store.add_to_read_list(phone, 3, read_note="first pass")
+    preview = _preview(
+        _row("Dune", book_id=3, author="Frank Herbert", catalog_title="Dune"),
+        image_path=str(img),
+    )
+    result = await apply_photo_import_preview(
+        test_store,
+        phone,
+        preview,
+        target="read",
+        confirm=True,
+        uploads_root=tmp_path / "uploads",
+        reason="re-read for nostalgia",
+    )
+    assert result.already_on_list == ["Dune"]
+    assert result.notes_saved == 1
+    reads = await test_store.get_read_list(phone)
+    dune = next(r for r in reads if r["title"] == "Dune")
+    assert "first pass" in (dune.get("read_note") or "")
+    assert "nostalgia" in (dune.get("read_note") or "")

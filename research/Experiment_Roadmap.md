@@ -1,25 +1,27 @@
 # Experiment Roadmap
 
 **Thesis evaluation plan** for dual-memory routing and evidence-grounded decision agents.  
-**Companion:** [Research_Progress.md](./Research_Progress.md)
+**Companion:** [Research_Progress.md](./Research_Progress.md) · **Gates:** [RESEARCH_GATES.md](./RESEARCH_GATES.md)
 
 This document is **research-only**. Product milestones live in `docs/`. When an experiment succeeds, promote invariants to `tests/` as regression guards.
+
+**Scheduling lock (2026-08-12):** Pause new research evals until product **M1.74.8** (Will I like quality) ships. Then follow the resume list in [RESEARCH_GATES.md](./RESEARCH_GATES.md) § Checkpoint.
 
 ---
 
 ## Overview
 
-| Exp | Name | RQ | Status | Script |
-|-----|------|-----|--------|--------|
-| **E1** | Routing accuracy | RQ1, RQ4 | 🟡 Partial | `research/scripts/run_e1_routing_eval.py` |
-| **E2** | Evidence bundle ablation | RQ2, RQ3 | 🔴 Blocked | TBD: `run_e2_evidence_ablation.py` |
-| **E3** | Catalog retrieval ablation | RQ5 | 🟢 Ready | `research/scripts/run_e3_catalog_ablation.py` |
-| **E4** | Retrieve-lock grounding audit | RQ3 (catalog path) | 🟡 Partial | `research/scripts/run_e4_retrieve_lock_audit.py` |
+| Exp | Name | RQ | Status (2026-08-12) | Script |
+|-----|------|-----|---------------------|--------|
+| **E1** | Routing accuracy | RQ1, RQ4 | 🟡 Pilot done (n≈10, G1/G2 ✅); **rerun + expand ≥50 after M1.74.8** | `run_e1_routing_eval.py` |
+| **E2** | Evidence bundle ablation | RQ2, RQ3 | 🔴 **Blocked on script** (product bundles exist) — **thesis priority #1 after E1 rerun** | TBD: `run_e2_evidence_ablation.py` |
+| **E3** | Catalog retrieval ablation | RQ5 | 🟢 Baseline saved (`e3_baseline_catalog`) | `run_e3_catalog_ablation.py` |
+| **E4** | Retrieve-lock grounding audit | RQ3 (catalog path) | 🟡 Baseline saved; **rerun after M1.74.8** | `run_e4_retrieve_lock_audit.py` |
 | **E5** | Two-layer vs monolithic | RQ3 | 🔴 Not started | TBD: `run_e5_two_layer_compare.py` |
-| **E6** | User study | RQ1, H1 (preference) | 🔴 Not started | Protocol in §6 |
-| **E7** | Whisper routing + resolution + friend memory | RQ1, RQ6 | 🔴 Not started | TBD: `run_e7_whisper_eval.py` |
+| **E6** | User study | RQ1, H1 (preference) | 🔴 Formal write-up TBD (playtest/survey exist in product docs) | Protocol in §6 |
+| **E7** | Whisper routing + resolution + friend memory | RQ1, RQ6 | 🔴 Script TBD; pytest interim for G5–G7 | TBD: `run_e7_whisper_eval.py` |
 
-Legend: 🟢 runnable now · 🟡 partial · 🔴 blocked on implementation
+Legend: 🟢 runnable now · 🟡 partial · 🔴 blocked / not started
 
 ---
 

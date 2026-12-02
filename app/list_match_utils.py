@@ -6,7 +6,35 @@ import re
 
 
 def normalize_title_key(title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+    from app.ingest_title import fold_accents
+
+    folded = fold_accents(title or "").lower()
+    # Angels & Demons ≈ Angels and Demons
+    folded = folded.replace("&", " and ")
+    return re.sub(r"[^a-z0-9]+", " ", folded).strip()
+
+
+def title_sql_like_needles(title: str) -> list[str]:
+    """SQL LIKE needles so ``and`` / ``&`` title variants still hit catalog rows."""
+    from app.ingest_title import title_for_catalog_search
+
+    raw = title_for_catalog_search(title).lower().strip()
+    if not raw:
+        return []
+    needles = [raw]
+    if " and " in raw:
+        needles.append(raw.replace(" and ", " & "))
+    if " & " in raw:
+        needles.append(raw.replace(" & ", " and "))
+    # Collapse spaced ampersand variants already covered; keep order, drop dups.
+    out: list[str] = []
+    seen: set[str] = set()
+    for n in needles:
+        n = re.sub(r"\s+", " ", n).strip()
+        if n and n not in seen:
+            seen.add(n)
+            out.append(n)
+    return out
 
 
 def _strip_leading_article(title: str) -> str:

@@ -115,7 +115,54 @@ async def intake_node(state: AgentState) -> AgentState:
         looks_like_chat_single_log_read,
         message_mentions_read_log,
     )
-    from app.intent_utils import looks_like_add_want_request
+    from app.intent_utils import looks_like_add_want_request, looks_like_rec_request
+    from app.moment_nav import looks_like_non_book_capture_text
+    from app.telegram_routes import is_what_next_pinned_message, prepare_what_next_pinned
+
+    # Jobs bar What next — pinned backlog recommend (TW-REG-124; never discuss).
+    if is_what_next_pinned_message(user_msg):
+        await prepare_what_next_pinned(store, phone)
+        read_list = await store.get_read_list(phone)
+        want_list = await store.get_want_list_ids(phone)
+        want_rows = await store.get_want_list(phone)
+        entities = finalize_rec_entities(user_msg, {}, has_recommend=True)
+        return {
+            **state,
+            "action_plan": ["recommend"],
+            "intent": "rec",
+            "entities": entities,
+            "read_list": read_list,
+            "want_list": want_list,
+            "recommend_mode": _recommend_mode_for_turn(
+                user_msg, ["recommend"], state.get("conversation_context", ""), len(want_rows)
+            ),
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+
+    # Discuss / decide phrases must never become free-text custom wants
+    # (e.g. "Im in between Anathem" after Add-books capture clears).
+    if (
+        looks_like_non_book_capture_text(user_msg)
+        and not looks_like_add_want_request(user_msg)
+        and not looks_like_rec_request(user_msg)
+    ):
+        read_list = await store.get_read_list(phone)
+        want_list = await store.get_want_list_ids(phone)
+        return {
+            **state,
+            "action_plan": ["discuss"],
+            "intent": "discuss",
+            "entities": {},
+            "read_list": read_list,
+            "want_list": want_list,
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
 
     if message_mentions_read_log(user_msg) and looks_like_multi_book_log(user_msg, {}):
         titles = extract_book_titles_from_message(user_msg)
@@ -129,6 +176,24 @@ async def intake_node(state: AgentState) -> AgentState:
                 "multiple_books": True,
                 "book_titles": titles,
             },
+            "read_list": read_list,
+            "want_list": want_list,
+            "candidate_books": [],
+            "llm_out": None,
+            "parse_fail": False,
+            "book_ids_recommended": [],
+        }
+
+    from app.reading_start import looks_like_started_reading
+
+    if looks_like_started_reading(user_msg):
+        read_list = await store.get_read_list(phone)
+        want_list = await store.get_want_list_ids(phone)
+        return {
+            **state,
+            "action_plan": ["start_reading"],
+            "intent": "start_reading",
+            "entities": {},
             "read_list": read_list,
             "want_list": want_list,
             "candidate_books": [],
@@ -208,7 +273,23 @@ async def intake_node(state: AgentState) -> AgentState:
         and looks_like_paste_continuation(user_msg, pending_section)
     )
 
-    if paste_continuation or looks_like_paste_import(user_msg):
+    # Card / discuss asks must never be misread as a multi-title paste import
+    # (e.g. "Given my previous read books, why do you think I'll like …").
+    from app.discuss_utils import (
+        looks_like_justify_prior_pick,
+        looks_like_saved_book_discuss_query,
+    )
+    from app.memory_retrieve import looks_like_memory_discuss_query
+    from app.moment_nav import looks_like_non_book_capture_text
+
+    discuss_not_paste = (
+        looks_like_justify_prior_pick(user_msg, state.get("conversation_context", ""))
+        or looks_like_memory_discuss_query(user_msg)
+        or looks_like_saved_book_discuss_query(user_msg)
+        or looks_like_non_book_capture_text(user_msg)
+    )
+
+    if (paste_continuation or looks_like_paste_import(user_msg)) and not discuss_not_paste:
         section = (
             resolve_continuation_section(pending_section, user_msg)
             if paste_continuation and pending_section
@@ -290,10 +371,14 @@ async def intake_node(state: AgentState) -> AgentState:
             if len(ordinals) >= 2:
                 entities["multiple_books"] = True
         elif len(titles) >= 2:
-            entities["book_titles"] = titles
+            from app.ingest_title import sanitize_title_author_entities
+
+            entities = sanitize_title_author_entities({"book_titles": titles})
             entities["multiple_books"] = True
         elif len(titles) == 1:
-            entities["title"] = titles[0]
+            from app.ingest_title import sanitize_title_author_entities
+
+            entities = sanitize_title_author_entities({"title": titles[0]})
         if entities:
             read_list = await store.get_read_list(phone)
             want_list = await store.get_want_list_ids(phone)

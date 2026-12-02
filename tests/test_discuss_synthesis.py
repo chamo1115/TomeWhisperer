@@ -296,6 +296,17 @@ def test_discuss_guard_catches_want_as_read():
     assert msg is not None
     assert "want list" in msg.lower()
 
+    # Discuss subject (allowed) must not be flagged — Will I like on that Want title.
+    assert (
+        discuss_reply_cites_want_as_finished(
+            "You'll like *The Kite Runner* because you loved Crime and Punishment.",
+            [{"title": "The Kite Runner"}],
+            [{"title": "Crime and Punishment"}],
+            allowed_books=[{"title": "The Kite Runner"}],
+        )
+        is None
+    )
+
 
 @pytest.mark.asyncio
 async def test_list_row_combines_memory_and_catalog(test_store):
@@ -307,7 +318,7 @@ async def test_list_row_combines_memory_and_catalog(test_store):
     want = await test_store.get_want_list(phone)
     book = await list_row_to_discuss_book(test_store, phone, want[0])
     assert "Andy Weir again please" in book["description"]
-    assert "Catalog:" in book["description"]
+    assert "Catalog" in book["description"]
     assert "lone astronaut" in book["description"].lower()
 
 

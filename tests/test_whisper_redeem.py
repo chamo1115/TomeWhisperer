@@ -69,15 +69,15 @@ async def test_build_whisper_redeem_view(test_store):
     assert view.card_kind == WhisperCardKind.ADD_TBR
     assert "Aurelio" in view.card_text
     assert "Hyperion" in view.card_text
-    assert "Add to TBR" in view.card_text
-    btn = view.reply_markup["inline_keyboard"][0][0]
-    assert btn["text"] == "Add to TBR"
-    assert btn["callback_data"] == whisper_tbr_callback_data(row["whisper_token"])
+    assert "Add" in view.card_text
+    row_btns = view.reply_markup["inline_keyboard"][0]
+    assert [b["text"] for b in row_btns] == ["Add", "Skip"]
+    assert row_btns[0]["callback_data"] == whisper_tbr_callback_data(row["whisper_token"])
 
 
 @pytest.mark.asyncio
-async def test_build_whisper_redeem_view_already_on_want_perspective(test_store):
-    """E1: already on TBR → Yes/No perspective confirm, not Add to TBR."""
+async def test_build_whisper_redeem_view_already_on_want_uses_add_skip(test_store):
+    """Already on Want → same Add/Skip CTAs; Add saves memory only."""
     recipient = "tg:e1_want"
     await test_store.add_custom_want(recipient, "E1 Perspective Book")
     row = await create_book_whisper(
@@ -93,19 +93,13 @@ async def test_build_whisper_redeem_view_already_on_want_perspective(test_store)
     )
     assert view is not None
     assert view.card_kind == WhisperCardKind.ADD_PERSPECTIVE
-    assert "already on your TBR" in view.card_text
+    assert "already on your Want list" in view.card_text
     assert "Person B" in view.card_text
     assert "Reading Memory" in view.card_text
-    assert "Add to TBR" not in view.card_text
     row_btns = view.reply_markup["inline_keyboard"][0]
-    assert {b["text"] for b in row_btns} == {"Yes", "No"}
-    assert any(
-        b["callback_data"] == whisper_mem_yes_callback_data(row["whisper_token"])
-        for b in row_btns
-    )
-    assert any(
-        b["callback_data"] == whisper_mem_no_callback_data(row["whisper_token"])
-        for b in row_btns
+    assert [b["text"] for b in row_btns] == ["Add", "Skip"]
+    assert row_btns[0]["callback_data"] == whisper_tbr_callback_data(
+        row["whisper_token"]
     )
 
 
@@ -293,8 +287,8 @@ async def test_telegram_whisper_start_handler(test_store):
     assert kwargs.get("parse_mode") == "HTML"
     assert "Aurelio" in mock_send.call_args.args[1]
     assert "Dune" in mock_send.call_args.args[1]
-    markup = kwargs["reply_markup"]["inline_keyboard"][0][0]
-    assert markup["text"] == "Add to TBR"
+    row_btns = kwargs["reply_markup"]["inline_keyboard"][0]
+    assert [b["text"] for b in row_btns] == ["Add", "Skip"]
 
 
 @pytest.mark.asyncio
@@ -338,7 +332,7 @@ async def test_telegram_whisper_tbr_callback(test_store):
 
 
 @pytest.mark.asyncio
-async def test_telegram_whisper_already_want_shows_yes_no(test_store):
+async def test_telegram_whisper_already_want_shows_add_skip(test_store):
     from app.telegram_handlers import process_telegram_update
 
     recipient_chat = 4242
@@ -367,10 +361,39 @@ async def test_telegram_whisper_already_want_shows_yes_no(test_store):
             await process_telegram_update(update)
 
     body = mock_send.call_args.args[1]
-    assert "already on your TBR" in body
+    assert "already on your Want list" in body
     assert "Sam" in body
     markup = mock_send.call_args.kwargs["reply_markup"]["inline_keyboard"][0]
-    assert {b["text"] for b in markup} == {"Yes", "No"}
+    assert [b["text"] for b in markup] == ["Add", "Skip"]
+
+
+@pytest.mark.asyncio
+async def test_redeem_on_read_list_merges_note_only(test_store):
+    recipient = "tg:read_mem"
+    await test_store.add_custom_read(
+        recipient, "Finished Whisper Book", read_note="loved it"
+    )
+    row = await create_book_whisper(
+        test_store,
+        sender_user_id="tg:friend-r",
+        sender_display_name="Ryan",
+        sender_note="still think about the ending",
+        source="catalog",
+        custom_title="Finished Whisper Book",
+    )
+    result = await redeem_whisper(
+        test_store, row["whisper_token"], recipient_phone=recipient
+    )
+    assert result.status == WhisperRedeemStatus.ON_READ_LIST
+    note = await test_store.get_read_note(
+        recipient, custom_title="Finished Whisper Book"
+    )
+    assert note and "loved it" in note
+    assert "still think about the ending" in note
+    friends = await test_store.list_friend_recommendations(recipient)
+    assert any("still think about the ending" in str(f.get("message") or "") for f in friends)
+    # Must not also land on want list.
+    assert not await test_store.has_want_title(recipient, "Finished Whisper Book", None)
 
 
 @pytest.mark.asyncio

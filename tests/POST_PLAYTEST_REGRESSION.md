@@ -287,7 +287,10 @@ These are the **query surfaces** that make memory useful. Write-side provenance 
 
 | ID | Experience | Status today | Target beta behavior | Related |
 |----|------------|--------------|----------------------|---------|
-| PP-MEM-001 | **Why is this here?** | Partial — `why did I save [title]?` | Cite **all** provenance (each person/label + reason); fail closed | **M1.73** |
+| PP-MEM-001 | **Why is this here?** | **`fixed`** (2026-08-06) | Cite **all** provenance; fail closed; sectioned Why/Who/What-I-thought | **M1.73** ✅ |
+| PP-MEM-001b | **Who recommended [title]?** | **`fixed`** (2026-08-06) | Book-centric; every friend; ≠ friend-list ask | **M1.73** ✅ |
+| PP-MEM-001c | **What did I think about [title]?** | **`fixed`** (2026-08-06) | User note first; friends secondary | **M1.73** ✅ |
+| PP-MEM-001d | **Meaning-recovery Synthesis (Why/Who)** | **`fixed`** (2026-08-07) | Rich person↔book Synthesis (not N-friends filler / dry templates); Memory=receipts; About=catalog | **M1.73b** ✅ |
 | PP-MEM-002 | **Read next** | Partial — backlog-first recommend | Cite memory; exclude currently-reading | M1.8 · M1.71 |
 | PP-MEM-003 | **What did [person] recommend?** | Partial — friend memory | List that friend’s books only; no invent | M1.72 |
 | PP-MEM-003b | **What did I save from [label]?** | Open | BookTok / Lex / podcast via `source_label` | M1.72 |
@@ -297,7 +300,7 @@ These are the **query surfaces** that make memory useful. Write-side provenance 
 | PP-MEM-006 | **Started / currently reading** | Open | Start date/status | M1.71 |
 | PP-MEM-007 | **While-reading memories** | Deferred | Mid-read quotes | M1.71 Phase 2 |
 
-**Rule:** Do not mark PP-MEM cases `fixed` until M1.73+ automated or Suite PP-B passes. M1.91 only guarantees **writes**.
+**Rule:** PP-MEM-001 / 001b / 001c marked `fixed` after M1.73.6 automated smoke (S1–S3) + Anathem/Dune TG playtest. **PP-MEM-001d** marked `fixed` after M1.73b Phase 4 (TC1–TC10 + Klara/Anathem quality lock, 2026-08-07). Other PP-MEM rows stay open until their milestones.
 
 ---
 
@@ -314,17 +317,17 @@ These are the **query surfaces** that make memory useful. Write-side provenance 
 | **forbidden** | Silent write on link open (no tap); inventing catalog blurb as the friend’s note |
 | **automated_test** | `tests/test_whisper_redeem.py` · `tests/test_provenance_phase_c.py` |
 
-### PP-WHISPER-002 — Already on TBR → Yes/No perspective confirm (PP18)
+### PP-WHISPER-002 — Already on Want/Read → Add/Skip (smart memory)
 
 | Field | Value |
 |-------|-------|
-| **status** | `fixed` (M1.91.E1) |
-| **source** | PP18 lock · E3 Anathem Jordan/Priya |
-| **user_msg** | Open second friend’s whisper for a title **already** on want |
-| **expected** | Card: “*Title* is already on your TBR. *Person* thinks… because *Y*. Add this to your Reading Memory?” Buttons **Yes** / **No** — **not** “Add to TBR” |
-| **Yes** | Append `friend_recommendations` + friend event; confirm “kept this whisper as another source”; mark token redeemed |
-| **No** | Mark token redeemed; **no** new friend row / event; copy “won’t add that recommendation…” |
-| **automated_test** | `tests/test_whisper_redeem.py` (`test_build_whisper_redeem_view_already_on_want_perspective`, `test_decline_whisper_no_memory_writes`, `test_redeem_yes_on_already_want_appends_friend`, Telegram callback tests) |
+| **status** | `fixed` (inbox smart Add) |
+| **source** | PP18 → simplified to two CTAs |
+| **user_msg** | Open whisper for a title **already** on want or read |
+| **expected** | Card explains already on shelf; buttons **Add** / **Skip** only |
+| **Add** | Memory/receipts only (merge note + friend row/event); no duplicate shelf row; mark redeemed |
+| **Skip** | Mark redeemed; no memory writes |
+| **automated_test** | `tests/test_whisper_redeem.py` (`test_build_whisper_redeem_view_already_on_want_uses_add_skip`, `test_redeem_on_read_list_merges_note_only`, decline/redeem friends tests) |
 
 ### PP-WHISPER-003 — Multi-friend same title (append-only)
 
@@ -341,9 +344,9 @@ These are the **query surfaces** that make memory useful. Write-side provenance 
 
 | Field | Value |
 |-------|-------|
-| **status** | `guard` (code path) |
-| **expected** | Distinct copy (“You’ve already read… keep in Reading Memory?”) + Yes/No — not Add to TBR |
-| **automated_test** | Covered via `WhisperCardKind.KEEP_ON_READ` in `whisper_redeem.py` / view builder |
+| **status** | `fixed` (smart Add) |
+| **expected** | Distinct copy (“You’ve already read…”) + **Add** / **Skip**; Add merges read note + friend memory |
+| **automated_test** | `test_redeem_on_read_list_merges_note_only` |
 
 ### PP-WHISPER-005 — Sender outbox “what did I tell X?”
 
@@ -485,13 +488,99 @@ These are the **query surfaces** that make memory useful. Write-side provenance 
 
 ---
 
-## Manual Suite PP-B — Memory query beta (after M1.73)
+## Manual Suite PP-B — Memory query beta (M1.73) ✅ automated core
 
-1. Dense shelf: paste + whisper + photo-with-reason (CLI smoke OK for photo reason).
-2. `why did I save [title]?` → cites **all** stored sources (PP-MEM-001).
-3. `what should I read?` → cites memory.
-4. `what did [friend] recommend?` → only their rows.
-5. Finish with a thought → later WHY / Read next improves.
+**Automated (required):**
+```bash
+./tomewhisperer/bin/python -m pytest \
+  tests/test_m173_routing.py \
+  tests/test_m173_multisource.py \
+  tests/test_m173_smoke_shapes.py \
+  tests/test_memory_discuss.py -q
+```
+
+**Manual (optional spot-check on Telegram):**
+1. Dense shelf: paste + whisper + photo (photo reason UI still → M1.91b).
+2. `why did I save [title]?` → cites **all** stored sources (PP-MEM-001). Multi-friend: Anathem / Maya+Jordan+Priya — playtest ✅ 2026-08-06.
+3. `who recommended [title]?` → book-centric; lists every friend on file.
+4. `what did I think about [title]?` → user note first; friends secondary.
+5. `what did [friend] recommend?` → only their rows (unchanged friend-list path).
+6. **Smoke shapes S1–S3:** automated in `tests/test_m173_smoke_shapes.py` (only-your-note · one-friend · custom-title).
+
+**Playtest result (2026-08-06):** Why/Who/Tell-me-more/What-I-thought OK after assembly harden. Suite PP-B core closed with M1.73.6.
+
+---
+
+## Manual Suite PP-D — Meaning-recovery Synthesis (M1.73b Phase 4) ✅
+
+**Contract:** PP19 — Synthesis = person↔book meaning recovery; **Memory (raw)** = exact receipts; **About** = catalog only. Job 2 (“why read **now**?”) is **not** this suite → M1.8.
+
+**Automated (required):**
+```bash
+./tomewhisperer/bin/python -m pytest \
+  tests/test_m173b_phase1_prompts.py \
+  tests/test_m173b_phase2_facts.py \
+  tests/test_m173b_phase3_postprocess.py \
+  tests/test_m173_smoke_shapes.py \
+  tests/test_memory_query_routing.py \
+  tests/test_observability.py -q
+```
+
+**Setup (Telegram `tg:5988752925` or equivalent dense demo user):**
+- Anathem: user note + Maya / Jordan / Priya whispers (Suite PP-C)
+- Klara: Elena whisper only (no user note)
+- Circe: Lex Fridman capture note (no mythology-as-save-reason)
+- Educated (or similar): on list, empty note + friends
+- Optional: Atomic Habits (note only); Martian (finished + note)
+
+**Restart** `python scripts/run_telegram_polling.py` before the pass.
+
+### TC table (live)
+
+| ID | Ask | Expect Synthesis | Expect Memory | Expect About | Must **not** |
+|----|-----|------------------|---------------|--------------|--------------|
+| **TC1** | `Why did I save Anathem?` | User denseness note + **all three** friends (Maya/Jordan/Priya); rich weave OK | Exact note + 3 whispers | Catalog 1–2 complete sentences | “N friends also pointed you here” as whole Synthesis; awkward `*Priya* highlighted reminds me…` append |
+| **TC2** | `Who recommended Anathem?` | Lead with Maya/Jordan/Priya angles; **append user note** (“Your own note reflects… denseness…”) | Same receipts | Catalog complete (not mid-cut `...`) | Open with “You saved…”; omit user note when one exists |
+| **TC3** | `Why did I save Atomic Habits?` (note only) | Leads with note (“start before Monday”) | Note only | Catalog OK | Invented friends |
+| **TC4** | `Why did I save Klara and the Sun?` | **Rich** 2-sentence shape naming Elena (playtest gold). Accepted lead: “You saved… drawn to… *Elena*’s recommendation…”. Memory still shows Elena whisper | Elena quote only | Catalog OK | Dry “That’s the reason on file…”; one-liner “You noted its impact…”; catalog genre lecture without Elena |
+| **TC5** | `Why did I save Educated?` | Honest short — nothing on file | Empty / nothing on file | Catalog OK | Invented diary / life stage / shelf taste as memory |
+| **TC6** | `Why did I save The Martian?` | Note (flight home); status/rating nice-to-have | Note | Catalog OK | Fake finish facts |
+| **TC7** | `Why did I save Circe?` | Lex Fridman / “slow then gorgeous” | Note with Lex | Catalog OK (myth plot OK **here**) | **Mythology / historical fiction** as the save reason in Synthesis |
+| **TC8** | Why with shelf echo | ≤1 finished-read comparison or none | This title only | Catalog OK | Dump many finished reads / default Foundation |
+| **TC9** | Any Why/Who with catalog | No Goodreads-style plot dump in Synthesis | No catalog sentences | Plot lives here | Synthesis that could pass as a blurb |
+| **TC10** | `Why should I read Anathem now?` | Decide-now pitch — **not** Memory/Synthesis/About Why layout | — | — | Treating Job 2 as M1.73b Why |
+
+### Playtest gold shapes (do not “fix” these away)
+
+**Klara (friend-only) — accepted 2026-08-07 (#1175):**
+```
+Memory: Elena whisper quote
+Synthesis: You saved *Klara…* because you were drawn to its quiet and devastating narrative…
+           *Elena*’s recommendation highlighted how it pairs perfectly with the Ishiguro…
+About: catalog
+```
+Attribution purity note: leading with Elena is stricter; leading with “You saved…” + naming Elena was **preferred in playtest** for warmth. Memory (raw) remains the receipt. Do **not** collapse to dry default templates.
+
+**Anathem Why — accepted (#1173):**
+User denseness anchor + “friends like *Maya*, *Jordan*, and *Priya*… further solidified…”.
+
+**Anathem Who — accepted (#1176):**
+All three friends with angles + “Your own note reflects… denseness…”.
+
+### Learnings / anti-patterns (M1.73b)
+
+| Learning | Do | Don't |
+|----------|----|-------|
+| Post-process vs LLM prose | Upgrade **thin stubs** only; leave rich LLM drafts alone when friends are named | Force-replace good Synthesis with dry “reason on file” templates |
+| Under-attribution | Prefer preferred weave naming **all** friends; or leave 2-of-3 alone if weave would be awkward | Append `*Priya* highlighted reminds me…` |
+| Friend-only Why | Rich 2-sentence Klara shape; Memory shows friend | Attribute whisper under “You wrote:” |
+| Genres metadata | Omit Genres from Why/Who prompt; strip ungrounded genre sentences | Let Mythology / Historical Fiction become the save reason (Circe) |
+| About truncation | Complete sentences; replace `...` stubs with catalog blurb | Hard `max_len=420` mid-word cuts |
+| Empty evidence | Honest “nothing on file” | Invent diary; soft shelf-guess → **M1.73c.4** (parked) |
+| Who + user note | Always acknowledge denseness / own note when on file | Friend-only Who when user note exists |
+| Job 2 | Separate route / prompt | Fold “read now” into Why-saved |
+
+**Playtest result (2026-08-07):** Phase 4 PASS after Klara rich-upgrade + Who user-note append. Soft/parked: Educated shelf hypothesis (M1.73c.4); light taste-padding on note-only; Elena-first vs You-saved lead (accepted).
 
 ---
 
@@ -509,10 +598,39 @@ These are the **query surfaces** that make memory useful. Write-side provenance 
 
 ---
 
+## Manual Suite PP-E — Title-add, covers, capture (M1.74.8 polish) 🟡
+
+**Status:** Code landed **2026-08-17**; run once after restart before continuing M1.74.8 golden quality work.
+
+**Prereq:** `python scripts/run_telegram_polling.py` · demo user `tg:5988752925`
+
+| # | Steps | Expect |
+|---|--------|--------|
+| E1 | Add books → Want → Title & Author → `The Whistler` → note ask → `skip` | One “Saved…” + note ask; **no** “saved without a note”; card with cover or placeholder; optional progress ping on ingest only |
+| E2 | My books → **The Partner** | Stored cover or `[The Partner by John Grisham — cover image]`; **no** “Looking for the right match…” |
+| E3 | My books → **The Broker** | English cover (not Italian art) |
+| E4 | My books → **The Boys from Biloxi** | Teaser `legal thriller · crime · Mississippi` (not “John Grisham novel.”) |
+| E5 | Add books → Title & Author → `Im in between Anathem` | “Doesn't look like a book title”; **not** on Want list |
+| E6 | Add books → Title → `Sycamore Row` → `skip` | Catalog match + card (not custom `Scymore Row`) |
+
+**pytest guards:**
+
+```bash
+pytest tests/test_pending_title_note.py tests/test_covers_matching.py \
+  tests/test_m174_phase1_book_card.py tests/test_m174_phase2_entry.py -q
+```
+
+**Known open:** typo/off-catalog silent custom (`Scymore Row`) → **M1.7c.1b**; Angels Simon whisper not in Memory Receipts.
+
+---
+
 ## Changelog
 
 | Date | Change |
 |------|--------|
+| 2026-08-17 | **M1.74.8 polish:** Manual Suite PP-E (title-add, covers, capture); cover ingest vs reopen policy; no-cover placeholder |
+| 2026-08-07 | **M1.73b Phase 4:** PP-MEM-001d · Suite PP-D (TC1–TC10 + Klara/Anathem gold shapes + anti-patterns) |
+| 2026-08-06 | M1.73 close: PP-MEM-001/b/c · Suite PP-B · smoke S1–S3 (`test_m173_smoke_shapes.py`) |
 | 2026-08-06 | M1.91 close-out: PP-CAP-008–010 · PP-WHISPER-001–004 · PP-PROV-001–006 · Suite PP-C · provenance pytest commands; E3 Anathem pass |
 | 2026-08-04 | M1.91 Phase D: PP-CAP-004–007 · confirm route map · demo smoke script |
 | 2026-07-31 | Initial post-playtest catalog; promote Telegram `screenshot_06` / `11` into fixtures; MANIFEST + verify script |

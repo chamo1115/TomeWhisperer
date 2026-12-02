@@ -20,7 +20,11 @@ from app.photo_import_telegram import (
     extract_photo_message,
     format_photo_import_apply_reply,
     format_photo_import_preview_message,
+    format_why_save_prompt,
+    handle_pending_photo_reason_reply,
     looks_like_photo_import_reply,
+    looks_like_photo_reason_skip,
+    looks_like_use_photo_caption,
     parse_photo_import_callback,
     photo_import_callback_data,
     photo_import_inline_keyboard,
@@ -161,10 +165,29 @@ def test_apply_reply_uses_reading_memory_language():
         selected_count=1,
         reason_note="via BookTok — loved the vibe",
         source_type="screenshot",
+        notes_saved=1,
     )
     text = format_photo_import_apply_reply(result)
     assert "Added 1 book to Reading Memory" in text
     assert "Why: via BookTok" in text
+
+
+def test_apply_reply_already_read_keeps_note_honest():
+    result = PhotoImportApplyResult(
+        confirmed=True,
+        target="want",
+        already_read=["Anna Karenina"],
+        already_read_notes_kept=["Anna Karenina"],
+        notes_saved=1,
+        selected_count=1,
+        reason_note="top Russian novels — try Tolstoy after Dostoevsky",
+        source_type="photo",
+    )
+    text = format_photo_import_apply_reply(result)
+    assert "already read" in text.casefold()
+    assert "kept your note" in text.casefold()
+    assert "Why: top Russian novels" in text
+    assert "Only saved personal notes" not in text
 
 
 @pytest.mark.asyncio
@@ -189,6 +212,7 @@ async def test_pick_specific_row_indices(test_store, tmp_path: Path):
         "pick",
         row_indices=[1, 3],
         uploads_root=tmp_path / "uploads",
+        ask_reason=False,
     )
     assert cleared is True
     wants = await test_store.get_want_list(phone)
@@ -235,7 +259,11 @@ async def test_confirm_import_writes_want(test_store, tmp_path: Path):
     )
     await set_pending_photo_import(test_store, phone, preview=preview)
     reply, cleared = await apply_pending_photo_import_action(
-        test_store, phone, "import", uploads_root=tmp_path / "uploads"
+        test_store,
+        phone,
+        "import",
+        uploads_root=tmp_path / "uploads",
+        ask_reason=False,
     )
     assert cleared is True
     assert "Reading Memory" in reply
@@ -261,7 +289,11 @@ async def test_import_all_includes_custom(test_store, tmp_path: Path):
     )
     await set_pending_photo_import(test_store, phone, preview=preview)
     await apply_pending_photo_import_action(
-        test_store, phone, "import_all", uploads_root=tmp_path / "uploads"
+        test_store,
+        phone,
+        "import_all",
+        uploads_root=tmp_path / "uploads",
+        ask_reason=False,
     )
     reads_or_wants = await test_store.get_want_list(phone)
     titles = {w["title"] for w in reads_or_wants}
@@ -332,16 +364,21 @@ async def test_process_update_callback_import(test_store, tmp_path: Path):
     )
     await set_pending_photo_import(test_store, phone, preview=preview)
 
+    sent: list[str] = []
+
+    async def capture_send(chat_id, text, **kwargs):
+        sent.append(text or "")
+        return {}
+
     with (
         patch("app.telegram_handlers.answer_callback_query", new=AsyncMock()),
         patch("app.telegram_handlers.edit_message_reply_markup", new=AsyncMock()),
-        patch("app.telegram_handlers.send_message", new=AsyncMock(return_value={})),
+        patch("app.telegram_handlers.send_message", new=AsyncMock(side_effect=capture_send)),
         patch(
             "app.photo_import_apply.photo_ingest_uploads_root",
             return_value=tmp_path / "uploads",
         ),
     ):
-        # Force uploads via apply path — patch apply's default by setting image under tmp
         await process_telegram_update(
             {
                 "update_id": 2,
@@ -357,9 +394,155 @@ async def test_process_update_callback_import(test_store, tmp_path: Path):
             }
         )
 
+    # M1.91b — Import stashes selection and asks Why-save (does not apply yet)
+    assert any("Why save these" in t for t in sent)
+    pending = await get_pending_photo_import(test_store, phone)
+    assert pending is not None
+    assert pending.get("awaiting_reason") is True
+    assert await test_store.get_want_list(phone) == []
+
+
+@pytest.mark.asyncio
+async def test_why_save_prompt_and_helpers():
+    assert "Why save these" in format_why_save_prompt()
+    with_cap = format_why_save_prompt(caption="BookTok haul")
+    assert "BookTok haul" in with_cap
+    assert "use caption" in with_cap.casefold()
+    assert looks_like_photo_reason_skip("skip")
+    assert looks_like_photo_reason_skip("no reason")
+    assert looks_like_use_photo_caption("use caption")
+    assert looks_like_use_photo_caption("caption")
+
+
+@pytest.mark.asyncio
+async def test_import_then_reason_persists_want_note(test_store, tmp_path: Path):
+    phone = "tg:why91b"
+    img = tmp_path / "cover.jpg"
+    img.write_bytes(b"jpeg")
+    preview = PhotoImportPreview(
+        image_path=str(img),
+        rows=[_row("The Martian", book_id=1, author="Andy Weir")],
+    )
+    await set_pending_photo_import(
+        test_store, phone, preview=preview, caption="saw on BookTok"
+    )
+    prompt, cleared = await apply_pending_photo_import_action(
+        test_store, phone, "import", uploads_root=tmp_path / "uploads"
+    )
+    assert cleared is False
+    assert "Why save these" in prompt
+    assert "saw on BookTok" in prompt
+    pending = await get_pending_photo_import(test_store, phone)
+    assert pending and pending.get("awaiting_reason") is True
+
+    reply, cleared = await handle_pending_photo_reason_reply(
+        test_store,
+        phone,
+        "for a denseness weekend",
+        uploads_root=tmp_path / "uploads",
+    )
+    assert reply is not None
+    assert cleared is True
+    assert "Why: for a denseness weekend" in reply
     wants = await test_store.get_want_list(phone)
-    assert any(w["title"] == "The Martian" for w in wants)
+    martian = next(w for w in wants if w["title"] == "The Martian")
+    assert "for a denseness weekend" in (martian.get("want_note") or "")
     assert await get_pending_photo_import(test_store, phone) is None
+
+
+@pytest.mark.asyncio
+async def test_use_caption_as_reason(test_store, tmp_path: Path):
+    phone = "tg:why91bcap"
+    img = tmp_path / "cover.jpg"
+    img.write_bytes(b"jpeg")
+    preview = PhotoImportPreview(
+        image_path=str(img),
+        rows=[_row("Dune", book_id=3, author="Frank Herbert")],
+    )
+    await set_pending_photo_import(
+        test_store, phone, preview=preview, caption="airport bookstore haul"
+    )
+    await apply_pending_photo_import_action(
+        test_store, phone, "import", uploads_root=tmp_path / "uploads"
+    )
+    reply, cleared = await handle_pending_photo_reason_reply(
+        test_store, phone, "use caption", uploads_root=tmp_path / "uploads"
+    )
+    assert cleared is True
+    assert "airport bookstore haul" in (reply or "")
+    wants = await test_store.get_want_list(phone)
+    dune = next(w for w in wants if w["title"] == "Dune")
+    assert "airport bookstore haul" in (dune.get("want_note") or "")
+
+
+@pytest.mark.asyncio
+async def test_skip_reason_imports_without_note(test_store, tmp_path: Path):
+    phone = "tg:why91bskip"
+    img = tmp_path / "cover.jpg"
+    img.write_bytes(b"jpeg")
+    preview = PhotoImportPreview(
+        image_path=str(img),
+        rows=[_row("The Martian", book_id=1)],
+    )
+    await set_pending_photo_import(test_store, phone, preview=preview)
+    await apply_pending_photo_import_action(
+        test_store, phone, "import", uploads_root=tmp_path / "uploads"
+    )
+    reply, cleared = await handle_pending_photo_reason_reply(
+        test_store, phone, "skip", uploads_root=tmp_path / "uploads"
+    )
+    assert cleared is True
+    assert "Reading Memory" in (reply or "")
+    wants = await test_store.get_want_list(phone)
+    martian = next(w for w in wants if w["title"] == "The Martian")
+    assert not (martian.get("want_note") or "").strip()
+
+
+@pytest.mark.asyncio
+async def test_process_update_reason_text_before_agent(test_store, tmp_path: Path):
+    phone = "tg:9100"
+    img = tmp_path / "c.jpg"
+    img.write_bytes(b"z")
+    preview = PhotoImportPreview(
+        image_path=str(img),
+        rows=[_row("The Martian", book_id=1)],
+    )
+    await set_pending_photo_import(test_store, phone, preview=preview)
+    await apply_pending_photo_import_action(
+        test_store, phone, "import", uploads_root=tmp_path / "uploads"
+    )
+
+    sent: list[str] = []
+
+    async def capture_send(chat_id, text, **kwargs):
+        sent.append(text or "")
+        return {}
+
+    with (
+        patch("app.telegram_handlers.send_message", new=AsyncMock(side_effect=capture_send)),
+        patch("app.telegram_handlers.send_chat_action", new=AsyncMock()),
+        patch("app.telegram_handlers.sync_telegram_user_profile", new=AsyncMock()),
+        patch("app.telegram_handlers._deliver_agent_reply", new=AsyncMock()) as agent,
+        patch(
+            "app.photo_import_apply.photo_ingest_uploads_root",
+            return_value=tmp_path / "uploads",
+        ),
+    ):
+        await process_telegram_update(
+            {
+                "update_id": 91,
+                "message": {
+                    "chat": {"id": 9100},
+                    "from": {"id": 9100, "first_name": "T"},
+                    "text": "vacation stack from the airport",
+                },
+            }
+        )
+
+    agent.assert_not_called()
+    assert any("vacation stack" in t for t in sent)
+    wants = await test_store.get_want_list(phone)
+    assert "vacation stack from the airport" in (wants[0].get("want_note") or "")
 
 
 @pytest.mark.asyncio

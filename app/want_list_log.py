@@ -142,6 +142,39 @@ def _want_entry_metadata(
     )
 
 
+async def _coalesce_and_split_fragments(
+    store: Store,
+    fragments: list[str],
+) -> list[str]:
+    """Rejoin accidental 'and' splits when the compound title is in the catalog.
+
+    e.g. ``The Master`` + ``Margarita by Milhaud Bulgakov`` → one fragment when
+    *The Master and Margarita* resolves locally.
+    """
+    if len(fragments) < 2:
+        return fragments
+    from app.book_match import pick_exact_title_match
+    from app.shelf_ingest import resolve_import_catalog_match
+
+    out: list[str] = []
+    i = 0
+    while i < len(fragments):
+        if i + 1 < len(fragments) and " by " not in fragments[i].lower():
+            combined = f"{fragments[i].strip()} and {fragments[i + 1].strip()}"
+            title, author = parse_title_author(combined)
+            book = await resolve_import_catalog_match(store, title, author)
+            if book is not None and (
+                pick_exact_title_match(title, [book]) is not None
+                or pick_exact_title_match(title.split(":")[0].strip(), [book]) is not None
+            ):
+                out.append(combined)
+                i += 2
+                continue
+        out.append(fragments[i])
+        i += 1
+    return out
+
+
 async def batch_add_wants(
     store: Store,
     phone: str,
@@ -162,6 +195,32 @@ async def batch_add_wants(
         work = [BatchWantEntry(fragment=t) for t in titles[:cap]]
     else:
         work = []
+
+    if len(work) >= 2:
+        coalesced = await _coalesce_and_split_fragments(
+            store, [item.fragment for item in work]
+        )
+        if len(coalesced) < len(work):
+            # Preserve notes from the first fragment of each coalesced pair.
+            by_frag = {item.fragment: item for item in work}
+            rebuilt: list[BatchWantEntry] = []
+            for frag in coalesced:
+                base = by_frag.get(frag)
+                if base is not None:
+                    rebuilt.append(base)
+                else:
+                    # Combined fragment — keep provenance from the left piece when possible.
+                    left = frag.split(" and ", 1)[0].strip()
+                    seed = by_frag.get(left) or work[0]
+                    rebuilt.append(
+                        BatchWantEntry(
+                            fragment=frag,
+                            want_note=seed.want_note,
+                            recommender=seed.recommender,
+                            provenance_source=seed.provenance_source,
+                        )
+                    )
+            work = rebuilt
 
     result = BatchWantResult()
     read_books = await store.get_read_list(phone)

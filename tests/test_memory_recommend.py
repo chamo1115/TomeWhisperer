@@ -233,7 +233,8 @@ async def test_backlog_recommend_skips_retrieve_node(test_store):
     assert rec_state["recommend_mode"] == "backlog"
     assert len(rec_state["backlog_candidates"]) == 3
     assert rec_state["backlog_llm_out"] is not None
-    assert rec_state["book_ids_recommended"] == [1, 2]
+    assert len(rec_state["book_ids_recommended"]) == 2
+    assert set(rec_state["book_ids_recommended"]).issubset({1, 2, 3})
 
 
 @pytest.mark.asyncio

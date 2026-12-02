@@ -1,4 +1,4 @@
-"""Pending photo-import preview in profile_json (M1.9 Slice D)."""
+"""Pending photo-import preview in profile_json (M1.9 Slice D + M1.91b Why-save)."""
 
 from __future__ import annotations
 
@@ -46,19 +46,48 @@ async def set_pending_photo_import(
     *,
     preview: PhotoImportPreview,
     target: str = "want",
+    caption: str | None = None,
 ) -> dict[str, Any]:
     now = _utcnow()
-    payload = {
+    payload: dict[str, Any] = {
         "preview": preview.to_dict(),
         "target": target if target in {"want", "read"} else "want",
         "created_at": now.isoformat(),
         "expires_at": (now + timedelta(minutes=PENDING_PHOTO_IMPORT_TTL_MINUTES)).isoformat(),
+        "awaiting_reason": False,
+        "pending_action": None,
+        "row_indices": None,
     }
+    cap = (caption or "").strip()
+    if cap:
+        payload["caption"] = cap[:500]
     user = await store.get_or_create_user(phone)
     profile = dict(user.get("profile_json") or {})
     profile[PENDING_PHOTO_IMPORT_KEY] = payload
     await store.update_profile(phone, profile)
     return payload
+
+
+async def update_pending_photo_import(
+    store: Store,
+    phone: str,
+    **fields: Any,
+) -> dict[str, Any] | None:
+    """Merge fields into the current pending photo-import payload."""
+    pending = await get_pending_photo_import(store, phone)
+    if not pending:
+        return None
+    updated = dict(pending)
+    updated.update(fields)
+    # Refresh TTL on interaction.
+    updated["expires_at"] = (
+        _utcnow() + timedelta(minutes=PENDING_PHOTO_IMPORT_TTL_MINUTES)
+    ).isoformat()
+    user = await store.get_or_create_user(phone)
+    profile = dict(user.get("profile_json") or {})
+    profile[PENDING_PHOTO_IMPORT_KEY] = updated
+    await store.update_profile(phone, profile)
+    return updated
 
 
 async def clear_pending_photo_import(store: Store, phone: str) -> None:
@@ -74,3 +103,7 @@ def preview_from_pending(pending: dict[str, Any]) -> PhotoImportPreview | None:
     if not isinstance(raw, dict):
         return None
     return PhotoImportPreview.from_dict(raw)
+
+
+def is_awaiting_photo_reason(pending: dict[str, Any] | None) -> bool:
+    return bool(pending and pending.get("awaiting_reason"))

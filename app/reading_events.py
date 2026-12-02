@@ -71,6 +71,7 @@ async def append_read_event(
     rating: int | None = None,
     import_batch_id: str | None = None,
     metadata: dict[str, Any] | None = None,
+    created_at: str | None = None,
 ) -> int:
     event_type = event_type_for_read(source=source, rating=rating)
     title, author = await _labels_for_event(
@@ -94,6 +95,7 @@ async def append_read_event(
             import_batch_id=batch,
             **extra,
         ),
+        created_at=(created_at or "").strip() or None,
     )
 
 

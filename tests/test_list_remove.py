@@ -70,6 +70,7 @@ def test_case_insensitive_delete_match():
     assert title_matches_query("call me ishmal", "Call Me Ishmael")
     assert title_matches_query("Call me Ishmael", "Call Me Ishmael")
     assert title_matches_query("CALL ME ISHMAEL", "Call Me Ishmael")
+    assert title_matches_query("Angels and Demons", "Angels & Demons")
 
 
 def test_title_match_rejects_distinct_subtitle_books():

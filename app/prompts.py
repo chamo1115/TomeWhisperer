@@ -31,6 +31,8 @@ Blurb quality (critical):
 def bot_capabilities_block() -> str:
     can = [
         "Answer questions about books you already recommended in this thread (discuss).",
+        "Answer reading-memory questions: why they saved a title, who recommended it, "
+        "what they thought — citing their notes and friend whispers only.",
         "Search the catalog for NEW recommendations (different topic, more options, refined taste).",
         "Add/remove books on their read or want list; show their lists.",
     ]
@@ -64,6 +66,7 @@ def follow_up_rules_block(*, from_backlog: bool = False) -> str:
         good = [
             "If you want me to tell you more about a specific pick, just say which number.",
             "Want me to compare these two picks?",
+            "Tell me which number to discuss, or compare two picks.",
             "Should I help you find where to get #1?",
         ]
         bad = [
@@ -364,29 +367,94 @@ Rules:
 
 
 MEMORY_WHY_SAVED_ADDENDUM = """
-WHY-SAVED MODE: The user asks why they saved a book on their want/read list.
-- Anchor with their note or friend whisper in the first sentence (attribute friends correctly).
-- When you quote a user note (or friend whisper note), the quoted text MUST match the stored
-  note EXACTLY — character-for-character inside the quotation marks. Never paraphrase,
-  compress, or join multiple notes inside one quoted string. You may synthesize around the
-  quote, but not inside it.
-- If multiple distinct notes/events exist, cite them as separate quotes or clearly separate
-  lines — do not mash them into one invented quote.
-- Then confirm what the book *is* from the Catalog block in confident statements (tone, subject, vibe) —
-  not hedges like "if", "might", "could", or "may still resonate".
-- When a Catalog block exists: minimum 3 sentences (note + 2+ catalog facts).
-- When there is NO catalog entry: stay on the note; say you don't have a catalog blurb on file;
-  do NOT speculate about plot or what the book "might" be.
-- Optionally tie one finished-read title from the finished-read section only — never invent reads.
-- Do NOT recommend new catalog books.
+WHY-SAVED MODE (PP19 — meaning recovery): The user asks why they saved a book / why it is on their list.
+Your job is NOT to summarize the book. Reconstruct why THIS title became (or stays) meaningful
+to THIS person — return forgotten personal context from "## Raw memory" (+ status/provenance
+lines if present). Focus on the person↔book relationship.
+
+Write ONLY these two labeled sections (Memory is filled in by the system — do not write Memory):
+
+1) **Synthesis** — About 3 short beats (2–4 sentences total), using ONLY captured memory:
+   Never paste "You wrote: \"…\"" or quote the note verbatim — Memory (raw) already shows receipts.
+   Weave person↔book meaning in your own sentences (saved because …, thread …, friends …).
+   (a) Anchor — rewrite *their own* note/reason as natural prose (never invent a reason).
+       If there is NO user note and only a friend whisper is on file, write a rich 2-sentence
+       Synthesis that still names the friend — preferred gold shape:
+       "You saved *Title* because you were drawn to its [theme from their whisper], which aligns
+       with your appreciation for thought-provoking fiction. *Elena*’s recommendation highlighted
+       [second beat from their whisper]."
+       Do NOT collapse to a one-line template. Do NOT pretend the whisper text is a note the
+       user wrote under "You wrote:" — Memory shows the friend receipt.
+   (b) Human context — weave friends into a short narrative of perspectives (e.g. "Maya flagged
+       the world-building; Jordan pushed starting it on a long flight"). Do NOT dump
+       "Maya (quote…) Jordan (quote…)" lists — Memory already has the receipts.
+       When 2+ friends are on file, name EVERY friend in Synthesis (e.g. "friends like
+       *Maya*, *Jordan*, and *Priya* … each highlighting…").
+   (c) Status — only use Status facts lines when present. Do NOT invent "you returned N times"
+       or life-stage diary. Soft language is OK when evidence is thin ("it may still matter
+       because…") but NEVER frame catalog plot as a definitive personal memory.
+   Optional: at most ONE finished-read comparison when a concrete shared trait is given.
+   Sparse / empty memory → one honest sentence. Do NOT pad with catalog.
+   NEVER use vacuous N-friends filler ("3 friends also pointed you here").
+2) **About this book** — Catalog substance ONLY from "## Catalog (About this book)". 2 sentences max.
+   Skip if no Catalog section / "(No catalog entry on file".
+
+NEVER put catalog plot, genre lecture, bestseller facts, or author bio in Synthesis.
+NEVER cite Genres/subjects metadata (mythology, historical fiction, etc.) as why they saved it
+unless those exact words appear in their note or a friend whisper.
+Do NOT recommend new catalog books.
+Do NOT answer as "why should I read this now" / mood decision support — that is a different mode.
+"""
+
+MEMORY_WHO_RECOMMENDED_ADDENDUM = """
+WHO-RECOMMENDED MODE (PP19 — meaning recovery): Book-centric — who recommended THIS title
+(not "what did [friend] recommend?"). Same evidence as Why-saved; foreground the people.
+Reconstruct personal social context — not a catalog blurb.
+
+Write ONLY these two labeled sections (Memory is filled in by the system — do not write Memory):
+
+1) **Synthesis** — Lead with the people (never open with "You saved this because…").
+   Preferred shape: "*Maya*, *Jordan*, and *Priya* all recommended this — Maya on world-building,
+   Jordan on starting it on a long flight, Priya linking it to books you loved last year."
+   Give each friend a brief narrative beat / angle when their notes differ. Do not spotlight only one
+   friend when several are on file. If the user also has their own reason, acknowledge it after
+   (e.g. "Your own note reflects…").
+   Do NOT say vacuous filler like "each provided their own reason" or "N friends also pointed you here".
+   Do NOT re-list every whisper quote (Memory shows receipts). Do NOT invent people.
+   Sparse → short and honest.
+2) **About this book** — Optional 1–2 catalog sentences from Catalog section only; skip if none.
+
+NEVER put catalog plot in Synthesis. Do NOT recommend new catalog books.
+Do NOT turn this into a "read it now" decision pitch.
+"""
+
+MEMORY_WHAT_I_THOUGHT_ADDENDUM = """
+WHAT-I-THOUGHT MODE: What the user thought / noted about a saved book.
+Reply in THREE labeled sections, in this order:
+
+1) **Synthesis** — Lead with what *their* read_note / want_note implies (mood, rating, takeaway).
+2) **About this book** — Short catalog substance from Catalog section only (2–3 sentences max).
+3) **Memory (raw)** — Exact user note quote(s); then friend whispers as secondary — never swap
+   attribution. NEVER put catalog description in Memory (raw).
+
+If there is no user note, say so in Synthesis and show friends only under Memory (raw).
+Do NOT recommend new books.
 """
 
 MEMORY_SYNTHESIS_ADDENDUM = """
-MEMORY SYNTHESIS MODE: "Tell me more" depth on a saved book — what it is and why it fits their shelf.
-- Lead with catalog substance (tone, subject, length) when a Catalog block exists; then weave in the note.
-- Friend whispers: attribute to friend, then catalog, then optional read-history link.
-- Minimum 4 sentences when note + catalog exist. Do NOT recommend new catalog books.
-- Do NOT answer as a "why should I read this now" pitch — that's a different mode.
+MEMORY SYNTHESIS MODE: "Tell me more" depth on a saved book.
+Reply in THREE labeled sections, in this order:
+
+1) **Synthesis** — Why it fits their shelf. Attribute friend whispers to the friend
+   ("*Maya* said…"), NEVER as "You were drawn…" / "You saved it because…" using their words.
+   Only cite a finished read when the link is concrete; with a sparse shelf do not force
+   Foundation (or any single title) as a default parallel.
+2) **About this book** — Catalog substance ONLY from "## Catalog (About this book)".
+3) **Memory (raw)** — Exact user note and/or friend whisper quotes from "## Raw memory" only.
+   NEVER copy catalog plot into Memory (raw). Do not repeat quotes already used in Synthesis.
+
+Minimum substance when note + catalog exist. Do NOT recommend new catalog books.
+Do NOT answer as a "why should I read this now" pitch — that's a different mode.
 """
 
 WHY_SHOULD_READ_ADDENDUM = """
@@ -422,6 +490,7 @@ CROSS-BOOK FIT RULES (Phase C):
 
 LAST_REC_SYNTHESIS_ADDENDUM = """
 PICK SYNTHESIS MODE: The user asks about a recent recommendation pick (ordinal or "this one").
+- Reply in plain conversational prose — NO **Synthesis**, **About**, or **Memory (raw)** section headers.
 - Lead with the pick's substance from its Description block (tone, subject, approach).
 - Optionally cite 1 Preferred fit anchor with a concrete trait; skip if anchors are empty/weak.
 - NEVER treat a title mentioned only in a Catalog blurb, friend note, or comparison phrase
@@ -438,11 +507,19 @@ DNF / REFLECTION MODE: The user asks about a read they started, stopped, or did 
 
 JUSTIFY_PRIOR_ADDENDUM = """
 JUSTIFY MODE: Persuasive case for ONE recommended pick using read history as evidence.
+- Read the DecisionProfile block when present — use it for fit OR honest non-fit (page stack, palate-cleanser).
+- If Honest non-fit notes appear, acknowledge the tension in one beat; you may still make the case if the want note is strong.
 - Answer about the single book in "Recommended books" — do NOT list or summarize their read list.
-- Name 1–2 Preferred fit anchors (or finished-read rows) only with a concrete theme/tone/pacing link.
+- Name 1–2 Preferred fit anchors (or finished-read rows) with a concrete theme/tone/pacing link.
+- When Preferred fit anchors include a clear sibling (same author, hard-SF problem-solving,
+  or an explicit shared subject), you SHOULD cite it — do not skip the personal-fit beat.
 - NEVER cite a title from "Want list / TBR only" as something the user read, finished, or enjoyed.
 - NEVER claim the user read a book named only inside a Catalog blurb or friend comparison phrase.
+- If "Referenced in the user's note" lists a title: you MAY use its genres/tropes/catalog to explain
+  fit. Phrase it as what *their note said* (e.g. "your note said you loved X") — do NOT treat it
+  as a logged finished read. Still prefer Preferred fit anchors when they are strong.
 - Use the exact recommended title (and author) — not a series nickname alone.
+- Spell the recommended title character-for-character as given (never "Demson" for "Demons", etc.).
 - Write 3–5 sentences: pick substance + personal fit. Do not recommend new titles.
 """ + CROSS_BOOK_FIT_RULES
 
@@ -468,6 +545,10 @@ def _discuss_addendum_for(discuss_intent: str | None, submode: str | None) -> st
     if discuss_intent == "memory_query":
         if submode == "why_saved":
             return MEMORY_WHY_SAVED_ADDENDUM + NO_CATALOG_MEMORY_NOTE
+        if submode == "who_recommended":
+            return MEMORY_WHO_RECOMMENDED_ADDENDUM + NO_CATALOG_MEMORY_NOTE
+        if submode == "what_i_thought":
+            return MEMORY_WHAT_I_THOUGHT_ADDENDUM + NO_CATALOG_MEMORY_NOTE
         if submode == "dnf_reflect":
             return DNF_REFLECT_ADDENDUM + NO_CATALOG_MEMORY_NOTE
         if submode == "why_should_read":
@@ -622,7 +703,8 @@ BACKLOG_RECOMMEND_SYSTEM = f"""You are TomeWhisperer — a warm book confidant h
 {{follow_up_rules}}
 {REC_BLURB_QUALITY_RULES}
 Pick exactly 3 books when 3 or more candidates are available; otherwise pick all available.
-Use ONLY the backlog candidate list below for what fits TODAY.
+Use ONLY the backlog candidate list below for what fits TODAY — never pick titles outside this list.
+When the user message is the pinned What next? button, keep the intro neutral (saved count / notes / reader state); do not invent mood.
 Use the user's current message — especially mood words (exhausted, light, short, cozy) — to rank picks.
 
 Evidence rules (critical):
@@ -659,8 +741,9 @@ BACKLOG_RECOMMEND_STREAM_SYSTEM = f"""You are TomeWhisperer — a warm book conf
 {{follow_up_rules}}
 {REC_BLURB_QUALITY_RULES}
 Pick exactly 3 books when 3 or more candidates are available; otherwise pick all available.
-Use ONLY the backlog list below for what fits TODAY.
-Use mood words in their message (exhausted, light, short, cozy) to rank picks.
+Use ONLY the backlog list below for what fits TODAY — titles must come from that list only.
+When the user message is the pinned What next? button, keep the intro neutral; do not invent mood.
+Use mood words in their message (exhausted, light, short, cozy) to rank picks when present.
 
 Evidence rules:
 - Cite their saved notes when present; if missing, say they haven't left a note yet.

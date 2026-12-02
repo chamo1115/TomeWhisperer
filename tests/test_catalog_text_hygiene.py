@@ -21,6 +21,13 @@ def test_strip_nyt_junk():
     assert "nyt:" not in cleaned.lower()
     assert is_junk_catalog_text(raw, min_meaningful_len=40)
 
+    genres = "=2020-10-18, New York Times reviewed, science fiction"
+    cleaned_g = strip_junk_tokens(genres)
+    assert cleaned_g is not None
+    assert "2020-10-18" not in cleaned_g
+    assert "reviewed" not in cleaned_g.lower()
+    assert "science fiction" in cleaned_g.lower()
+
 
 def test_sanitize_row_strips_pitch_junk():
     row = {

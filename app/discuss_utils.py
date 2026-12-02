@@ -14,6 +14,8 @@ DiscussIntent = Literal[
 ]
 DiscussSubmode = Literal[
     "why_saved",
+    "who_recommended",
+    "what_i_thought",
     "memory_synthesis",
     "why_should_read",
     "dnf_reflect",
@@ -356,6 +358,13 @@ def _justify_prior_pick_patterns(user_msg: str) -> tuple[bool, bool]:
         r"\blike\b", lower
     ):
         has_justify = True
+    # "Why do you think I'll like #3 / number 3?" is justify even without
+    # explicit "from my reads" — ordinal + why/like is the survey payoff ask.
+    if not has_justify and re.search(r"\bwhy\b", lower) and re.search(
+        r"\blike\b", lower
+    ):
+        if re.search(r"(?:#\s*\d+|number\s+\d+|\border\b)", lower):
+            has_justify = True
     uses_read_history = any(s in lower for s in _READ_HISTORY_FOR_JUSTIFY)
     return has_justify, uses_read_history
 
@@ -365,6 +374,8 @@ def looks_like_justify_prior_pick(user_msg: str, conversation_context: str = "")
     User wants a persuasive case for an already-recommended pick using read history —
     not a fresh catalog search.
     """
+    import re
+
     if looks_like_alternate_rec_request(user_msg) or looks_like_refined_rec_request(user_msg):
         return False
 
@@ -379,8 +390,28 @@ def looks_like_justify_prior_pick(user_msg: str, conversation_context: str = "")
         return True
     if has_context and uses_read_history and "explain" in lower:
         return True
+    # Ordinal "why will I like #N?" — treat as justify whenever last picks exist
+    # in session (resolve path) or context; also allow without context string when
+    # the message itself carries an ordinal (action_runner has last_rec_books).
+    from app.find_book_context import parse_discuss_pick_ordinal
+
+    if has_justify and parse_discuss_pick_ordinal(user_msg) is not None:
+        if has_context or uses_read_history:
+            return True
+        # Bare "why do you think I'll like number 3?" after a backlog rec —
+        # classify as justify so Preferred fit anchors stay on this path.
+        if re.search(r"\bwhy\s+do\s+you\s+think\b", _normalize_apostrophes(lower)):
+            return True
     # Without planner context (e.g. taste.py): require both justify + read-history cues
     if not has_context and has_justify and uses_read_history:
+        return True
+
+    # Product phrase: "Why do you think I'll like Anathem?" — read-history justify
+    # even when the user omits "from my reading history". Must win over memory
+    # Synthesis (why-saved / tell-me-more).
+    if has_justify and re.search(
+        r"\bwhy\s+do\s+you\s+think\b", _normalize_apostrophes(lower)
+    ) and re.search(r"\blike\b", lower):
         return True
 
     return False
@@ -642,6 +673,14 @@ async def should_route_to_discuss(
         return False
 
     from app.find_book_context import load_find_book_session, parse_discuss_pick_ordinal
+
+    session = await load_find_book_session(store, phone)
+    pick_books = list(session.get("rec_pick_books") or [])
+    ordinal = parse_discuss_pick_ordinal(user_msg)
+    if ordinal is not None and pick_books and len(pick_books) >= ordinal:
+        lower = user_msg.lower()
+        if "tell me more" in lower or looks_like_discuss_pick_question(user_msg):
+            return True
     from app.find_book_utils import looks_like_find_book_request
     from app.intent_utils import looks_like_rec_request
     from app.list_utils import looks_like_list_request
@@ -691,7 +730,6 @@ async def should_route_to_discuss(
     if looks_like_alternate_rec_request(user_msg):
         return False
 
-    session = await load_find_book_session(store, phone)
     discuss_open = bool(
         session.get("discuss_thread_active")
         or session.get("focus_title")
@@ -724,11 +762,17 @@ async def should_route_to_discuss(
 
 
 def extract_saved_book_from_memory_query(user_msg: str) -> str | None:
-    """Title embedded in why-saved / tell-me-about memory questions."""
+    """Title embedded in why-saved / who-recommended / what-I-thought questions."""
     import re
 
     patterns = (
         r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\s+(.+?)\??\s*$",
+        r"\bwhy\s+is\s+(.+?)\s+(?:on\s+my\s+(?:want|tbr|list|shelf)|here|saved)\b",
+        r"\bwhy\s+is\s+(.+?)\s+on\s+my\s+(?:want\s+list|tbr|reading\s+list)\b",
+        r"\bwho\s+recommended\s+(.+?)\??\s*$",
+        r"\bwho\s+(?:told\s+me\s+(?:about|to\s+read)|suggested)\s+(.+?)\??\s*$",
+        r"\bwhat\s+did\s+i\s+think\s+(?:about|of)\s+(.+?)\??\s*$",
+        r"\bwhat\s+(?:was|were)\s+my\s+(?:note|notes|thoughts?)\s+(?:on|about|for)\s+(.+?)\??\s*$",
         r"\bwhy\s+should\s+i\s+read\s+(.+?)\??\s*$",
         r"\bwhy\s+do\s+you\s+think\s+i(?:'ll| will)\s+like\s+(.+?)\??\s*$",
         r"\bwhy\s+did\s+i\s+stop\s+reading\s+(.+?)\??\s*$",
@@ -738,6 +782,13 @@ def extract_saved_book_from_memory_query(user_msg: str) -> str | None:
         m = re.search(pat, user_msg.strip(), re.I)
         if m:
             title = m.group(1).strip(" .,;\"'")
+            # Drop trailing "to my want list" residue if capture was greedy
+            title = re.sub(
+                r"\s+(?:to\s+my\s+(?:want|tbr|list).*)$",
+                "",
+                title,
+                flags=re.I,
+            ).strip(" .,;\"'")
             if len(title) >= 3:
                 return title
     return None
@@ -823,7 +874,26 @@ def classify_discuss_submode(user_msg: str, discuss_intent: DiscussIntent) -> Di
         return "genres_enjoyed"
 
     if discuss_intent == "memory_query":
+        # Book-centric "who recommended X?" (not "what did Maya recommend?").
+        if re.search(
+            r"\bwho\s+(?:recommended|suggested|told\s+me\s+(?:about|to\s+read))\b",
+            lower,
+        ):
+            return "who_recommended"
+        if re.search(
+            r"\bwhat\s+did\s+i\s+think\s+(?:about|of)\b",
+            lower,
+        ) or re.search(
+            r"\bwhat\s+(?:was|were)\s+my\s+(?:note|notes|thoughts?)\b",
+            lower,
+        ):
+            return "what_i_thought"
         if re.search(r"\bwhy\s+did\s+i\s+(?:save|add|keep|put)\b", lower):
+            return "why_saved"
+        if re.search(
+            r"\bwhy\s+is\s+(?:this|it|.+?)\s+(?:here|on\s+my\s+(?:want|tbr|list|shelf)|saved)\b",
+            lower,
+        ) or re.search(r"\bwhy\s+is\s+this\s+here\b", lower):
             return "why_saved"
         if re.search(r"\bwhy\s+should\s+i\s+read\b", lower):
             return "why_should_read"
@@ -857,12 +927,16 @@ async def list_row_to_discuss_book(
     memory_block = await build_memory_context_for_book(store, phone, row)
 
     if book_id is not None and int(book_id) > 0:
-        full = await store.get_book_by_id(int(book_id))
+        full = await store.get_book_by_id(
+            int(book_id),
+            phone=phone,
+            prefer_title=str(row.get("title") or "") or None,
+        )
         if full:
             desc = (full.get("description") or full.get("llm_pitch_snippet") or "").strip()[:650]
             if memory_block:
                 desc = (
-                    f"{memory_block}\n\nCatalog: {desc}"
+                    f"{memory_block}\n\n## Catalog (About this book)\n{desc}"
                     if desc
                     else memory_block
                 )
@@ -940,15 +1014,31 @@ async def resolve_discuss_books(
         if named_row is None:
             named_row = match_list_book_in_message(user_msg, read)
         if named_row:
+            # Prefer last-rec copy when the named shelf title was also a pick
+            # (richer rec context). Otherwise justify the shelf book itself —
+            # NEVER fall through to last_rec[0] (e.g. Anathem) for
+            # "Will I like The Solitaire Mystery?" on Want.
             for book in last_rec_books:
                 if title_matches_query(named_row.get("title") or "", book.get("title") or ""):
                     return [book]
+            return [await list_row_to_discuss_book(store, phone, named_row)]
 
         import re
 
+        # Pronoun / bare justify after a rec list → first last-rec pick.
         if re.search(r"\b(?:this|that|it)\b", user_msg, re.I):
             return [last_rec_books[0]]
         return [last_rec_books[0]]
+
+    # justify_prior with a named shelf title and no last-rec session
+    if looks_like_justify_prior_pick(user_msg):
+        want = await store.get_want_list(phone)
+        read = await store.get_read_list(phone)
+        named_row = match_list_book_in_message(user_msg, want)
+        if named_row is None:
+            named_row = match_list_book_in_message(user_msg, read)
+        if named_row:
+            return [await list_row_to_discuss_book(store, phone, named_row)]
 
     want = await store.get_want_list(phone)
     read = await store.get_read_list(phone)
@@ -1008,6 +1098,43 @@ async def resolve_discuss_books(
                     "title": named,
                     "author": "Unknown",
                     "description": f"Discussing *{named}* — not in your saved lists yet.",
+                    "genres": "",
+                }
+            ]
+
+    # Card Discuss / active thread: keep answering about the focused shelf book
+    # even when the follow-up omits the title ("what are the themes?").
+    from app.find_book_context import load_find_book_session
+
+    session = await load_find_book_session(store, phone)
+    focus_title = (session.get("focus_title") or "").strip()
+    focus_id = session.get("focus_book_id")
+    if session.get("discuss_thread_active") or focus_title or focus_id:
+        focus_row = None
+        if focus_id is not None:
+            try:
+                fid = int(focus_id)
+            except (TypeError, ValueError):
+                fid = None
+            if fid is not None and fid > 0:
+                for row in want + read:
+                    if row.get("id") is not None and int(row["id"]) == fid:
+                        focus_row = row
+                        break
+        if focus_row is None and focus_title:
+            for row in want + read:
+                if title_matches_query(focus_title, row.get("title") or ""):
+                    focus_row = row
+                    break
+        if focus_row is not None:
+            return [await list_row_to_discuss_book(store, phone, focus_row)]
+        if focus_title:
+            return [
+                {
+                    "id": int(focus_id) if focus_id is not None else -1,
+                    "title": focus_title,
+                    "author": "Unknown",
+                    "description": f"Discussing *{focus_title}*.",
                     "genres": "",
                 }
             ]

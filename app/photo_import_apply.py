@@ -46,6 +46,9 @@ class PhotoImportApplyResult:
     custom_added: list[str] = field(default_factory=list)
     already_on_list: list[str] = field(default_factory=list)
     already_read: list[str] = field(default_factory=list)
+    # Subset of already_read where a user note was merged onto the read row (M1.91b.5).
+    already_read_notes_kept: list[str] = field(default_factory=list)
+    notes_saved: int = 0
     skipped_review: list[str] = field(default_factory=list)
     selected_count: int = 0
     photo_event_id: int | None = None
@@ -260,7 +263,14 @@ async def apply_photo_import_preview(
         )
     else:
         await _apply_read_rows(
-            store, user_id, selected, batch_id, result, note=note, metadata=title_meta
+            store,
+            user_id,
+            selected,
+            batch_id,
+            result,
+            note=note,
+            metadata=title_meta,
+            prov=prov,
         )
 
     batch_meta = provenance_event_metadata(
@@ -274,6 +284,8 @@ async def apply_photo_import_preview(
             "custom_count": len(result.custom_added),
             "skipped_review_count": len(result.skipped_review),
             "already_on_list_count": len(result.already_on_list),
+            "already_read_count": len(result.already_read),
+            "notes_saved": result.notes_saved,
             "cleaner_name": preview.cleaner_name,
             "screenshot_kind": preview.screenshot_kind or "none",
         },
@@ -289,6 +301,10 @@ async def apply_photo_import_preview(
         metadata=build_event_metadata(**batch_meta),
     )
     return result
+
+
+def _should_persist_note(note: str | None, prov: Provenance) -> bool:
+    return bool((note or "").strip()) or has_attribution(prov)
 
 
 async def _apply_want_rows(
@@ -311,10 +327,26 @@ async def _apply_want_rows(
             )
             if status == "on_read_list":
                 result.already_read.append(title)
+                # Memory still grows: append photo Why onto read_note (M1.91b.5).
+                if _should_persist_note(note, prov):
+                    await store.merge_read_note(
+                        phone, note, book_id=int(row.catalog_book_id)
+                    )
+                    await append_read_event(
+                        store,
+                        phone,
+                        source="import",
+                        book_id=int(row.catalog_book_id),
+                        read_note=note,
+                        import_batch_id=batch_id,
+                        metadata=metadata,
+                    )
+                    result.notes_saved += 1
+                    result.already_read_notes_kept.append(title)
                 continue
             if status == "already_want":
                 result.already_on_list.append(title)
-                if note or has_attribution(prov):
+                if _should_persist_note(note, prov):
                     await store.merge_want_note(
                         phone, note, book_id=int(row.catalog_book_id)
                     )
@@ -327,8 +359,11 @@ async def _apply_want_rows(
                         import_batch_id=batch_id,
                         metadata=metadata,
                     )
+                    result.notes_saved += 1
                 continue
             result.added.append(title)
+            if _should_persist_note(note, prov):
+                result.notes_saved += 1
             await append_want_event(
                 store,
                 phone,
@@ -344,7 +379,7 @@ async def _apply_want_rows(
         search_title = (row.ocr_title or title).strip()
         if await store.has_want_title(phone, search_title, author):
             result.already_on_list.append(search_title)
-            if note or has_attribution(prov):
+            if _should_persist_note(note, prov):
                 await store.merge_want_note(
                     phone,
                     note,
@@ -361,10 +396,32 @@ async def _apply_want_rows(
                     import_batch_id=batch_id,
                     metadata=metadata,
                 )
+                result.notes_saved += 1
+            continue
+        if await store.has_read_title(phone, search_title, author):
+            result.already_read.append(search_title)
+            if _should_persist_note(note, prov):
+                await store.merge_read_note(
+                    phone, note, custom_title=search_title
+                )
+                await append_read_event(
+                    store,
+                    phone,
+                    source="import",
+                    custom_title=search_title,
+                    custom_author=author,
+                    read_note=note,
+                    import_batch_id=batch_id,
+                    metadata=metadata,
+                )
+                result.notes_saved += 1
+                result.already_read_notes_kept.append(search_title)
             continue
         await store.add_custom_want(phone, search_title, author, want_note=note)
         result.custom_added.append(search_title)
         result.added.append(search_title)
+        if _should_persist_note(note, prov):
+            result.notes_saved += 1
         await append_want_event(
             store,
             phone,
@@ -386,6 +443,7 @@ async def _apply_read_rows(
     *,
     note: str | None,
     metadata: dict[str, Any],
+    prov: Provenance,
 ) -> None:
     for row in rows:
         title = _display_title(row)
@@ -394,12 +452,40 @@ async def _apply_read_rows(
             book_id = int(row.catalog_book_id)
             if await store.is_on_read_list(phone, book_id):
                 result.already_on_list.append(title)
+                if _should_persist_note(note, prov):
+                    await store.merge_read_note(phone, note, book_id=book_id)
+                    await append_read_event(
+                        store,
+                        phone,
+                        source="import",
+                        book_id=book_id,
+                        read_note=note,
+                        import_batch_id=batch_id,
+                        metadata=metadata,
+                    )
+                    result.notes_saved += 1
+                    result.already_read_notes_kept.append(title)
                 continue
             newly, _ = await store.add_to_read_list(phone, book_id, read_note=note)
             if not newly:
                 result.already_on_list.append(title)
+                if _should_persist_note(note, prov):
+                    await store.merge_read_note(phone, note, book_id=book_id)
+                    await append_read_event(
+                        store,
+                        phone,
+                        source="import",
+                        book_id=book_id,
+                        read_note=note,
+                        import_batch_id=batch_id,
+                        metadata=metadata,
+                    )
+                    result.notes_saved += 1
+                    result.already_read_notes_kept.append(title)
                 continue
             result.added.append(title)
+            if _should_persist_note(note, prov):
+                result.notes_saved += 1
             await append_read_event(
                 store,
                 phone,
@@ -414,15 +500,49 @@ async def _apply_read_rows(
         search_title = (row.ocr_title or title).strip()
         if await store.has_read_title(phone, search_title, author):
             result.already_on_list.append(search_title)
+            if _should_persist_note(note, prov):
+                await store.merge_read_note(
+                    phone, note, custom_title=search_title
+                )
+                await append_read_event(
+                    store,
+                    phone,
+                    source="import",
+                    custom_title=search_title,
+                    custom_author=author,
+                    read_note=note,
+                    import_batch_id=batch_id,
+                    metadata=metadata,
+                )
+                result.notes_saved += 1
+                result.already_read_notes_kept.append(search_title)
             continue
         added_new = await store.add_custom_read(
             phone, search_title, author, read_note=note
         )
         if not added_new:
             result.already_on_list.append(search_title)
+            if _should_persist_note(note, prov):
+                await store.merge_read_note(
+                    phone, note, custom_title=search_title
+                )
+                await append_read_event(
+                    store,
+                    phone,
+                    source="import",
+                    custom_title=search_title,
+                    custom_author=author,
+                    read_note=note,
+                    import_batch_id=batch_id,
+                    metadata=metadata,
+                )
+                result.notes_saved += 1
+                result.already_read_notes_kept.append(search_title)
             continue
         result.custom_added.append(search_title)
         result.added.append(search_title)
+        if _should_persist_note(note, prov):
+            result.notes_saved += 1
         await append_read_event(
             store,
             phone,

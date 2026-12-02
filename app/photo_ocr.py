@@ -446,6 +446,7 @@ def extract_title_candidates(raw_text: str, *, max_candidates: int = 40) -> list
 
     lines = _preprocess_ocr_lines(raw_text)
     lines = _merge_title_fragments(lines)
+    lines = _merge_incomplete_title_lines(lines)
     n = len(lines)
     used = [False] * n
     out: list[OcrTitleCandidate] = []
@@ -997,17 +998,59 @@ def _extend_title(
     return title, start + 1
 
 
+def _looks_like_biography_subject_title(ln: str) -> bool:
+    """True for 'The Immortal Life of Henrietta Lacks' — trailing name is subject, not author."""
+    words = normalize_ocr_line(ln).casefold().split()
+    if len(words) < 5:
+        return False
+    for i, w in enumerate(words[:-2]):
+        if w in {"life", "story", "history", "diary", "letters", "biography"} and words[
+            i + 1
+        ] == "of":
+            rest = words[i + 2 :]
+            # Subject is usually 2–4 name tokens after "of"
+            if 2 <= len(rest) <= 4 and all(t.isalpha() for t in rest):
+                return True
+    return False
+
+
 def _split_trailing_author(ln: str) -> tuple[str, str] | None:
-    """Split 'THE LEAN STARTUP ERIC RIES' or '... MARKET JIM CRAMER'."""
+    """Split 'THE LEAN STARTUP ERIC RIES' or 'Supercommunicators Charles Duhigg'."""
     s = normalize_ocr_line(ln)
     words = s.split()
-    if len(words) < 4:
+    if len(words) < 3:
+        return None
+    # Don't carve the subject out of biography titles.
+    if _looks_like_biography_subject_title(s):
         return None
     for n_auth in (3, 2, 1):
-        if len(words) - n_auth < 2:
+        title_n = len(words) - n_auth
+        if title_n < 1:
             continue
         author = " ".join(words[-n_auth:])
         title = " ".join(words[:-n_auth])
+
+        # One-word compound title + First Last (spine OCR often glues them).
+        # Requires a strong single-token title so we don't carve "Blue Ocean Strategy".
+        if title_n == 1:
+            if n_auth != 2 or len(words) != 3:
+                continue
+            if not (
+                _looks_like_strong_title(title) or _looks_like_book_title(title)
+            ):
+                continue
+            if not (
+                _looks_like_detailed_author(author)
+                or _looks_like_ambiguous_name_line(author)
+                or _looks_like_all_caps_name(author)
+            ):
+                continue
+            if _looks_like_all_caps_name(title) or _looks_like_detailed_author(title):
+                continue
+            return title, author
+
+        if title_n < 2:
+            continue
         if _ends_with_joiner(title):
             # Allow "THE STORY OF MICHAEL WOOD" → title "The Story Of", author name
             core = " ".join(title.split()[:-1])
@@ -1404,6 +1447,25 @@ _WEAK_ARTICLE_SECONDS = frozenset(
         "time",
         "day",
         "night",
+        # Continuable adjectives: "The Immortal" + "Life of Henrietta Lacks"
+        "immortal",
+        "secret",
+        "silent",
+        "hidden",
+        "lost",
+        "last",
+        "first",
+        "other",
+        "only",
+        "whole",
+        "entire",
+        "complete",
+        "unknown",
+        "untold",
+        "strange",
+        "dark",
+        "long",
+        "true",
     }
 )
 
@@ -1452,12 +1514,11 @@ def _looks_like_title_continuation(prev: str, nxt: str) -> bool:
         return False
     # Explicit continuation starters (before person-name rejection —
     # "Called Ove" can look name-like but continues "A Man").
+    # NOTE: do NOT treat bare "the"/"a"/"an" as universal starters — that
+    # glues "Brief History Of Time" onto the next spine "The Stranger".
     if nw[0] in {
         "of",
         "and",
-        "the",
-        "a",
-        "an",
         "to",
         "for",
         "in",
@@ -1467,8 +1528,25 @@ def _looks_like_title_continuation(prev: str, nxt: str) -> bool:
         "called",
         "or",
         "history",  # "A Brief" + "History Of Time"
-        "life",  # rare but "Immortal" fragments
+        "life",  # "The Immortal" + "Life of Henrietta Lacks"
+        "story",  # "The Secret" + "Story of …"
     }:
+        return True
+    # Mid-title articles only when the previous fragment is still incomplete.
+    if nw[0] in {"the", "a", "an"}:
+        if _title_looks_incomplete(prev) or _ends_with_joiner(prev):
+            return True
+        return False
+    # "The Immortal" / "The Secret" often wrap before "Life/Story of …"
+    if (
+        len(pw) == 2
+        and pw[0] in {"a", "an", "the"}
+        and pw[1] in _WEAK_ARTICLE_SECONDS
+        and (
+            nw[0] in {"life", "story", "history", "of", "called"}
+            or (len(nw) >= 2 and nw[0] in {"life", "story", "history"} and nw[1] == "of")
+        )
+    ):
         return True
     # Never glue onto an author / person-name token.
     if (
@@ -1482,11 +1560,79 @@ def _looks_like_title_continuation(prev: str, nxt: str) -> bool:
     if _title_looks_incomplete(prev) and len(nw) <= 4:
         # Don't swallow a full multi-word shouting title as continuation
         if _looks_like_strong_title(nxt) and len(nw) >= 2 and nw[0] not in {
-            "of", "and", "the", "history", "called"
+            "of", "and", "the", "history", "called", "life", "story"
         }:
             return False
         return True
     return False
+
+
+def _merge_incomplete_title_lines(lines: list[str]) -> list[str]:
+    """Join Title-Case spine wraps: 'The Immortal' + 'Life of Henrietta Lacks'."""
+    if len(lines) < 2:
+        return list(lines)
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        if _is_noise_line(ln) or _is_publisher_line(ln):
+            out.append(ln)
+            i += 1
+            continue
+        # Don't start a join from a clear author line (author → title layouts).
+        if (
+            _looks_like_person_name(ln)
+            or _looks_like_detailed_author(ln)
+            or _looks_like_all_caps_name(ln)
+        ):
+            out.append(ln)
+            i += 1
+            continue
+        parts = [ln]
+        j = i + 1
+        while j < len(lines) and len(parts) < 4:
+            nxt = lines[j]
+            if _is_noise_line(nxt) or _is_publisher_line(nxt):
+                break
+            joined_so_far = " ".join(parts)
+            # Only extend incomplete fragments (or Immortal→Life-of cases).
+            if not _looks_like_title_continuation(joined_so_far, nxt):
+                break
+            if not (
+                _title_looks_incomplete(joined_so_far)
+                or (
+                    len(normalize_ocr_line(joined_so_far).casefold().split()) == 2
+                    and normalize_ocr_line(nxt).casefold().split()[:1] == ["life"]
+                )
+                or (
+                    len(normalize_ocr_line(joined_so_far).casefold().split()) == 2
+                    and normalize_ocr_line(nxt).casefold().split()[:1] == ["story"]
+                )
+            ):
+                break
+            if (
+                _looks_like_person_name(nxt)
+                or _looks_like_detailed_author(nxt)
+                or _looks_like_all_caps_name(nxt)
+            ) and normalize_ocr_line(nxt).casefold().split()[:1] not in (
+                ["life"],
+                ["story"],
+                ["history"],
+                ["of"],
+                ["called"],
+            ):
+                break
+            parts.append(nxt)
+            j += 1
+            if not _title_looks_incomplete(" ".join(parts)):
+                break
+        if len(parts) >= 2:
+            out.append(" ".join(parts))
+            i = j
+            continue
+        out.append(ln)
+        i += 1
+    return out
 
 
 def _join_nearby_fragments_in_group(

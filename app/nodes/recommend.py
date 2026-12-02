@@ -70,28 +70,17 @@ def _stream_needs_catalog_rerender(
     return False
 
 
-def _emit_buffered_stream_reply(stream, cleaned: str) -> None:
+def _emit_buffered_stream_reply(stream, cleaned: str, *, pick_count: int = 3) -> None:
     import re
 
-    from app.recommend_notes import (
-        default_recommendation_intro,
-        normalize_title_markup,
-        sanitize_recommendation_intro,
-    )
+    from app.backlog_stream_followup import normalize_backlog_stream_follow_up
+    from app.recommend_notes import normalize_title_markup, normalize_streamed_pick_blurbs
 
     normalized = normalize_title_markup(normalize_streamed_pick_blurbs(cleaned))
-    lines = normalized.split("\n")
-    if lines:
-        first = lines[0].strip()
-        cleaned_first = sanitize_recommendation_intro(first, fallback="")
-        if not cleaned_first:
-            pick_count = len(re.findall(r"^\d+\.\s+\*", normalized, flags=re.M))
-            lines[0] = default_recommendation_intro(pick_count or 3)
-        else:
-            lines[0] = cleaned_first
-    normalized = "\n".join(lines)
+    if pick_count <= 0:
+        pick_count = len(re.findall(r"^\d+\.\s+\*", normalized, flags=re.M)) or 3
     stream.start_reply()
-    stream.write(normalize_streamed_recommend_follow_up(normalized))
+    stream.write(normalize_backlog_stream_follow_up(normalized, pick_count=pick_count))
     stream.end_reply()
 
 
@@ -182,6 +171,10 @@ async def _run_backlog_recommend(state: AgentState) -> AgentState:
 
     phone = state["phone"]
     entities = state.get("entities", {})
+    from app.reader_state import get_reader_state
+
+    reader_state = await get_reader_state(store, phone)
+    want_pool_size = int(reader_state.get("want_count") or 0)
     raw_candidates = await fetch_backlog_candidates(store, phone)
     if not raw_candidates:
         return {
@@ -212,18 +205,39 @@ async def _run_backlog_recommend(state: AgentState) -> AgentState:
             read_memory,
             pick_min=pick_min,
             pick_max=pick_max,
+            reader_state=reader_state,
         ):
             parts.append(token)
         cleaned = "".join(parts).strip()
         if cleaned:
+            from app.backlog_postprocess import (
+                constrain_backlog_pick_rows,
+                finalize_backlog_stream_text,
+            )
+
             stream_picks = _parse_backlog_stream_picks(cleaned, candidate_dicts)
             stream_picks = reconcile_backlog_stream_picks(
                 cleaned, candidate_dicts, stream_picks
             )
+            stream_picks = constrain_backlog_pick_rows(
+                stream_picks,
+                candidate_dicts,
+                pick_min=pick_min,
+                pick_max=pick_max,
+            )
             if not stream_picks and candidate_dicts:
                 stream_picks = candidate_dicts[: min(pick_max, len(candidate_dicts))]
+            cleaned = finalize_backlog_stream_text(
+                cleaned,
+                stream_picks,
+                user_msg=state["user_msg"],
+                reader_state=reader_state,
+                backlog_size=want_pool_size or len(candidate_dicts),
+            )
             await _record_backlog_picks(phone, stream_picks)
-            _emit_buffered_stream_reply(stream, cleaned)
+            _emit_buffered_stream_reply(
+                stream, cleaned, pick_count=len(stream_picks)
+            )
             pick_keys = [p["key"] for p in stream_picks]
             return {
                 **state,
@@ -243,12 +257,13 @@ async def _run_backlog_recommend(state: AgentState) -> AgentState:
         read_memory,
         pick_min=pick_min,
         pick_max=pick_max,
+        reader_state=reader_state,
     )
     if llm_out is None:
         llm_out = build_backlog_fallback_out(
             candidate_dicts,
             pick_max=pick_max,
-            backlog_size=len(candidate_dicts),
+            backlog_size=want_pool_size or len(candidate_dicts),
         )
         parse_fail = True
 
@@ -267,7 +282,7 @@ async def _run_backlog_recommend(state: AgentState) -> AgentState:
             stream,
             llm_out,
             candidate_dicts,
-            backlog_size=len(candidate_dicts),
+            backlog_size=want_pool_size or len(candidate_dicts),
             footer_lines=footer_lines,
         )
         return {

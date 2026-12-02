@@ -38,6 +38,14 @@ def test_extract_named_book_for_discuss_stops_at_sentence():
     assert extract_named_book_for_discuss(msg) == "Klara and the Sun"
 
 
+def test_why_like_named_title_routes_to_justify_prior():
+    """Card / NL: 'Why do you think I'll like Anathem?' must be justify, not Synthesis."""
+    msg = "Why do you think I'll like Anathem?"
+    assert looks_like_justify_prior_pick(msg)
+    assert not looks_like_memory_discuss_query(msg)
+    assert classify_discuss_intent(msg) == "justify_prior"
+
+
 def test_justify_prior_pick_with_read_history_routes_to_last_rec():
     msg = "Given my previous read books why do you think I'll like this?"
     assert looks_like_justify_prior_pick(msg)
@@ -49,6 +57,14 @@ def test_justify_with_curly_apostrophe_and_ordinal():
     msg = "Given my previous read books why do you think I\u2019ll like #3?"
     assert looks_like_justify_prior_pick(msg)
     assert not looks_like_list_request(msg)
+    assert classify_discuss_intent(msg) == "justify_prior"
+
+
+def test_why_like_number_n_routes_to_justify_prior():
+    """Survey payoff ask after backlog — must not be killed as memory Why."""
+    msg = "Why do you think I'll like number 3?"
+    assert looks_like_justify_prior_pick(msg)
+    assert not looks_like_memory_discuss_query(msg)
     assert classify_discuss_intent(msg) == "justify_prior"
 
 

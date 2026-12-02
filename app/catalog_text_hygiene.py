@@ -9,14 +9,15 @@ from app.list_match_utils import normalize_title_key
 
 # API / scraper noise that must never surface in recs or embeddings.
 _JUNK_TOKEN_RE = re.compile(
-    r"\b("
-    r"nyt:[a-z0-9_\-]+|"
-    r"trade[- ]fiction[- ]paperback|"
-    r"new york times bestseller|"
-    r"bestseller list|"
-    r"nytimes\.com|"
-    r"goodreads\.com|"
-    r"amazon\.com"
+    r"("
+    r"\bnyt:[a-z0-9_\-=]+|"
+    r"=\d{4}-\d{2}-\d{2}\b|"
+    r"\btrade[- ]fiction[- ]paperback|"
+    r"\bnew york times(?:\s+(?:reviewed|bestseller|best[- ]selling?))?|"
+    r"\bbestseller list|"
+    r"\bnytimes\.com|"
+    r"\bgoodreads\.com|"
+    r"\bamazon\.com"
     r")\b",
     re.I,
 )

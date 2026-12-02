@@ -1,4 +1,13 @@
 # Data & secrets
+.env
+data/*.db
+*.sqlite
+data/uploads*
+data/photo_ingest_eval_*.json
+data/photo_ingest_pipeline_diagnostics.json
+data/shelf_*.jsonl
+data/shelf_manual_seeds.json
+data/private/
 data/goodreads_10k.csv
 data/goodreads_books.json
 data/goodreads_book_authors.json
@@ -8,7 +17,11 @@ data/books_catalog_ol.jsonl
 data/tomewhisperer.db
 data/test_tomewhisperer.db
 data/uploads/
-.env
+data/telegram_polling.lock
+
+# Videos
+*.mov
+*.mp4
 
 # Python
 __pycache__/
@@ -32,6 +45,7 @@ build/
 .cache/
 
 # Research experiment outputs (keep scenarios + scripts in git)
+research/cache/
 research/results/*.json
 research/results/*.csv
 # Markdown snapshots optional to commit; compare reports are regenerable

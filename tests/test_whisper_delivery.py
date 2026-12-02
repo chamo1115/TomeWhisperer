@@ -105,6 +105,8 @@ async def test_recipient_uses_bot(test_store):
 
 @pytest.mark.asyncio
 async def test_deliver_whisper_warm_path(test_store):
+    from unittest.mock import patch
+
     async with test_store.connection() as conn:
         await conn.execute("INSERT INTO users (phone) VALUES (?)", ("tg:222",))
         await conn.commit()
@@ -121,8 +123,13 @@ async def test_deliver_whisper_warm_path(test_store):
     row = await test_store.update_book_whisper_recipient(row["whisper_token"], "tg:222")
     assert row is not None
 
-    mock_send = AsyncMock()
-    result = await deliver_whisper(test_store, row, recipient_first_name="Jordan", send_fn=mock_send)
+    mock_send = AsyncMock(return_value={"message_id": 1})
+    with patch(
+        "app.whisper_inbox.refresh_whisper_inbox_pin", new_callable=AsyncMock
+    ):
+        result = await deliver_whisper(
+            test_store, row, recipient_first_name="Jordan", send_fn=mock_send
+        )
 
     assert result.path == WhisperDeliveryPath.WARM
     assert result.cold_share_url is None
@@ -130,12 +137,11 @@ async def test_deliver_whisper_warm_path(test_store):
     mock_send.assert_called_once()
     args, kwargs = mock_send.call_args
     assert args[0] == 222
-    assert "Dune" in args[1]
+    # Short ping — not the full redeem card.
+    assert "Sender" in args[1]
+    assert "Dune" not in args[1]
     assert kwargs.get("parse_mode") == "HTML"
-    assert "*" not in args[1]
-    assert kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == (
-        f"whisper_tbr:{row['whisper_token']}"
-    )
+    assert kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "wi:open"
 
 
 def test_build_whisper_cold_dm_url():

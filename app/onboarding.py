@@ -36,10 +36,11 @@ TELEGRAM_BOT_ABOUT = (
 _WELCOME_DEFAULT = """\
 Hi — I'm **TomeWhisperer**, your book confidant. I remember what you've read, what you want to read, and why — your **reading memory** in one place.
 
-• **Import** — paste **anything messy** from Notes: titles, titles + notes, read/want sections. Messy is fine.
-• **Decide** — pick from **your backlog** using your saved notes.
-• **Discuss** — go deeper on any book: themes, tone, why you saved it — including picks I just suggested.
+• **Import** — paste **anything messy** from Notes, or **send a photo / screenshot** of a shelf, cover, or reading app. Messy is fine.
+• **Remember** — ask why you saved a book, who recommended it, or what you thought — I cite your notes and friends.
 • **Whisper** — send a pick to a friend with a personal note (*whisper second to a friend* on Telegram).
+• **Decide** — pick from **your backlog** using your saved notes.
+• **Discuss** — go deeper on any book: themes, tone, fit — including picks I just suggested.
 • **Find** — when you're ready to read, get Libby, Kindle, audiobook, and buy links for any title.
 • **Your lists** — ask *list read books* or *list want books* / *list my TBR* anytime to see what's on your shelf.
 
@@ -50,12 +51,15 @@ To get started, **paste a list from Notes**, or log a finished book — e.g. *I 
 • *list want books* *(or list my TBR)*
 • *recommend from my backlog*
 • *why did I save [title]?*
+• *who recommended [title]?*
+• *what did I think about [title]?*
 • *recommend something new*
 • *help me find #1* *(after a pick)*"""
 
 _WELCOME_RETURNING = (
     "Welcome back — paste a list to refresh your memory, log a finished book, "
-    "or try *list read books* / *list want books*. Say *help* for more."
+    "or ask *why did I save [title]?* / *who recommended [title]?*. "
+    "Say *help* for more."
 )
 
 _GREETING_RE = re.compile(
@@ -187,6 +191,8 @@ You can paste want or read lists anytime.
 **What would you like to do next?**
 • *recommend from my backlog*
 • *why did I save [title]?*
+• *who recommended [title]?*
+• *what did I think about [title]?*
 • *recommend something new*
 • *help me find #1* *(after a pick)*"""
 

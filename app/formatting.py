@@ -122,14 +122,21 @@ def format_fallback_recommendations(books: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _sanitize_backlog_follow_up(follow_up: str) -> str:
+def _sanitize_backlog_follow_up(follow_up: str, *, pick_count: int = 2) -> str:
     """Backlog picks are already on the want list — strip add-to-want phrasing."""
+    from app.backlog_postprocess import default_backlog_follow_up
+
     text = (follow_up or "").strip()
+    default = default_backlog_follow_up(pick_count)
     if not text:
-        return "Want me to tell you more about either pick?"
+        return default
     lower = text.lower()
-    if "want list" in lower or "want to read" in lower or re.search(r"\badd\b.*\blist\b", lower):
-        return "Want me to tell you more about either pick?"
+    if "want list" in lower or "want to read" in lower or re.search(
+        r"\badd\b.*\blist\b", lower
+    ):
+        return default
+    if pick_count >= 3 and "compare two" in lower and "which number" not in lower:
+        return default_backlog_follow_up(3)
     return text
 
 
@@ -180,7 +187,12 @@ def format_backlog_recommendations(
         lines.pop()
 
     lines.append("")
-    lines.append(_sanitize_backlog_follow_up(llm_out.follow_up.strip()))
+    lines.append(
+        _sanitize_backlog_follow_up(
+            llm_out.follow_up.strip(),
+            pick_count=len(llm_out.pick_keys),
+        )
+    )
     lines.append("")
     lines.extend(
         footer_lines

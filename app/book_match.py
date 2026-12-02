@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import unicodedata
 from typing import Any
 
 
@@ -17,7 +18,11 @@ def parse_title_author(fragment: str) -> tuple[str, str | None]:
 
 
 def _normalize(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+    """Casefold + strip accents/punctuation so Máster ≈ Master."""
+    folded = unicodedata.normalize("NFKD", s or "")
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    folded = folded.lower().replace("&", " and ")
+    return re.sub(r"[^a-z0-9]+", " ", folded).strip()
 
 
 def _strip_articles(s: str) -> str:
@@ -96,8 +101,14 @@ def score_title_match(
     if query_author:
         qan = _normalize(query_author)
         an = _normalize(author)
+        q_tokens = {t for t in qan.split() if len(t) > 2}
+        a_tokens = {t for t in an.split() if len(t) > 2}
+        surname_overlap = bool(q_tokens & a_tokens)
         if qan in an or an.startswith(qan) or _fuzzy_ratio(query_author, author) > 0.82:
             score += 55.0
+        elif surname_overlap:
+            # "Milhaud Bulgakov" vs "Mikhail Bulgakov" — keep title match viable.
+            score += 25.0
         else:
             score -= 65.0
 

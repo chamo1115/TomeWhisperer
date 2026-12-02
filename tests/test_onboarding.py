@@ -18,13 +18,52 @@ pytestmark = pytest.mark.usefixtures("bind_stores")
 
 def test_default_welcome_lists_all_capabilities():
     text = render_welcome("default")
-    for keyword in ("Import", "Decide", "Discuss", "Find", "Whisper"):
+    for keyword in ("Import", "Decide", "Discuss", "Find", "Whisper", "Remember"):
         assert keyword in text
     assert "TomeWhisperer" in text
     assert "reading memory" in text
     assert "whisper second to a friend" in text
     assert "Recommend" not in text
     assert "child" not in text.lower()
+
+
+def test_default_welcome_includes_memory_query_examples():
+    """M1.73.5 — signature Why / Who / What-I-thought asks in welcome try-list."""
+    text = render_welcome("default")
+    assert "why did I save [title]?" in text
+    assert "who recommended [title]?" in text
+    assert "what did I think about [title]?" in text
+    assert "Remember" in text
+
+
+def test_default_welcome_mentions_photo_ingest():
+    text = render_welcome("default").lower()
+    assert "photo" in text or "screenshot" in text
+
+
+def test_returning_welcome_mentions_memory_asks():
+    text = render_welcome("returning").lower()
+    assert "why did i save" in text
+    assert "who recommended" in text
+
+
+def test_import_follow_up_includes_memory_asks():
+    from app.onboarding import import_confirmation_follow_up
+
+    text = import_confirmation_follow_up()
+    assert "why did I save [title]?" in text
+    assert "who recommended [title]?" in text
+    assert "what did I think about [title]?" in text
+
+
+def test_help_text_includes_memory_query_section():
+    from app.action_runner import HELP_TEXT
+
+    assert "Ask your memory" in HELP_TEXT
+    assert "why did I save [title]?" in HELP_TEXT
+    assert "who recommended [title]?" in HELP_TEXT
+    assert "what did I think about [title]?" in HELP_TEXT
+    assert "photo" in HELP_TEXT.lower() or "screenshot" in HELP_TEXT.lower()
 
 
 def test_default_welcome_memory_first_framing():
@@ -38,6 +77,7 @@ def test_returning_welcome_is_short_ack():
     text = render_welcome("returning")
     assert "Welcome back" in text
     assert "Import" not in text
+    assert "help" in text.lower()
 
 
 def test_whisper_variant_mentions_sender_and_title():

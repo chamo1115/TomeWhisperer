@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -215,11 +215,25 @@ class Store:
             await self._migrate_list_tables_drop_book_fk(conn)
             await self._migrate_want_note(conn)
             await self._migrate_books_ol_enrichment(conn)
+            await self._migrate_book_covers(conn)
             await self._migrate_reading_events(conn)
             await self._migrate_book_whispers(conn)
             await self._migrate_book_whispers_recipient(conn)
             await self._migrate_friend_recommendations(conn)
+            await self._migrate_telegram_update_claims(conn)
             await conn.commit()
+
+    async def _migrate_telegram_update_claims(self, conn: aiosqlite.Connection) -> None:
+        """Dedupe Telegram updates across racing pollers / retries."""
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS telegram_update_claims (
+                update_id INTEGER PRIMARY KEY,
+                claimed_at TEXT NOT NULL,
+                pid INTEGER
+            )
+            """
+        )
 
     async def _migrate_reading_events(self, conn: aiosqlite.Connection) -> None:
         cur = await conn.execute(
@@ -353,6 +367,22 @@ class Store:
         for col in ENRICHMENT_DB_COLUMNS:
             if col not in existing:
                 await conn.execute(f"ALTER TABLE books_ol ADD COLUMN {col} TEXT")
+
+    async def _migrate_book_covers(self, conn: aiosqlite.Connection) -> None:
+        """M1.74.3 — store cover URL / edition OLID keys (not image blobs)."""
+        for table in ("books", "books_ol"):
+            cur = await conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                (table,),
+            )
+            if not await cur.fetchone():
+                continue
+            cur = await conn.execute(f"PRAGMA table_info({table})")
+            existing = {row[1] for row in await cur.fetchall()}
+            if "cover_url" not in existing:
+                await conn.execute(f"ALTER TABLE {table} ADD COLUMN cover_url TEXT")
+            if "cover_olid" not in existing:
+                await conn.execute(f"ALTER TABLE {table} ADD COLUMN cover_olid TEXT")
 
     async def _migrate_list_tables_drop_book_fk(self, conn: aiosqlite.Connection) -> None:
         """Allow read/want lists to reference either books or books_ol ids (catalog cutover)."""
@@ -537,6 +567,29 @@ class Store:
             await conn.commit()
             return {"phone": phone, "created_at": datetime.utcnow().isoformat(), "profile_json": {}}
 
+    async def claim_telegram_update(self, update_id: int) -> bool:
+        """Return True if this process should handle the update (first claim wins)."""
+        now = datetime.utcnow().isoformat()
+        cutoff = (datetime.utcnow() - timedelta(days=2)).isoformat()
+        pid = os.getpid()
+        async with self.connection() as conn:
+            try:
+                await conn.execute(
+                    """
+                    INSERT INTO telegram_update_claims (update_id, claimed_at, pid)
+                    VALUES (?, ?, ?)
+                    """,
+                    (int(update_id), now, pid),
+                )
+                await conn.execute(
+                    "DELETE FROM telegram_update_claims WHERE claimed_at < ?",
+                    (cutoff,),
+                )
+                await conn.commit()
+                return True
+            except aiosqlite.IntegrityError:
+                return False
+
     async def user_exists(self, phone: str) -> bool:
         async with self.connection() as conn:
             cur = await conn.execute(
@@ -553,20 +606,187 @@ class Store:
             )
             await conn.commit()
 
-    async def get_read_list(self, phone: str) -> list[dict[str, Any]]:
-        tbl = self._books_tbl()
-        async with self.connection() as conn:
+    async def _mark_reader_state_stale(self, phone: str) -> None:
+        from app.reader_state import mark_reader_state_stale
+
+        await mark_reader_state_stale(self, phone)
+
+    def _alt_books_tbl(self) -> str:
+        """Opposite catalog table — want/read ids may point either side after cutover."""
+        from app.catalog_config import BOOKS_TABLE_GOODREADS, BOOKS_TABLE_OPENLIBRARY
+
+        primary = self._books_tbl()
+        if primary == BOOKS_TABLE_OPENLIBRARY:
+            return BOOKS_TABLE_GOODREADS
+        return BOOKS_TABLE_OPENLIBRARY
+
+    @staticmethod
+    def _catalog_titles_conflict(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
+        """True when both rows exist but name different books (dual-catalog id clash)."""
+        if not a or not b:
+            return False
+        from app.list_match_utils import title_matches_query
+
+        ta = str(a.get("title") or "").strip()
+        tb = str(b.get("title") or "").strip()
+        if not ta or not tb:
+            return False
+        return not (
+            title_matches_query(ta, tb) or title_matches_query(tb, ta)
+        )
+
+    async def _fetch_catalog_row(
+        self, conn: aiosqlite.Connection, table: str, book_id: int
+    ) -> dict[str, Any] | None:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+            (table,),
+        )
+        if not await cur.fetchone():
+            return None
+        cur = await conn.execute(f"SELECT * FROM {table} WHERE id = ?", (book_id,))
+        row = await cur.fetchone()
+        return self._normalize_catalog_row(dict(row)) if row else None
+
+    async def _resolve_catalog_row_for_id(
+        self,
+        conn: aiosqlite.Connection,
+        book_id: int,
+        *,
+        phone: str | None = None,
+        prefer_title: str | None = None,
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Resolve a catalog id, handling Goodreads/OL numeric id collisions.
+
+        When the same id maps to different titles in ``books`` vs ``books_ol``,
+        prefer the row matching ``prefer_title`` / recent reading-event custom
+        titles for ``phone``, else prefer ``books_ol`` (newer import source).
+        """
+        from app.catalog_config import BOOKS_TABLE_OPENLIBRARY
+
+        primary_tbl = self._books_tbl()
+        alt_tbl = self._alt_books_tbl()
+        primary = await self._fetch_catalog_row(conn, primary_tbl, book_id)
+        alt = await self._fetch_catalog_row(conn, alt_tbl, book_id)
+        if primary and not alt:
+            return primary, primary_tbl
+        if alt and not primary:
+            return alt, alt_tbl
+        if not primary and not alt:
+            return None, None
+        if not self._catalog_titles_conflict(primary, alt):
+            return primary, primary_tbl
+
+        candidates = ((primary, primary_tbl), (alt, alt_tbl))
+
+        def _match(title: str | None, row: dict[str, Any]) -> bool:
+            from app.list_match_utils import title_matches_query
+
+            q = (title or "").strip()
+            t = str(row.get("title") or "").strip()
+            if not q or not t:
+                return False
+            return title_matches_query(q, t) or title_matches_query(t, q)
+
+        if prefer_title:
+            for row, tbl in candidates:
+                if _match(prefer_title, row):
+                    return row, tbl
+
+        if phone:
             cur = await conn.execute(
-                f"""
-                SELECT b.id, b.title, b.author, b.isbn13, r.finished_at, r.rating, r.read_note
-                FROM read_list r
-                JOIN {tbl} b ON b.id = r.book_id
-                WHERE r.user_phone = ?
-                ORDER BY r.finished_at DESC
+                """
+                SELECT custom_title FROM reading_events
+                WHERE user_phone = ? AND book_id = ?
+                  AND custom_title IS NOT NULL AND TRIM(custom_title) != ''
+                ORDER BY created_at DESC
+                LIMIT 8
                 """,
-                (phone,),
+                (phone, book_id),
             )
-            catalog_rows = [dict(row) for row in await cur.fetchall()]
+            for ev in await cur.fetchall():
+                custom = str(ev["custom_title"] or "").strip()
+                for row, tbl in candidates:
+                    if _match(custom, row):
+                        return row, tbl
+
+        # Newer photo/paste imports write books_ol ids that collide with legacy
+        # Goodreads rows — prefer Open Library on unresolved clashes.
+        for row, tbl in candidates:
+            if tbl == BOOKS_TABLE_OPENLIBRARY:
+                return row, tbl
+        return primary, primary_tbl
+
+    async def _list_rows_joined_primary_or_alt(
+        self,
+        conn: aiosqlite.Connection,
+        *,
+        list_table: str,
+        list_columns: str,
+        select_aliases: str,
+        phone: str,
+    ) -> list[dict[str, Any]]:
+        """JOIN list rows to the active catalog, then recover orphans via the alt table.
+
+        Whisper → TBR often stores ``books_ol`` ids while ``CATALOG_SOURCE=goodreads``
+        (or the reverse). A hard JOIN on only the active table hides those rows and
+        breaks Why/Who memory queries.
+
+        Also repairs dual-catalog **id collisions** (same numeric id, different
+        titles in ``books`` vs ``books_ol``) using reading-event custom titles.
+        """
+        _ = select_aliases  # kept for call-site compatibility
+        cur = await conn.execute(
+            f"""
+            SELECT lst.book_id, {list_columns}
+            FROM {list_table} lst
+            WHERE lst.user_phone = ? AND lst.book_id IS NOT NULL
+            """,
+            (phone,),
+        )
+        list_rows = await cur.fetchall()
+        rows: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
+
+        for lst in list_rows:
+            bid = int(lst["book_id"])
+            if bid in seen_ids:
+                continue
+            book_d, _src = await self._resolve_catalog_row_for_id(
+                conn, bid, phone=phone
+            )
+            if not book_d:
+                continue
+            row = {
+                "id": book_d["id"],
+                "title": book_d.get("title"),
+                "author": book_d.get("author") or "Unknown",
+                "isbn13": book_d.get("isbn13"),
+            }
+            for key in lst.keys():
+                if key == "book_id":
+                    continue
+                row[key] = lst[key]
+            # Prefer cover fields from the resolved catalog row when present.
+            for key in ("cover_url", "cover_olid", "ol_work_key", "description", "genres"):
+                if book_d.get(key) and key not in row:
+                    row[key] = book_d[key]
+            rows.append(row)
+            seen_ids.add(bid)
+        return rows
+
+    async def get_read_list(self, phone: str) -> list[dict[str, Any]]:
+        async with self.connection() as conn:
+            catalog_rows = await self._list_rows_joined_primary_or_alt(
+                conn,
+                list_table="read_list",
+                list_columns="lst.finished_at, lst.rating, lst.read_note",
+                select_aliases=(
+                    "b.id, b.title, b.author, b.isbn13, "
+                    "lst.finished_at, lst.rating, lst.read_note"
+                ),
+                phone=phone,
+            )
 
             cur = await conn.execute(
                 """
@@ -586,19 +806,16 @@ class Store:
 
     async def get_want_list(self, phone: str) -> list[dict[str, Any]]:
         await self.prune_want_list_read_overlap(phone)
-        tbl = self._books_tbl()
         async with self.connection() as conn:
-            cur = await conn.execute(
-                f"""
-                SELECT b.id, b.title, b.author, b.isbn13, w.added_at, w.want_note
-                FROM want_list w
-                JOIN {tbl} b ON b.id = w.book_id
-                WHERE w.user_phone = ?
-                ORDER BY w.added_at DESC
-                """,
-                (phone,),
+            catalog_rows = await self._list_rows_joined_primary_or_alt(
+                conn,
+                list_table="want_list",
+                list_columns="lst.added_at, lst.want_note",
+                select_aliases=(
+                    "b.id, b.title, b.author, b.isbn13, lst.added_at, lst.want_note"
+                ),
+                phone=phone,
             )
-            catalog_rows = [dict(row) for row in await cur.fetchall()]
 
             cur = await conn.execute(
                 """
@@ -918,6 +1135,8 @@ class Store:
         book_id: int,
         rating: int | None = None,
         read_note: str | None = None,
+        *,
+        finished_at: str | None = None,
     ) -> tuple[bool, bool]:
         """Returns (newly_added, removed_from_want). Upgrades matching custom rows to catalog."""
         book = await self.get_book_by_id(book_id)
@@ -940,16 +1159,18 @@ class Store:
         if book:
             await self.remove_custom_reads_matching_title(phone, book["title"])
 
+        finish_ts = (finished_at or "").strip() or datetime.utcnow().isoformat()
         async with self.connection() as conn:
             await conn.execute(
                 """
                 INSERT INTO read_list (user_phone, book_id, finished_at, rating, read_note)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (phone, book_id, datetime.utcnow().isoformat(), merged_rating, note),
+                (phone, book_id, finish_ts, merged_rating, note),
             )
             await conn.commit()
         removed = await self.remove_want_for_read_book(phone, book_id)
+        await self._mark_reader_state_stale(phone)
         return True, removed
 
     async def add_custom_read(
@@ -959,38 +1180,67 @@ class Store:
         author: str | None = None,
         read_note: str | None = None,
         rating: int | None = None,
+        *,
+        finished_at: str | None = None,
     ) -> bool:
         """Returns True if newly added. Prefers catalog row when a strong match exists."""
-        if await self.has_read_title(phone, title, author):
+        from app.ingest_title import normalize_title_author_input, title_for_catalog_search
+        from app.shelf_ingest import resolve_import_catalog_match
+
+        title, author = normalize_title_author_input(title, author)
+        if not title:
             return False
+        search_title = title_for_catalog_search(title)
+
+        if await self.has_read_title(phone, search_title, author) or await self.has_read_title(
+            phone, title, author
+        ):
+            return False
+
+        book = await resolve_import_catalog_match(self, search_title, author)
+        if book is None and search_title != title:
+            book = await resolve_import_catalog_match(self, title, author)
+        if book is not None:
+            added, _ = await self.add_to_read_list(
+                phone,
+                int(book["id"]),
+                rating=rating,
+                read_note=read_note,
+                finished_at=finished_at,
+            )
+            return added
 
         from app.book_match import pick_best_match
 
-        matches = await self.search_books_by_title_author(title, author, limit=8)
+        matches = await self.search_books_by_title_author(search_title, author, limit=8)
         if matches:
-            book = pick_best_match(title, matches, author)
-            if book and title_matches_query(title, book["title"]):
+            book = pick_best_match(search_title, matches, author)
+            if book and title_matches_query(search_title, book["title"]):
                 added, _ = await self.add_to_read_list(
                     phone,
                     int(book["id"]),
                     rating=rating,
                     read_note=read_note,
+                    finished_at=finished_at,
                 )
                 return added
 
         note = read_note.strip() if read_note and read_note.strip() else None
+        store_title = search_title or title
+        finish_ts = (finished_at or "").strip() or datetime.utcnow().isoformat()
         async with self.connection() as conn:
-            if await self.has_custom_read_title(phone, title):
+            if await self.has_custom_read_title(phone, store_title):
                 return False
             await conn.execute(
                 """
                 INSERT INTO read_list_custom (user_phone, title, author, finished_at, rating, read_note)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (phone, title, author, datetime.utcnow().isoformat(), rating, note),
+                (phone, store_title, author, finish_ts, rating, note),
             )
             await conn.commit()
-        await self.remove_want_matching_title(phone, title)
+        await self.remove_want_matching_title(phone, store_title)
+        await self._mark_reader_state_stale(phone)
         return True
 
     async def remove_want_matching_title(self, phone: str, title: str) -> bool:
@@ -1054,17 +1304,40 @@ class Store:
         want_note: str | None = None,
     ) -> bool:
         """Returns True if newly added. Prefers catalog row when a strong match exists."""
-        if await self.has_want_title(phone, title, author):
+        from app.ingest_title import normalize_title_author_input, title_for_catalog_search
+        from app.shelf_ingest import resolve_import_catalog_match
+
+        title, author = normalize_title_author_input(title, author)
+        if not title:
             return False
-        if await self.has_read_title(phone, title, author):
+        search_title = title_for_catalog_search(title)
+
+        if await self.has_want_title(phone, search_title, author) or await self.has_want_title(
+            phone, title, author
+        ):
             return False
+        if await self.has_read_title(phone, search_title, author) or await self.has_read_title(
+            phone, title, author
+        ):
+            return False
+
+        book = await resolve_import_catalog_match(self, search_title, author)
+        if book is None and search_title != title:
+            book = await resolve_import_catalog_match(self, title, author)
+        if book is not None:
+            status = await self.add_to_want_list(
+                phone,
+                int(book["id"]),
+                want_note=want_note,
+            )
+            return status == "added"
 
         from app.book_match import pick_best_match
 
-        matches = await self.search_books_by_title_author(title, author, limit=8)
+        matches = await self.search_books_by_title_author(search_title, author, limit=8)
         if matches:
-            book = pick_best_match(title, matches, author)
-            if book and title_matches_query(title, book["title"]):
+            book = pick_best_match(search_title, matches, author)
+            if book and title_matches_query(search_title, book["title"]):
                 status = await self.add_to_want_list(
                     phone,
                     int(book["id"]),
@@ -1073,18 +1346,82 @@ class Store:
                 return status == "added"
 
         note = want_note.strip() if want_note and want_note.strip() else None
+        # Persist accent-folded title when it improves future matching; keep author separate.
+        store_title = search_title or title
         async with self.connection() as conn:
-            if await self.has_custom_want_title(phone, title):
+            if await self.has_custom_want_title(phone, store_title):
                 return False
             await conn.execute(
                 """
                 INSERT INTO want_list_custom (user_phone, title, author, added_at, want_note)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (phone, title, author, datetime.utcnow().isoformat(), note),
+                (phone, store_title, author, datetime.utcnow().isoformat(), note),
             )
             await conn.commit()
+        await self._mark_reader_state_stale(phone)
         return True
+
+    async def patch_custom_want_author(
+        self, phone: str, title: str, author: str
+    ) -> bool:
+        """Backfill author on custom want rows when empty / Unknown."""
+        from app.list_match_utils import title_matches_query
+
+        author = (author or "").strip()
+        if not author:
+            return False
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT title, author FROM want_list_custom WHERE user_phone = ?",
+                (phone,),
+            )
+            for row in await cur.fetchall():
+                if not title_matches_query(title, row["title"] or ""):
+                    continue
+                existing = (row["author"] or "").strip()
+                if existing and existing.casefold() != "unknown":
+                    return False
+                await conn.execute(
+                    """
+                    UPDATE want_list_custom SET author = ?
+                    WHERE user_phone = ? AND title = ?
+                    """,
+                    (author, phone, row["title"]),
+                )
+                await conn.commit()
+                return True
+        return False
+
+    async def patch_custom_read_author(
+        self, phone: str, title: str, author: str
+    ) -> bool:
+        from app.list_match_utils import title_matches_query
+
+        author = (author or "").strip()
+        if not author:
+            return False
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                "SELECT title, author FROM read_list_custom WHERE user_phone = ?",
+                (phone,),
+            )
+            for row in await cur.fetchall():
+                if not title_matches_query(title, row["title"] or ""):
+                    continue
+                existing = (row["author"] or "").strip()
+                if existing and existing.casefold() != "unknown":
+                    return False
+                await conn.execute(
+                    """
+                    UPDATE read_list_custom SET author = ?
+                    WHERE user_phone = ? AND title = ?
+                    """,
+                    (author, phone, row["title"]),
+                )
+                await conn.commit()
+                return True
+        return False
 
     async def add_to_want_list(
         self,
@@ -1130,6 +1467,7 @@ class Store:
                 (phone, book_id, note),
             )
             await conn.commit()
+        await self._mark_reader_state_stale(phone)
         return "added"
 
     async def get_want_note(
@@ -1338,7 +1676,19 @@ class Store:
                 ),
             )
             await conn.commit()
-            return int(cur.lastrowid)
+            event_id = int(cur.lastrowid)
+        from app.reading_events import EVENT_ABANDONED, EVENT_FINISHED, EVENT_IMPORTED
+        from app.reading_sessions import EVENT_CLEARED_STARTED, EVENT_STARTED_READING
+
+        if event_type in (
+            EVENT_STARTED_READING,
+            EVENT_CLEARED_STARTED,
+            EVENT_FINISHED,
+            EVENT_IMPORTED,
+            EVENT_ABANDONED,
+        ):
+            await self._mark_reader_state_stale(phone)
+        return event_id
 
     @staticmethod
     def _row_to_book_whisper(row: aiosqlite.Row) -> dict[str, Any]:
@@ -1474,6 +1824,31 @@ class Store:
             await conn.commit()
         return await self.get_book_whisper_by_token(token)
 
+    async def list_pending_whispers_for_recipient(
+        self,
+        recipient_tg_user_id: str,
+        *,
+        now: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Unredeemed, unexpired whispers addressed to this Telegram user."""
+        recipient = recipient_tg_user_id.strip()
+        if not recipient:
+            return []
+        ts = now or datetime.utcnow().isoformat()
+        async with self.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT * FROM book_whispers
+                WHERE recipient_tg_user_id = ?
+                  AND redeemed_at IS NULL
+                  AND expires_at > ?
+                ORDER BY created_at ASC, id ASC
+                """,
+                (recipient, ts),
+            )
+            rows = await cur.fetchall()
+        return [self._row_to_book_whisper(r) for r in rows]
+
     async def count_reading_events(self, phone: str) -> int:
         async with self.connection() as conn:
             cur = await conn.execute(
@@ -1605,7 +1980,10 @@ class Store:
                 (phone, book_id),
             )
             await conn.commit()
-            return cur.rowcount > 0
+        if cur.rowcount > 0:
+            await self._mark_reader_state_stale(phone)
+            return True
+        return False
 
     async def remove_custom_want(self, phone: str, title: str) -> bool:
         async with self.connection() as conn:
@@ -1614,7 +1992,10 @@ class Store:
                 (phone, title),
             )
             await conn.commit()
-            return cur.rowcount > 0
+        if cur.rowcount > 0:
+            await self._mark_reader_state_stale(phone)
+            return True
+        return False
 
     async def remove_from_read_list(self, phone: str, book_id: int) -> bool:
         async with self.connection() as conn:
@@ -1623,7 +2004,10 @@ class Store:
                 (phone, book_id),
             )
             await conn.commit()
-            return cur.rowcount > 0
+        if cur.rowcount > 0:
+            await self._mark_reader_state_stale(phone)
+            return True
+        return False
 
     async def remove_custom_read(self, phone: str, title: str) -> bool:
         async with self.connection() as conn:
@@ -1632,14 +2016,74 @@ class Store:
                 (phone, title),
             )
             await conn.commit()
-            return cur.rowcount > 0
+        if cur.rowcount > 0:
+            await self._mark_reader_state_stale(phone)
+            return True
+        return False
 
-    async def get_book_by_id(self, book_id: int) -> dict[str, Any] | None:
-        tbl = self._books_tbl()
+    async def get_book_by_id(
+        self,
+        book_id: int,
+        *,
+        phone: str | None = None,
+        prefer_title: str | None = None,
+    ) -> dict[str, Any] | None:
         async with self.connection() as conn:
-            cur = await conn.execute(f"SELECT * FROM {tbl} WHERE id = ?", (book_id,))
-            row = await cur.fetchone()
-            return self._normalize_catalog_row(dict(row)) if row else None
+            row, _tbl = await self._resolve_catalog_row_for_id(
+                conn,
+                int(book_id),
+                phone=phone,
+                prefer_title=prefer_title,
+            )
+            return row
+
+    async def set_book_cover(
+        self,
+        book_id: int,
+        *,
+        cover_url: str | None = None,
+        cover_olid: str | None = None,
+        prefer_title: str | None = None,
+    ) -> bool:
+        """Persist cover keys on whichever catalog table owns ``book_id``."""
+        url = (cover_url or "").strip() or None
+        olid = (cover_olid or "").strip() or None
+        if not url and not olid:
+            return False
+        sets: list[str] = []
+        params: list[Any] = []
+        if url:
+            sets.append("cover_url = ?")
+            params.append(url)
+        if olid:
+            sets.append("cover_olid = ?")
+            params.append(olid)
+        params.append(book_id)
+        async with self.connection() as conn:
+            _row, tbl = await self._resolve_catalog_row_for_id(
+                conn, int(book_id), prefer_title=prefer_title
+            )
+            tables = [tbl] if tbl else []
+            for candidate in (self._books_tbl(), self._alt_books_tbl()):
+                if candidate not in tables:
+                    tables.append(candidate)
+            for table in tables:
+                if not table:
+                    continue
+                cur = await conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                    (table,),
+                )
+                if not await cur.fetchone():
+                    continue
+                cur = await conn.execute(
+                    f"UPDATE {table} SET {', '.join(sets)} WHERE id = ?",
+                    params,
+                )
+                if cur.rowcount > 0:
+                    await conn.commit()
+                    return True
+            return False
 
     async def get_books_by_ids(self, book_ids: list[int]) -> list[dict[str, Any]]:
         if not book_ids:
@@ -1661,19 +2105,32 @@ class Store:
         author: str | None = None,
         limit: int = 5,
     ) -> list[dict[str, Any]]:
+        from app.ingest_title import title_for_catalog_search
+        from app.list_match_utils import title_sql_like_needles
+
         tbl = self._books_tbl()
         async with self.connection() as conn:
             conditions: list[str] = []
             params: list[Any] = []
             order_params: list[Any] = []
             if title:
-                title_lower = title.lower()
-                conditions.append("LOWER(title) LIKE ?")
-                params.append(f"%{title_lower}%")
+                # Fold accents so "Máster" still matches catalog "Master".
+                # Also OR and/& needles so Angels and Demons hits Angels & Demons.
+                needles = title_sql_like_needles(title)
+                title_lower = needles[0] if needles else title_for_catalog_search(title).lower()
+                if len(needles) <= 1:
+                    conditions.append("LOWER(title) LIKE ?")
+                    params.append(f"%{title_lower}%")
+                else:
+                    conditions.append(
+                        "(" + " OR ".join("LOWER(title) LIKE ?" for _ in needles) + ")"
+                    )
+                    params.extend(f"%{n}%" for n in needles)
                 order_params.extend([title_lower, f"{title_lower}%"])
             if author:
+                author_lower = title_for_catalog_search(author).lower()
                 conditions.append("LOWER(author) LIKE ?")
-                params.append(f"%{author.lower()}%")
+                params.append(f"%{author_lower}%")
             if not conditions:
                 return []
             where = " AND ".join(conditions)

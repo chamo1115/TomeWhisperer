@@ -1,13 +1,16 @@
 # Evidence-Grounded Dual-Memory Routing for Conversational Decision Support Agents
 
 **Author:** Aurelio Miranda  
-**Date:** June 2026  
+**Date:** June 2026 (checkpoint update **2026-08-12**)  
 **Document type:** Master's thesis — semester progress report  
-**Status:** Work in progress — hypotheses stated; primary experiments not yet complete  
+**Status:** Work in progress — hypotheses stated; primary ablations (E2/E5) and scaled E1 not yet complete  
 
 **Evaluation platform:** TomeWhisperer (LangGraph agent prototype in `app/`)  
 **Experiment plan:** [Experiment_Roadmap.md](./Experiment_Roadmap.md)  
-**Product implementation (separate):** [docs/M1_7a_MEMORY_FIRST.md](../docs/M1_7a_MEMORY_FIRST.md)
+**Gates / resume list:** [RESEARCH_GATES.md](./RESEARCH_GATES.md)  
+**Product implementation (separate):** [docs/M1_7a_MEMORY_FIRST.md](../docs/M1_7a_MEMORY_FIRST.md) · [docs/POST_PLAYTEST_ROADMAP.md](../docs/POST_PLAYTEST_ROADMAP.md)
+
+**Scheduling (2026-08-17):** Research eval sprint **paused** until product **M1.74.8** (Will I like golden answer quality) finishes. Product polish slice (title-add, covers, capture) landed 2026-08-17 — see [POST_PLAYTEST_ROADMAP.md](../docs/POST_PLAYTEST_ROADMAP.md) § Session checkpoint. Then: E1 checkpoint → expand routing gold → E2 script → E4 rerun (see RESEARCH_GATES checkpoint).
 
 ---
 
@@ -222,31 +225,39 @@ Product implementation: `app/memory_retrieve.py` (planned). Research stub: `rese
 
 TomeWhisperer is the **research prototype**, not the thesis contribution itself.
 
-| Component | Status | Supports experiment |
-|-----------|--------|---------------------|
-| LangGraph agent + planner routing | Implemented | E1 (partial) |
-| Hybrid catalog retrieve + rerank lock | Implemented | E3, E4, E5 |
-| Retrieve-then-explain (locked top-3) | Implemented | E4 |
-| Paste import + structured lists/notes | Implemented | E2 profile construction |
-| Personal backlog router + evidence bundles | **Not implemented** | E2, E6 blocked |
-| `reading_events` append-only log | **Not implemented** | E2 friend evidence |
+**Update (2026-08-12):** Product has shipped far beyond the June table below. Treat this section as **historical + delta** until the post–M1.74.8 research sprint refreshes it fully.
 
-**Engineering regression:** 473 pytest cases — stability baseline, not thesis results.
+| Component | Status (Jun 2026 report) | Status (Aug 2026 checkpoint) | Supports experiment |
+|-----------|--------------------------|------------------------------|---------------------|
+| LangGraph agent + planner routing | Implemented | Implemented + hardened | E1 |
+| Hybrid catalog retrieve + rerank lock | Implemented | Implemented | E3, E4, E5 |
+| Retrieve-then-explain (locked top-3) | Implemented | Implemented | E4 |
+| Paste import + structured lists/notes | Implemented | Implemented + photo/OCR | E2 profiles |
+| Personal backlog router + evidence bundles | Listed “not implemented” | **Shipped** (M1.7a) | E2, E6 |
+| `reading_events` append-only log | Listed “not implemented” | **Shipped** | E2 friend/provenance evidence |
+| Whisper + friend_recommendations | — | **Shipped** (M1.696) | E7 |
+| Telegram V1 card / Will I like routing | — | **In progress** (M1.74.8) | Demo / E6 surface |
 
+**Engineering regression:** large pytest suite — stability baseline, not thesis results.
+
+**Saved research snapshots:** `research/results/e1_*`, `e3_baseline_catalog`, `e4_baseline_lock` (see RESEARCH_GATES). **Missing for thesis:** E2 script/results; E1 n≥50; E5; formal E6; E7 script.
 ---
 
 ## 8. Evaluation Plan Summary
 
-Detailed protocols, existing-test mapping, and scripts: **[Experiment_Roadmap.md](./Experiment_Roadmap.md)**
+Detailed protocols, existing-test mapping, and scripts: **[Experiment_Roadmap.md](./Experiment_Roadmap.md)** · gate timing: **[RESEARCH_GATES.md](./RESEARCH_GATES.md)**
 
-| Exp | Name | Status |
-|-----|------|--------|
-| **E1** | Routing accuracy on labeled scenarios | Partial — script ready; M1.7a router pending |
-| **E2** | Evidence bundle ablation | **Not started** — needs memory_retrieve |
-| **E3** | Catalog retrieval ablation (fallback) | Script ready — needs DB |
-| **E4** | Retrieve-lock hallucination audit | Partial — pytest proxy |
+| Exp | Name | Status (2026-08-12) |
+|-----|------|---------------------|
+| **E1** | Routing accuracy on labeled scenarios | G1/G2 ✅ on n≈10; **expand + rerun after M1.74.8** |
+| **E2** | Evidence bundle ablation | **Not started (script)** — product ready; **thesis priority** |
+| **E3** | Catalog retrieval ablation (fallback) | Baseline snapshot saved |
+| **E4** | Retrieve-lock hallucination audit | Baseline saved; rerun after M1.74.8 |
 | **E5** | Two-layer vs monolithic comparison | **Not started** |
-| **E6** | User study (n=20–30) | **Not started** — late thesis |
+| **E6** | User study (n=20–30) | Playtest/survey exist; formal research write-up TBD |
+| **E7** | Whisper routing / friend memory | Script TBD; pytest interim |
+
+**Next research sprint (after M1.74.8):** E1 checkpoint → expand `routing_gold.json` → implement E2 → E4 rerun.
 
 ---
 
@@ -267,9 +278,10 @@ Results JSON: `research/results/` (generated by scripts).
 | Phase | Period | Research deliverable |
 |-------|--------|----------------------|
 | Progress report | Jun 2026 | This document + Experiment Roadmap |
-| Implement router + bundles | Jul 2026 | E1 complete, E2 runnable |
-| Ablation + routing eval | Aug 2026 | E2, E3, E5 results tables |
-| User study | Sep–Oct 2026 | E6 |
+| Implement router + bundles | Jul 2026 | E1 pilot (G1/G2), product memory path |
+| **Product V1 UI pause** | Aug 2026 | Finish **M1.74.8**; research evals paused (locked 2026-08-12) |
+| Ablation + routing eval | **After M1.74.8** | E1 n≥50, E2, E3 refresh, E5 |
+| User study | Sep–Oct 2026 | E6 (formalize playtest/survey) |
 | Thesis writing | Nov 2026–defense | Chapters 4–6 with results |
 
 Product deploy (hosting) is orthogonal — enables E6 on Telegram but not required for E1–E5 on CLI.

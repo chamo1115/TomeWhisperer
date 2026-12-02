@@ -98,6 +98,51 @@ def test_joiner_title_merge_not_trailing_author():
     assert not any(c.author and c.author.casefold() == "shop" for c in cands)
 
 
+def test_compound_title_plus_first_last_same_line():
+    """Spine OCR often emits 'Supercommunicators Charles Duhigg' as one line."""
+    from app.photo_ocr import _split_trailing_author
+
+    split = _split_trailing_author("Supercommunicators Charles Duhigg")
+    assert split is not None
+    title, author = split
+    assert title.casefold() == "supercommunicators"
+    assert "duhigg" in author.casefold()
+
+    cands = extract_title_candidates("Supercommunicators Charles Duhigg")
+    assert any(
+        "supercommunicators" in c.title.casefold()
+        and c.author
+        and "duhigg" in c.author.casefold()
+        for c in cands
+    )
+
+
+def test_immortal_life_fragment_merge_keeps_subject_in_title():
+    """Shelf wrap: 'The Immortal' + 'Life of Henrietta Lacks' (+ garbled author)."""
+    from app.photo_ocr import _split_trailing_author, _title_looks_incomplete
+
+    assert _title_looks_incomplete("The Immortal")
+    assert _split_trailing_author("The Immortal Life of Henrietta Lacks") is None
+    cands = extract_title_candidates(
+        "The Immortal\nLife of Henrietta Lacks\nRabeeco Swooll\n"
+    )
+    assert any(
+        "immortal life of henrietta lacks" in c.title.casefold()
+        for c in cands
+    )
+    assert not any(c.title.casefold().strip() == "the immortal" for c in cands)
+
+
+def test_three_word_title_not_carved_into_fake_author():
+    """Don't turn 'Blue Ocean Strategy' into title='Blue' author='Ocean Strategy'."""
+    from app.photo_ocr import _split_trailing_author
+
+    assert _split_trailing_author("Blue Ocean Strategy") is None
+    cands = extract_title_candidates("Blue Ocean Strategy")
+    assert any("blue ocean" in c.title.casefold() for c in cands)
+    assert not any(c.title.casefold().strip() == "blue" for c in cands)
+
+
 def test_subtitle_does_not_swallow_next_book():
     raw = "A BRIEF HISTORY OF TIME\nThe Stranger\nALBERT CAMUS\n"
     cands = extract_title_candidates(raw)

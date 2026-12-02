@@ -77,8 +77,9 @@ def test_parse_discuss_pick_ordinal_hash_only():
     assert parse_discuss_pick_ordinal("Tell me more about #3") == 3
 
 
-def test_classify_why_like_hash_is_last_rec():
-    assert classify_discuss_intent("Why do you think I'll like #1?") == "last_rec"
+def test_classify_why_like_hash_is_justify_prior():
+    """Ordinal Will I like #N? is justify_prior (uses last_rec picks via ordinal resolve)."""
+    assert classify_discuss_intent("Why do you think I'll like #1?") == "justify_prior"
 
 
 @pytest.mark.asyncio

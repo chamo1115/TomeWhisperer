@@ -72,4 +72,4 @@ ollama pull qwen2.5:14b
 python scripts/run_telegram_polling.py   # or: python scripts/chat_cli.py +15551234567
 ```
 
-**Docs:** [Product roadmap](docs/PRODUCT_ROADMAP.md) · [Post-playtest plan](docs/POST_PLAYTEST_ROADMAP.md) · [Open Library catalog](docs/M1_75_OPEN_LIBRARY.md) · [Research gates](research/RESEARCH_GATES.md)
+**Docs:** [Product roadmap](docs/PRODUCT_ROADMAP.md) · [Post-playtest plan](docs/POST_PLAYTEST_ROADMAP.md) (**resume:** § Session checkpoint 2026-08-17) · [Open Library catalog](docs/M1_75_OPEN_LIBRARY.md) · [Research gates](research/RESEARCH_GATES.md)

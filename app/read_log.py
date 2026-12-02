@@ -284,6 +284,10 @@ def looks_like_chat_single_log_read(user_msg: str) -> bool:
         return False
     if _looks_like_discuss_read_question(text):
         return False
+    from app.moment_nav import looks_like_non_book_capture_text
+
+    if looks_like_non_book_capture_text(text):
+        return False
     from app.memory_retrieve import looks_like_compare_backlog_query
 
     if looks_like_compare_backlog_query(text):

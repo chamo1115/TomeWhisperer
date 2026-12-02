@@ -16,7 +16,6 @@ from app.telegram_client import TELEGRAM_ALLOWED_UPDATES, is_telegram_user_id
 from app.telegram_handlers import extract_users_shared, process_telegram_update
 from app.telegram_keyboards import (
     WHISPER_CHOOSE_FRIEND_REQUEST_ID,
-    remove_keyboard,
     whisper_choose_friend_keyboard,
 )
 
@@ -27,6 +26,8 @@ def test_whisper_choose_friend_keyboard_request_users():
     kb = whisper_choose_friend_keyboard()
     button = kb["keyboard"][0][0]
     assert button["text"] == "Choose friend"
+    assert kb.get("is_persistent") is False
+    assert kb.get("one_time_keyboard") is True
     req = button["request_users"]
     assert req["request_id"] == WHISPER_CHOOSE_FRIEND_REQUEST_ID
     assert req["max_quantity"] == 1
@@ -179,11 +180,19 @@ async def test_users_shared_attaches_recipient(test_store):
                 await process_telegram_update(update)
 
     mock_deliver.assert_called_once()
-    assert mock_send.call_count == 2
+    # sender confirm (jobs bar) + cold inline (no placeholder reattach message)
+    assert mock_send.call_count >= 2
     first_kwargs = mock_send.call_args_list[0].kwargs
-    second_kwargs = mock_send.call_args_list[1].kwargs
-    assert first_kwargs["reply_markup"] == remove_keyboard()
-    btn = second_kwargs["reply_markup"]["inline_keyboard"][0][0]
+    from app.moment_nav import main_jobs_keyboard
+
+    assert first_kwargs["reply_markup"] == main_jobs_keyboard()
+    # Find the cold inline message among sends.
+    inline_call = next(
+        c
+        for c in mock_send.call_args_list
+        if (c.kwargs.get("reply_markup") or {}).get("inline_keyboard")
+    )
+    btn = inline_call.kwargs["reply_markup"]["inline_keyboard"][0][0]
     assert btn["text"] in ("Share whisper", "DM Jordan", "Send to Jordan")
     assert btn.get("url")
     loaded = await get_book_whisper_by_token(test_store, row["whisper_token"])

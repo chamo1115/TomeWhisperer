@@ -72,15 +72,22 @@ def ol_http_client(**kwargs: Any) -> httpx.Client:
     return httpx.Client(**base)
 
 
-def ol_get(client: httpx.Client, url: str, **kwargs: Any) -> httpx.Response:
+def ol_get(
+    client: httpx.Client,
+    url: str,
+    *,
+    attempts: int | None = None,
+    **kwargs: Any,
+) -> httpx.Response:
     """GET with retries on transient connect/timeouts (VPN split tunnel)."""
     last_exc: Exception | None = None
-    for attempt in range(OL_CONNECT_ATTEMPTS):
+    n = OL_CONNECT_ATTEMPTS if attempts is None else max(1, int(attempts))
+    for attempt in range(n):
         try:
             return client.get(url, **kwargs)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as exc:
             last_exc = exc
-            if attempt + 1 >= OL_CONNECT_ATTEMPTS:
+            if attempt + 1 >= n:
                 break
             time.sleep(2.0 * (2**attempt))
     assert last_exc is not None
@@ -189,16 +196,29 @@ def looks_like_fiction(doc: dict[str, Any]) -> bool:
 
 
 def pick_isbn13(isbns: list[str] | None) -> str | None:
+    """Prefer a checksum-valid English-registration ISBN-13 when OL lists many.
+
+    Open Library work docs often mix DE/FR/JP edition ISBNs with English ones.
+    Taking the first 13-digit string pinned German covers (e.g. Overstory).
+    """
     if not isbns:
         return None
+    from app.covers import isbn_checksum_valid, isbn_likely_english
+
+    candidates: list[str] = []
     for raw in isbns:
         digits = re.sub(r"\D", "", str(raw))
-        if len(digits) == 13:
+        if len(digits) == 13 and isbn_checksum_valid(digits):
+            candidates.append(digits)
+    if not candidates:
+        return None
+    for digits in candidates:
+        if isbn_likely_english(digits) is True:
             return digits
-    for raw in isbns:
-        digits = re.sub(r"\D", "", str(raw))
-        if len(digits) == 10:
-            return None  # store isbn13 only in primary field; isbn10 optional in jsonl
+    # No clear English registration group — skip rather than lock a DE/FR ISBN.
+    for digits in candidates:
+        if isbn_likely_english(digits) is not False:
+            return digits
     return None
 
 

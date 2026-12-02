@@ -383,14 +383,10 @@ async def deliver_whisper(
 
     warm = recipient_id and await recipient_uses_bot(store, recipient_id)
     if warm:
-        recipient_chat_id = chat_id_from_tg_user_id(recipient_id)
-        card = render_whisper_card_text(whisper, title=title, author=author)
-        await send_markdown_reply(
-            recipient_chat_id,
-            card,
-            reply_markup=whisper_card_inline_keyboard(token),
-            send_fn=send,
-        )
+        from app.whisper_inbox import notify_recipient_whisper_inbox
+
+        # Short ping + pinned inbox launcher (full card lives in the inbox list).
+        await notify_recipient_whisper_inbox(store, whisper, send_fn=send)
         logger.info(
             "whisper warm delivery token=%s recipient=%s",
             token,

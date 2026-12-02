@@ -8,6 +8,27 @@ from typing import Any
 # Standalone tags that add noise when repeated many times in OL exports.
 _REDUNDANT_STANDALONE = frozenset({"fiction", "general", "juvenile fiction"})
 
+# NYT / list-metadata that OL sometimes stores as "subjects" (not genres).
+_DATE_META_RE = re.compile(r"^=?\d{4}-\d{2}-\d{2}$")
+_NYT_META_RE = re.compile(
+    r"(?:^nyt:|"
+    r"new york times(?:\s+(?:reviewed|bestseller|best[- ]selling?))?$|"
+    r"bestseller list)",
+    re.I,
+)
+# Too generic / structural for a card teaser chip.
+_TEASER_SKIP = frozenset(
+    {
+        "fiction",
+        "general",
+        "literature",
+        "american literature",
+        "english literature",
+        "juvenile fiction",
+        "children's fiction",
+    }
+)
+
 
 def normalize_tag(tag: str) -> str:
     """Collapse OL noise like 'Love, fiction' -> 'Love' (fiction is implied in fiction catalog)."""
@@ -21,6 +42,43 @@ def normalize_tag(tag: str) -> str:
     if low in _REDUNDANT_STANDALONE:
         return "Fiction" if low == "fiction" else t
     return t
+
+
+def is_genre_teaser_tag(tag: str) -> bool:
+    """True when a tag is suitable for the book-card genre line (not NYT/date meta)."""
+    t = " ".join((tag or "").split())
+    if not t or len(t) > 40:
+        return False
+    if t.startswith("=") or _DATE_META_RE.match(t):
+        return False
+    if _NYT_META_RE.search(t):
+        return False
+    if "/" in t:  # BISAC paths like "JUVENILE FICTION / Bedtime & Dreams"
+        return False
+    if t.casefold() in _TEASER_SKIP:
+        return False
+    # Drop bare parenthetical psychology/topic subjects that aren't genre-like.
+    if t.startswith("(") or t.endswith(")"):
+        return False
+    return True
+
+
+def genre_teaser_tags(raw: Any, *, max_tags: int = 3) -> list[str]:
+    """First few displayable genre chips from a genres/subjects field."""
+    tags = dedupe_subject_tags(subject_tags_from_raw(raw), max_tags=max_tags * 4)
+    out: list[str] = []
+    seen: set[str] = set()
+    for tag in tags:
+        if not is_genre_teaser_tag(tag):
+            continue
+        key = tag.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(tag)
+        if len(out) >= max_tags:
+            break
+    return out
 
 
 def _split_legacy_string(raw: str) -> list[str]:

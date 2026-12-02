@@ -136,11 +136,11 @@ def render_whisper_redeem_card_text(
             reason_line = f"*{sender}* thinks you should read it."
         return "\n".join(
             [
-                f"*{title}* is already on your TBR.",
+                f"*{title}* is already on your Want list.",
                 "",
                 reason_line,
                 "",
-                "Would you like me to add this to your Reading Memory?",
+                "Tap **Add** to save this to Reading Memory, or **Skip**.",
             ]
         )
 
@@ -155,7 +155,7 @@ def render_whisper_redeem_card_text(
                 "",
                 reason_line,
                 "",
-                "Would you like me to keep this in your Reading Memory?",
+                "Tap **Add** to save this note to Reading Memory, or **Skip**.",
             ]
         )
 
@@ -169,7 +169,7 @@ def render_whisper_redeem_card_text(
     lines.extend(
         [
             "",
-            "Tap **Add to TBR** below to save it to your want list.",
+            "Tap **Add** to save it, or **Skip**.",
         ]
     )
     return "\n".join(lines)
@@ -270,13 +270,12 @@ async def build_whisper_redeem_view(
     card = render_whisper_redeem_card_text(
         whisper, title=title, author=author, card_kind=card_kind
     )
-    if card_kind == WhisperCardKind.ADD_TBR:
-        markup = whisper_redeem_inline_keyboard(token)
-    else:
-        markup = whisper_perspective_inline_keyboard(token)
+    # Always two CTAs — Add is smart (shelf vs memory-only); Skip dismisses.
+    from app.whisper_inbox import whisper_inbox_item_keyboard
+
     return WhisperRedeemView(
         card_text=card,
-        reply_markup=markup,
+        reply_markup=whisper_inbox_item_keyboard(token),
         token=token,
         card_kind=card_kind,
     )
@@ -526,8 +525,20 @@ async def redeem_whisper(
         await append_want_event(store, recipient_phone, **want_event_kwargs)
         redeem_status = WhisperRedeemStatus.ADDED
     elif want_status == "on_read_list":
-        # Still record friend perspective when user confirms (KEEP_ON_READ Yes).
+        # Already finished — memory/receipts only (no second shelf copy).
         redeem_status = WhisperRedeemStatus.ON_READ_LIST
+        if note:
+            if book_id is not None:
+                await store.merge_read_note(
+                    recipient_phone, note, book_id=int(book_id)
+                )
+            else:
+                await store.merge_read_note(
+                    recipient_phone,
+                    note,
+                    custom_title=str(whisper.get("custom_title") or title or "").strip()
+                    or None,
+                )
     else:
         # Already on want — append provenance + merge note (M1.91 C4).
         redeem_status = WhisperRedeemStatus.ALREADY_WANT

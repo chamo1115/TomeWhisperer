@@ -6,6 +6,40 @@ Full experiment specs: [Experiment_Roadmap.md](./Experiment_Roadmap.md)
 
 ---
 
+## Checkpoint — 2026-08-17 (locked)
+
+**Product pause:** Finish V1 UI milestone **M1.74.8** (Will I like **answer quality** — golden fit + honest non-fit) before the next research eval sprint. **Polish slice** (title-add, covers, capture) landed 2026-08-17; see [docs/POST_PLAYTEST_ROADMAP.md](../docs/POST_PLAYTEST_ROADMAP.md) § Session checkpoint — 2026-08-17.
+
+| Item | Status |
+|------|--------|
+| **G1** E1 baseline (`e1_baseline_pre_m17a`, 70%) | ✅ |
+| **G2** E1 post Phase 1 (`e1_post_phase1`, 100% n=10) + compare | ✅ |
+| **G0** E3 + E4 baselines | ✅ snapshots on disk |
+| **G3** E2 evidence ablation | ⬜ script TBD — **waived for product ship**; **required for thesis** |
+| **G5** | ⚠️ interim: `e1_pre_m696_regression` only — no `run_e7_*.py` |
+| **G6 / G7** | ⚠️ pytest proxies only — no E7 snapshots |
+| **G4** E6 user study write-up | ⬜ formalize playtest/survey as research result |
+| E1 gold set size | ⚠️ n≈10 pilot — expand to **≥50** before defense (H4) |
+| Research vs product drift | Product (cards, photo, whisper, Will I like) outran new research snapshots after ~2026-07-02 |
+
+### Resume after M1.74.8 (do in order)
+
+1. **E1 checkpoint rerun** on current code → label e.g. `post_m174_checkpoint_YYYY_MM_DD`; compare to `e1_post_phase1`.
+2. **Expand** `research/scenarios/routing_gold.json` toward **50+** scenarios.
+3. **Refresh** [Research_Progress.md](./Research_Progress.md) §7–9 (platform status is stale vs shipped code).
+4. **Build + run E2** (`run_e2_evidence_ablation.py`) — primary missing thesis experiment.
+5. **Re-run E4** (`post_m174_lock`); then E5 / E6 / E7 per advisor scope.
+
+```bash
+# Step 1 — after M1.74.8 lands
+python research/scripts/run_e1_routing_eval.py --label post_m174_checkpoint_2026_08_XX
+python research/scripts/compare_results.py \
+  research/results/e1_post_phase1.json \
+  research/results/e1_post_m174_checkpoint_2026_08_XX.json
+```
+
+---
+
 ## Gate summary
 
 | Gate | When (product) | Run before continuing | Label example | Pass criterion |
@@ -22,6 +56,8 @@ Full experiment specs: [Experiment_Roadmap.md](./Experiment_Roadmap.md)
 **Hard stops:** Do not start M1.7a Phase 2 until **G2** passes. Do not start **M1.696 Phase 2.1** until **G5** baseline saved. Do not start **M1.696 Phase 2.2** until **G6** core scenarios pass (or document waiver). Do not start **M1.696 Phase 5 / M1.7a Phase 6** until **G7** passes. Do not start M1.7 playtest until **G2 + G3** (M1.7a) **+ G7** (M1.696) — or document waiver with advisor.
 
 **M1.7a gate status (2026-07):** **G1** ✅ · **G2** ✅ (`e1_post_phase1`, 100% on n=10 — expand scenarios before thesis) · **G3** ⬜ waived / E2 script TBD (Phase 3 shipped; re-run before playtest if E2 ready).
+
+**2026-08-17 lock:** See **Checkpoint** above — no new research runs until **M1.74.8** golden Will I like quality is finished; then start with E1 checkpoint + E2.
 
 ---
 
