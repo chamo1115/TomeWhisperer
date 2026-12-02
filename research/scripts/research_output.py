@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import platform
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -11,26 +13,115 @@ from pathlib import Path
 from typing import Any
 
 RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
+SCHEMA_VERSION = 2
+
+_last_allow_dirty: bool | None = None
 
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def git_revision(root: Path) -> str | None:
+def _git(args: list[str], root: Path, *, timeout: int = 5) -> str | None:
     try:
         proc = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
+            ["git", *args],
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=timeout,
         )
         if proc.returncode == 0:
-            return proc.stdout.strip() or None
+            return proc.stdout
     except (OSError, subprocess.SubprocessError):
         pass
     return None
+
+
+def git_revision(root: Path) -> str | None:
+    out = _git(["rev-parse", "--short", "HEAD"], root)
+    if out is None:
+        return None
+    return out.strip() or None
+
+
+def git_sha_full(root: Path) -> str | None:
+    out = _git(["rev-parse", "HEAD"], root)
+    if out is None:
+        return None
+    return out.strip() or None
+
+
+def git_branch(root: Path) -> str | None:
+    out = _git(["branch", "--show-current"], root)
+    if out is None:
+        return None
+    return out.strip() or None
+
+
+def git_porcelain(root: Path) -> str:
+    out = _git(["status", "--porcelain"], root)
+    return out or ""
+
+
+def git_is_dirty(root: Path) -> bool:
+    return bool(git_porcelain(root).strip())
+
+
+def git_diff_sha256(root: Path) -> str:
+    """SHA-256 of `git diff HEAD`. Empty string when the tree is clean."""
+    if not git_is_dirty(root):
+        return ""
+    out = _git(["diff", "HEAD"], root, timeout=30)
+    if not out:
+        return ""
+    return hashlib.sha256(out.encode("utf-8")).hexdigest()
+
+
+def parse_freeze_commit(freeze_path: Path | None = None) -> str | None:
+    path = freeze_path or Path(__file__).resolve().parents[1] / "FREEZE.md"
+    if not path.is_file():
+        return None
+    text = path.read_text()
+    m = re.search(r"\*\*Commit:\*\*\s*`([0-9a-f]{7,40})`", text, re.I)
+    if m:
+        return m.group(1)
+    return None
+
+
+def require_clean_tree(allow_dirty: bool, *, root: Path | None = None) -> bool:
+    """Exit if the git tree is dirty and allow_dirty is false. Records allow_dirty for envelope()."""
+    global _last_allow_dirty
+    _last_allow_dirty = bool(allow_dirty)
+    root = root or Path(__file__).resolve().parents[2]
+    dirty = git_is_dirty(root)
+    if dirty and not allow_dirty:
+        print(
+            "Refusing to run on a dirty git tree. Commit or stash changes, "
+            "or pass --allow-dirty (recorded in the snapshot).",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+    return dirty
+
+
+def load_snapshot(path: Path | str) -> dict[str, Any]:
+    """Load a snapshot JSON. Old schema_version 1 files are valid."""
+    data = json.loads(Path(path).read_text())
+    if not isinstance(data, dict):
+        raise ValueError(f"Snapshot is not an object: {path}")
+    data.setdefault("schema_version", 1)
+    data.setdefault("git_sha", None)
+    data.setdefault("git_dirty", None)
+    data.setdefault("git_diff_sha256", "")
+    data.setdefault("branch", None)
+    data.setdefault("freeze_commit", None)
+    data.setdefault("model_names", [])
+    data.setdefault("temperature", None)
+    data.setdefault("seed", None)
+    data.setdefault("prompt_sha256", [])
+    data.setdefault("allow_dirty", None)
+    return data
 
 
 def envelope(
@@ -42,14 +133,39 @@ def envelope(
     details: Any = None,
     notes: str = "",
     root: Path | None = None,
+    model_names: list[str] | str | None = None,
+    temperature: float | None = None,
+    seed: int | None = None,
+    prompt_sha256: list[str] | None = None,
+    allow_dirty: bool | None = None,
+    freeze_commit: str | None = None,
 ) -> dict[str, Any]:
     root = root or Path(__file__).resolve().parents[2]
+    dirty = git_is_dirty(root)
+    names: list[str]
+    if model_names is None:
+        names = []
+    elif isinstance(model_names, str):
+        names = [model_names]
+    else:
+        names = list(model_names)
+    recorded_allow = _last_allow_dirty if allow_dirty is None else bool(allow_dirty)
     return {
-        "schema_version": 1,
+        "schema_version": SCHEMA_VERSION,
         "experiment": experiment,
         "label": label,
         "timestamp_utc": utc_now_iso(),
         "git_revision": git_revision(root),
+        "git_sha": git_sha_full(root),
+        "git_dirty": dirty,
+        "git_diff_sha256": git_diff_sha256(root) if dirty else "",
+        "branch": git_branch(root),
+        "freeze_commit": freeze_commit if freeze_commit is not None else parse_freeze_commit(),
+        "allow_dirty": recorded_allow,
+        "model_names": names,
+        "temperature": temperature,
+        "seed": seed,
+        "prompt_sha256": list(prompt_sha256 or []),
         "python": sys.version.split()[0],
         "platform": platform.platform(),
         "metrics": metrics,
@@ -86,6 +202,7 @@ def render_markdown_report(payload: dict[str, Any]) -> str:
     label = payload.get("label", "?")
     ts = payload.get("timestamp_utc", "?")
     rev = payload.get("git_revision") or "unknown"
+    sha = payload.get("git_sha") or rev
     metrics = payload.get("metrics") or {}
 
     lines = [
@@ -96,6 +213,15 @@ def render_markdown_report(payload: dict[str, Any]) -> str:
         f"| **Label** | `{label}` |",
         f"| **Timestamp (UTC)** | {ts} |",
         f"| **Git revision** | `{rev}` |",
+        f"| **Git sha** | `{sha}` |",
+        f"| **Git dirty** | `{payload.get('git_dirty')}` |",
+        f"| **Git diff sha256** | `{payload.get('git_diff_sha256') or ''}` |",
+        f"| **Branch** | `{payload.get('branch') or ''}` |",
+        f"| **Freeze commit** | `{payload.get('freeze_commit') or ''}` |",
+        f"| **Allow dirty** | `{payload.get('allow_dirty')}` |",
+        f"| **Models** | `{payload.get('model_names') or []}` |",
+        f"| **Temperature** | `{payload.get('temperature')}` |",
+        f"| **Seed** | `{payload.get('seed')}` |",
         f"| **Python** | {payload.get('python', '?')} |",
         "",
         "## Metrics",
@@ -174,6 +300,9 @@ def compare_payloads(before: dict[str, Any], after: dict[str, Any]) -> str:
     a_met = after.get("metrics") or {}
     all_keys = sorted(set(b_met) | set(a_met))
 
+    b_sha = before.get("git_sha") or before.get("git_revision")
+    a_sha = after.get("git_sha") or after.get("git_revision")
+
     lines = [
         f"# Comparison: {b_exp}",
         "",
@@ -192,8 +321,10 @@ def compare_payloads(before: dict[str, Any], after: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            f"- Before: `{before.get('timestamp_utc')}` @ `{before.get('git_revision')}`",
-            f"- After: `{after.get('timestamp_utc')}` @ `{after.get('git_revision')}`",
+            f"- Before: `{before.get('timestamp_utc')}` @ `{before.get('git_revision')}` "
+            f"sha=`{b_sha}` dirty=`{before.get('git_dirty')}`",
+            f"- After: `{after.get('timestamp_utc')}` @ `{after.get('git_revision')}` "
+            f"sha=`{a_sha}` dirty=`{after.get('git_dirty')}`",
             "",
         ]
     )

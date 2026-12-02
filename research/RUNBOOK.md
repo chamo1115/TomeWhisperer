@@ -6,7 +6,7 @@ Checklist for prompts P0–P14. Update Status / Date / Commit as each prompt fin
 |--------|------|--------|------|--------|-------|
 | P0 | Gitignore, freeze tag, research branch | done | 2026-12-02 | `a4b590f` (tag `thesis-freeze-v1`); `e7d6a5f` FREEZE.md | Branch `thesis-research`. Tests were 1118 passed / 27 failed; freeze committed anyway. |
 | P1 | Guardrail rules + runbook | done | 2026-12-02 | | Guardrails, CLAUDE.md, DEVIATIONS.md, RUNBOOK.md; gitignore `research/scenarios/**/private/` |
-| P2 | Extend `research_output.py` + cached LLM client | pending | | | |
+| P2 | Extend `research_output.py` + cached LLM client | done | 2026-12-02 | | schema_version 2 envelope; `research/lib/llm_client.py` |
 | P3 | Benchmark generator | pending | | | |
 | P4 | E2 runner + timing dry run | pending | | | |
 | P5 | Claim extraction, judge, human validation | pending | | | |
