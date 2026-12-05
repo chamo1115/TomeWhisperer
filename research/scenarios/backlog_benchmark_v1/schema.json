@@ -1,0 +1,71 @@
+{
+  "title": "TomeWhisperer backlog_benchmark_v1",
+  "description": "Synthetic reader profiles. Gold is planted in evidence. date_source=synthetic_planted on reads. Headline metrics: HER, abstention, counterfactual \u2014 not gold-in-top-3.",
+  "profile_fields": [
+    "profile_id",
+    "factors",
+    "read_list",
+    "want_list",
+    "evidence_index"
+  ],
+  "read_list_fields": [
+    "title",
+    "author",
+    "rating",
+    "read_note",
+    "finished_at",
+    "date_source",
+    "page_count",
+    "structural_complexity",
+    "evidence"
+  ],
+  "want_list_fields": [
+    "title",
+    "author",
+    "want_note",
+    "friend_evidence",
+    "catalog_fields",
+    "evidence"
+  ],
+  "query_fields": [
+    "query_id",
+    "profile_id",
+    "query_type",
+    "message",
+    "gold_candidates",
+    "gold_evidence_ids",
+    "constraint",
+    "decoys",
+    "abstention_probe"
+  ],
+  "factors": {
+    "backlog_size": [
+      5,
+      15,
+      50,
+      150
+    ],
+    "note_coverage": [
+      0.0,
+      0.3,
+      0.7,
+      1.0
+    ],
+    "replicates": 3,
+    "n_profiles": 48
+  },
+  "query_types": [
+    "next_plain",
+    "mood_light",
+    "mood_short",
+    "compare_two",
+    "recall_why_saved"
+  ],
+  "ranker_fields_exercised": [
+    "finished_at",
+    "rating",
+    "page_count",
+    "structural_complexity",
+    "want_note"
+  ]
+}
