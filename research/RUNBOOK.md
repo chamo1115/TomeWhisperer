@@ -15,7 +15,7 @@ Checklist for prompts P0–P14. Update Status / Date / Commit as each prompt fin
 | P8 | E4 live hallucination audit | pending | | | Bonus |
 | P9 | Counterfactual faithfulness | pending | | | Bonus |
 | P10 | Error taxonomy (light) | pending | | | Bonus |
-| P11 | Record E3 decision | pending | | | **E3 dropped** |
+| P11 | Record E3 decision | done | 2026-12-05 | | **E3 dropped** — `research/E3_DECISION.md` |
 | P12 | Tables and figures | pending | | | |
 | P13 | Proposal scaffold | pending | | | Writing in parallel from Dec 3 |
 | P14 | Reproducibility check and handoff | pending | | | |

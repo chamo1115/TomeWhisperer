@@ -8,6 +8,7 @@ This folder holds **thesis research** artifacts — separate from product milest
 | [Research_Progress.md](./Research_Progress.md) | Progress report for advisor |
 | [Experiment_Roadmap.md](./Experiment_Roadmap.md) | Full experiment plan |
 | [RESEARCH_GATES.md](./RESEARCH_GATES.md) | **When to run scripts vs product phases** (+ **2026-08-17 checkpoint / resume list**) |
+| [E3_DECISION.md](./E3_DECISION.md) | **E3 dropped** — all-zero Hit@k was scoring the query anchor |
 
 **Now (2026-08-17):** Research evals paused until product **M1.74.8** golden Will I like quality. Product polish slice landed — see [POST_PLAYTEST_ROADMAP.md](../docs/POST_PLAYTEST_ROADMAP.md) § Session checkpoint. Resume order locked in [RESEARCH_GATES.md](./RESEARCH_GATES.md) § Checkpoint.
 
@@ -38,7 +39,7 @@ Use `--no-save` for console-only dry runs.
 | Script | Experiment | Status |
 |--------|------------|--------|
 | `scripts/run_e1_routing_eval.py` | E1 — routing accuracy on labeled scenarios | Runnable (heuristic routing) |
-| `scripts/run_e3_catalog_ablation.py` | E3/E5 — catalog retrieval ablation (Hit@k) | Runnable (needs `tomewhisperer.db`) |
+| `scripts/run_e3_catalog_ablation.py` | E3 — catalog retrieval ablation (Hit@k) | **Dropped** (see [E3_DECISION.md](./E3_DECISION.md)); do not rerun for the proposal |
 | `scripts/run_e4_retrieve_lock_audit.py` | E4 — retrieve-lock audit | Runnable |
 | `scripts/run_e7_whisper_eval.py` | E7 — whisper routing + resolution (M1.696) | **TBD** (Phase 2.1) |
 | `scripts/compare_results.py` | Diff two JSON snapshots → `.compare.md` | Runnable |

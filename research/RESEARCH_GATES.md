@@ -14,7 +14,7 @@ Full experiment specs: [Experiment_Roadmap.md](./Experiment_Roadmap.md)
 |------|--------|
 | **G1** E1 baseline (`e1_baseline_pre_m17a`, 70%) | ✅ |
 | **G2** E1 post Phase 1 (`e1_post_phase1`, 100% n=10) + compare | ✅ |
-| **G0** E3 + E4 baselines | ✅ snapshots on disk |
+| **G0** E3 + E4 baselines | E3 **dropped** (see [E3_DECISION.md](./E3_DECISION.md)); E4 snapshot on disk |
 | **G3** E2 evidence ablation | ⬜ script TBD — **waived for product ship**; **required for thesis** |
 | **G5** | ⚠️ interim: `e1_pre_m696_regression` only — no `run_e7_*.py` |
 | **G6 / G7** | ⚠️ pytest proxies only — no E7 snapshots |
@@ -44,7 +44,7 @@ python research/scripts/compare_results.py \
 
 | Gate | When (product) | Run before continuing | Label example | Pass criterion |
 |------|----------------|----------------------|---------------|----------------|
-| **G0** | Optional — anytime before M1.7a | E3 + E4 (optional) | `baseline_catalog`, `baseline_lock` | E4 pytest pass; E3 saved for thesis appendix |
+| **G0** | Optional — anytime before M1.7a | E3 **dropped** (see [E3_DECISION.md](./E3_DECISION.md)); E4 optional | `baseline_lock` | E4 pytest pass; E3 not used as a thesis result |
 | **G1** | **Before M1.7a Phase 1 code** | **E1** | `baseline_pre_m17a` | Files saved (failures OK — that's the baseline) |
 | **G2** | **After M1.7a Phase 1** — before Phase 2 | **E1** | `post_phase1` | `memory_source_accuracy` ≥ **0.85** |
 | **G3** | **After evidence bundles wired** — before Phase 3 | **E2** (TBD script) | `post_evidence_bundle` | ECA improves vs `titles_only` ablation |
@@ -68,8 +68,7 @@ python research/scripts/compare_results.py \
 ```bash
 python research/scripts/run_e1_routing_eval.py --label baseline_pre_m17a
 python research/scripts/run_e4_retrieve_lock_audit.py --label baseline_lock
-# optional:
-python research/scripts/run_e3_catalog_ablation.py --label baseline_catalog
+# E3 dropped — do not rerun for the proposal (see E3_DECISION.md).
 ```
 
 Outputs:
